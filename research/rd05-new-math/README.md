@@ -2554,3 +2554,140 @@ for d, fact in run.items():
 # graph_single/ground_16 10:42:53 same · graph_threads/1 10:43:12 same · graph_parts/row_16 10:43:37 same
 # block_task_single/sphere_16 10:44:19 same · block_task_mt/1_threads 10:44:58 same · block_task_parts/gather_16 10:45:22 same
 ```
+
+### The synchronisation after the history rewrite
+
+Written on 2026-12-25 at and after 17:00, by the assistant and directly — no
+workflow ran: the run of round 2 was stopped at 16:22 for this, and nothing
+of it was resumed. The first item is the owner's account; each of the
+others is what was read, carried or run on this machine, and says which.
+
+**The rewrite, by the owner's word.** The history was rewritten on the
+main machine: the 4 961 commits inherited from Godot Voxel were removed,
+and every commit of Rivenfjord was kept under a new SHA. What he named for
+this branch was found as named — `29b97264…` at `poc_new_math_formula`,
+`371572e3…` at `master`.
+
+**The fourteen commits, before and after — read.** Paired by subject,
+fourteen to fourteen, each pair with the same author date. The master the
+merge took has the same tree on both sides. Eleven patches have the same
+patch-id. Three differ — the first commit of the branch, the record of
+round 1 and the record of the column — in one way only: the rewrite took
+the local paths out of three notes, the checkout of the upstream becoming
+`$GODOT_VOXEL` and the repository's own path becoming relative. Of the
+1 747 entries of the two tips, those three notes differ and nothing else;
+every file under `rust/` is the same blob. The notes cite the SHAs from
+before the rewrite — fifteen of them, in six notes, 194 times. They were
+left as written. This table is what they name now.
+
+| Before the rewrite | After it | What it is |
+| --- | --- | --- |
+| `ce1bcc91` | `4f96ecc3` | Open R&D 5: measure the baseline, survey the engine and screen hypotheses for more voxels per frame |
+| `f605c77f` | `d53929e5` | time the worker's tasks, count blocks on the PROBE line and bench blocks with transition faces |
+| `a020a37f` | `bb076313` | record round 1 — the measure and the Fjord column prototype |
+| `cc6bc5c1` | `b2aa307d` | Merge master into poc_new_math_formula |
+| `331bef93` | `86807515` | inventory what master brought before round 2 |
+| `9316da6a` | `c1d6e2f9` | fill a Fjord block by column, дорожки (C) by default |
+| `2bb48e4f` | `49344e96` | survey how commercial destructible voxel games pay for their frame |
+| `21621fd4` | `fee72493` | survey cheaper representations of a voxel field |
+| `1d3a51d2` | `e7ce79d4` | survey the craft of fast voxel kernels on a CPU |
+| `be47253d` | `ad0f5345` | survey open-source voxel engines and their performance work |
+| `7d791365` | `1783ad4d` | survey how engines organise work across frames, and index the five engine studies |
+| `cbf9eab6` | `60c5815a` | record the Fjord column of round 2 |
+| `f7d7d55d` | `6fac3774` | return before the transition passes of a block without a regular mesh and inline its sampler |
+| `c3e2d672` | `29b97264` | record the transition passes of round 2 |
+| `c1ab835b` | `f0c768e` | the master the merge took, base of the fourteen |
+
+**Nothing to carry as a commit — read.** The tip of the old working copy
+was the tip the remote had, `c3e2d672…` by its old name. Nothing was
+format-patched, applied or cherry-picked, and no merge of ours was there to
+audit.
+
+**The five documents the stopped run had not committed — carried.** This
+diary's *After round 2* and *Checks of round 2*, the closing sections of
+[5.2](5.2-fjord-column.md) and [5.3](5.3-transitions.md), and the two rows
+of `research/README.md` and `research/PLAN.md`: 605 lines added, 43
+removed, now in `567acceb…`. Four are byte for byte what the old working
+copy held. The fifth, `5.2`, has a scrubbed line within its context, so it
+was merged three ways outside any repository — the fresh file, the old
+tip, the old working file — without a conflict; it differs from the old
+working file in the ten lines of the scrub and in nothing else. The saved
+patch, tried on a copy of the fresh files, applies as it is and gives the
+same five files. Nothing was untracked in the old copy. Of what git
+ignores, there came Criterion's saved estimates (84 ids) and `.zcode/`
+with the drafts of the workflow scripts and the reverted patch of the
+column; the build cache did not, and the clone built from nothing. The
+old working copy stays beside the clone as it was, with the history from
+before the rewrite, read from and nothing more: after the synchronisation
+its entries, its uncommitted patch, its `HEAD` and its refs were compared
+with the full copy of it and are the same. That copy, the bundle of its six
+refs and the evidence of this section are kept on this machine.
+
+**Checked in the fresh clone — run.**
+
+- The tip `29b97264…` on the branch and `371572e3…` on `master`; 759
+  commits on the branch back to its root at that tip, fifteen merges among
+  them; the sixteen SHAs of the old history tried — the fourteen, and the
+  two masters of the old copy — are not objects of the clone.
+- The working tree against the old copy, by content: of 1 746 entries, the
+  three scrubbed notes differ and nothing else.
+- The whole check from a cold build, and this time with its log kept:
+  `verify: OK, 12 steps run, 3 skipped`, from 16:42:52 to 16:54:21, the
+  twenty-one checks of the smoke driver all run, no `FAIL` and no
+  `SCRIPT ERROR`. The three skipped are the API dumps, ThreadSanitizer and
+  `cargo audit`, as in both rounds.
+- The probe on K, three runs at 16:56 — `--budget=0 --threads=1
+  --edit`, one CPU on two cores, the release library the check built:
+
+| Run | arrival | teleport | flight | step back | worst frame | over 18 / 25 ms | worst publication, arrival / any | loaded / built | `load_usec` / `mesh_usec` of arrival |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | 100.6 ms | 83.0 ms | 0.0 ms | 66.9 ms | 17.5 ms | 0 / 0 | 7 954 / 8 912 µs | 1 104 / 432 | 31 029 / 12 900 |
+| 2 | 100.4 ms | 82.6 ms | 0.0 ms | 66.7 ms | 17.4 ms | 0 / 0 | 7 959 / 8 673 µs | 1 104 / 432 | 30 662 / 12 523 |
+| 3 | 100.4 ms | 82.6 ms | 0.0 ms | 66.3 ms | 17.4 ms | 0 / 0 | 7 942 / 8 895 µs | 1 104 / 432 | 31 768 / 12 549 |
+
+  Each of the ten edits was seen in 2 frames, in 32.0–33.8 ms;
+  `resident_mesh_bytes` 7 785 728 in each arrival; no `SCRIPT ERROR` and no
+  `ERROR` line. They are the rows of the base as round 2 left them
+  ([5.3](5.3-transitions.md#round-2-the-probe-of-k), item 3): the arrival
+  at six frames, the teleport at five, the step back at four.
+
+- The benches at 16:57–16:58, against the last rows of the old copy that
+  Criterion had saved — `--warm-up-time 1 --measurement-time 3`, the
+  filters `fjord_16` and `halo`:
+
+| id | µs | change |
+| --- | --- | --- |
+| `generators/fjord_16`, arm A | 30.354 | −0.07 % |
+| `generators/fjord_16_scalar`, arm B | 28.034 | −0.04 % |
+| `generators/fjord_16_lanes`, the default | 16.804 | −0.08 % |
+| `block_task/single/sphere_16_halo` | 29.477 | +0.24 % |
+| `block_task/single/sphere_16_halo_lod_hint` | 33.312 | +0.56 % |
+| `block_task/single/sphere_r12_halo` | 20.261 | +0.21 % |
+| `block_task/single/sphere_r12_halo_lod_hint` | 31.379 | −0.11 % |
+| `block_task/single/fjord_16_halo` | 19.959 | +0.95 % |
+| `block_task/single/fjord_16_halo_lod_hint` | 26.499 | +0.38 % |
+| `block_task/single/fjord_16_dense_halo` | 9.942 | +0.77 % |
+| `block_task/single/fjord_16_dense_halo_lod_hint` | 9.928 | +0.66 % |
+
+  Criterion's word for each is no change, or a change within its threshold
+  of noise. A re-run overwrites the rows it measures; the rows as the old
+  copy left them are in the full copy of it.
+
+**Not done here.** The API dumps, ThreadSanitizer and `cargo audit`, not
+asked for by a flag, as in both rounds; the render bench and the weak
+devices; and master was not merged.
+
+**What round 3 starts from.** `master` is eight commits beyond what the
+branch holds — 180 files, 11 433 lines added and 299 removed, three of the
+files being ones the branch changed too since the merge: `research/PLAN.md`,
+`research/README.md` and `rust/voxel-gdext/src/terrain.rs`. The subjects,
+oldest first: mine frames displayed and the Android GPU's waits; three
+flooded mine levels and water falling through cut rock; Jolt replayed
+through a committed mine impact; tile collision and mine water updates
+consolidated; cave water through cuts, eviction and restart; an evicted
+Rift region recovered across two Jolt restarts; miner footing and cart
+clearance through streamed collapses; the Godot Voxel import documented and
+historical benchmark references reconnected. The merge of it is the first
+step of the round, as before the second, then the inventory of what it
+brought. The candidates are those of [the five studies](survey/engines.md#candidates-for-the-next-round),
+and what the two rounds left open is under [After round 2](#after-round-2).
