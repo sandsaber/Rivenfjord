@@ -40,6 +40,7 @@ use super::{
 use crate::constants::voxel_constants::MAX_LOD;
 use crate::engine::{MeshingDependency, StreamingDependency};
 use crate::math::{Box3i, Vector3i};
+use crate::meshers::mesh_block_task::TaskTimes;
 use crate::meshers::{
     BlockMeshOutput, MeshArraysPool, MeshBlockKey, MeshBlockLocation, MeshBlockTask,
     MeshBlockTaskOutput, MeshBlockTaskParams, MeshBuildFeatures, MeshUploadSnapshot, PayloadState,
@@ -3424,6 +3425,9 @@ pub struct VoxelTerrainCore {
     /// Whether an update times its phases, and the phases of the last one.
     timings_enabled: bool,
     tick_timings: TickTimings,
+    /// The time the load and mesh tasks take on the workers, summed while
+    /// `timings_enabled` is on.
+    task_times: Arc<TaskTimes>,
     /// Whether the resident mesh blocks keep the geometry of the meshes they
     /// took, see [`Self::set_retain_mesh_geometry`].
     retain_mesh_geometry: bool,
@@ -3725,6 +3729,7 @@ impl VoxelTerrainCore {
             automatic_loading_enabled: true,
             stats: VoxelTerrainStats::default(),
             timings_enabled: false,
+            task_times: Arc::new(TaskTimes::default()),
             retain_mesh_geometry: true,
             tick_timings: TickTimings::default(),
             #[cfg(test)]
@@ -5558,6 +5563,21 @@ impl VoxelTerrainCore {
     /// workers finished since the last update.
     pub fn retained_mesh_bytes(&self) -> u64 {
         u64::try_from(self.mesh_arrays_pool.retained_bytes()).unwrap_or(u64::MAX)
+    }
+
+    /// The microseconds the load tasks of the terrain took on its workers in
+    /// all, and those of the mesh tasks in [`Self::mesh_task_usec`]: summed
+    /// while the timers are on, see [`Self::set_timings_enabled`]. Read from
+    /// the workers' sums themselves, so they are current whatever the workers
+    /// finished since the last update.
+    pub fn load_task_usec(&self) -> u64 {
+        self.task_times.load_usec()
+    }
+
+    /// The microseconds the mesh tasks of the terrain took on its workers in
+    /// all, see [`Self::load_task_usec`].
+    pub fn mesh_task_usec(&self) -> u64 {
+        self.task_times.mesh_usec()
     }
 
     /// Whether a resident mesh block keeps the geometry of the mesh it took
@@ -8046,6 +8066,7 @@ impl VoxelTerrainCore {
                         self.data.clone(),
                         self.stream.clone(),
                     )
+                    .with_task_times(self.task_times.clone())
                     .with_request_control(physical_request.tag, physical_request.cancellation),
                 ),
                 TaskLane::Parallel,
@@ -8132,6 +8153,7 @@ impl VoxelTerrainCore {
                         mesh_arrays_pool: Some(self.mesh_arrays_pool.clone()),
                     })
                     .with_mesh_block_size(self.mesh_block_size)
+                    .with_task_times(self.task_times.clone())
                     .with_edited(entry.edit_is_requested())
                     .with_request_control(physical_request.tag, physical_request.cancellation),
                 ),
@@ -11984,6 +12006,7 @@ impl VoxelTerrainCore {
                                 self.stream.clone(),
                             )
                             .with_resident_world(self.resident_world)
+                            .with_task_times(self.task_times.clone())
                             .with_request_control(request.tag, request.cancellation),
                         ),
                         TaskLane::Parallel,
@@ -12115,6 +12138,7 @@ impl VoxelTerrainCore {
                         mesh_arrays_pool: Some(self.mesh_arrays_pool.clone()),
                     })
                     .with_mesh_block_size(self.mesh_block_size)
+                    .with_task_times(self.task_times.clone())
                     .with_edited(entry.edit_is_requested())
                     .with_request_control(request.tag, request.cancellation),
                 ),
@@ -13468,9 +13492,11 @@ impl VoxelTerrainCore {
     }
 
     /// Turns the timers of [`Self::try_process_timed`] on or off. Off, an
-    /// update reads no clock.
+    /// update reads no clock, and neither does a task of the terrain on its
+    /// worker: see [`Self::load_task_usec`].
     pub fn set_timings_enabled(&mut self, enabled: bool) {
         self.timings_enabled = enabled;
+        self.task_times.set_enabled(enabled);
     }
 
     /// When the phase of an update that starts now started, when the terrain
@@ -15914,7 +15940,8 @@ impl VoxelTerrainCore {
                     data.clone(),
                     stream.clone(),
                 )
-                .with_resident_world(self.resident_world);
+                .with_resident_world(self.resident_world)
+                .with_task_times(self.task_times.clone());
                 if let Some(request) = request_control {
                     task = task.with_request_control(request.tag, request.cancellation);
                 }
@@ -16906,6 +16933,7 @@ impl VoxelTerrainCore {
                     mesh_arrays_pool: Some(mesh_arrays_pool.clone()),
                 })
                 .with_mesh_block_size(self.mesh_block_size)
+                .with_task_times(self.task_times.clone())
                 .with_edited(entry.edit_is_requested());
                 if let Some(request) = request_control {
                     task = task.with_request_control(request.tag, request.cancellation);
@@ -18345,6 +18373,8 @@ struct LoadBlockForTerrainTask {
     request_tag: Option<TaskRequestTag>,
     request_cancellation: Option<Arc<RequestCancellation>>,
     output: Option<TerrainLoadOutput>,
+    /// The sums of the terrain the time of each run goes to.
+    task_times: Option<Arc<TaskTimes>>,
 }
 
 impl LoadBlockForTerrainTask {
@@ -18364,7 +18394,15 @@ impl LoadBlockForTerrainTask {
             request_tag: None,
             request_cancellation: None,
             output: None,
+            task_times: None,
         }
+    }
+
+    /// Sums the time [`ThreadedTask::run`](ThreadedTask::run) takes on a
+    /// worker into these, while they are enabled.
+    fn with_task_times(mut self, task_times: Arc<TaskTimes>) -> Self {
+        self.task_times = Some(task_times);
+        self
     }
 
     fn with_resident_world(mut self, resident: bool) -> Self {
@@ -18400,6 +18438,7 @@ impl LoadBlockForTerrainTask {
 
 impl ThreadedTask for LoadBlockForTerrainTask {
     fn run(&mut self, _ctx: crate::tasks::ThreadedTaskContext) -> crate::tasks::TaskRunStatus {
+        let _timer = self.task_times.as_deref().and_then(TaskTimes::load_timer);
         if self.request_is_cancelled() {
             return crate::tasks::TaskRunStatus::Postponed;
         }

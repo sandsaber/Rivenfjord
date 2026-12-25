@@ -45,17 +45,21 @@ fn add_phases(into: &mut TickTimings, from: &TickTimings) {
     into.process_update_responses += from.process_update_responses;
 }
 
-/// Pages the terrain to calm around one viewer, timing every update. Every
-/// update keeps its phases within itself and itself within its call. Gives
-/// the time of each phase over them all, and of their calls.
-fn page_with_timings(core: &mut VoxelTerrainCore) -> (TickTimings, Duration) {
-    core.set_timings_enabled(true);
+/// Pages the terrain to calm around `viewers`, each update timed while
+/// `timed`. Every update keeps its phases within itself and itself within its
+/// call. Gives the time of each phase over them all, and of their calls.
+fn page(
+    core: &mut VoxelTerrainCore,
+    viewers: &[ViewerUpdate],
+    timed: bool,
+) -> (TickTimings, Duration) {
+    core.set_timings_enabled(timed);
     let mut all = TickTimings::default();
     let mut all_calls = Duration::ZERO;
     for _ in 0..64 {
         let call_started = Instant::now();
         let TickReport { events, timings } = core
-            .try_process_timed(&[viewer()])
+            .try_process_timed(viewers)
             .expect("a timed update succeeds");
         let call = call_started.elapsed();
         assert!(
@@ -75,6 +79,10 @@ fn page_with_timings(core: &mut VoxelTerrainCore) -> (TickTimings, Duration) {
     }
     assert_eq!(core.pending_task_count(), 0, "the terrain calms down");
     (all, all_calls)
+}
+
+fn page_with_timings(core: &mut VoxelTerrainCore) -> (TickTimings, Duration) {
+    page(core, &[viewer()], true)
 }
 
 #[test]
@@ -147,4 +155,112 @@ fn try_process_times_the_making_of_tasks_as_their_request() {
         timed(Phase::RequestBlocksToLoad),
         timed(Phase::RequestBlocksToUpdate)
     );
+}
+
+/// A load task and a mesh task of a terrain each add the time of their run
+/// to the terrain's sums where they run, while the timers are on, and add
+/// nothing while they are off.
+#[test]
+fn a_task_adds_the_time_of_its_run_while_the_timers_are_on() {
+    let times = Arc::new(TaskTimes::default());
+    let data = Arc::new(SharedVoxelData::new(VoxelData::new()));
+    let mut load = LoadBlockForTerrainTask::new(
+        Vector3i::zero(),
+        0,
+        1,
+        Arc::clone(&data),
+        Arc::new(MemoryStream::new()),
+    )
+    .with_task_times(Arc::clone(&times));
+    let mut mesh = MeshBlockTask::new(MeshBlockTaskParams {
+        key: MeshBlockKey {
+            location: MeshBlockLocation::new(Vector3i::zero(), 0),
+            revision: 0,
+        },
+        data,
+        meshing_dependency: MeshingDependency::new(Arc::new(AlwaysOneTriangleMesher), None),
+        collision_hint: false,
+        lod_hint: false,
+        mesh_arrays_pool: None,
+    })
+    .with_task_times(Arc::clone(&times));
+    // A round of the two tasks where they run, on a worker.
+    let round = |load: &mut LoadBlockForTerrainTask, mesh: &mut MeshBlockTask| {
+        load.run(ThreadedTaskContext::new(0, TaskPriority::max()));
+        mesh.run(ThreadedTaskContext::new(0, TaskPriority::max()));
+        (times.load_usec(), times.mesh_usec())
+    };
+
+    // Off, which the sums are until they are turned on, a task reads no clock.
+    assert_eq!(round(&mut load, &mut mesh), (0, 0));
+
+    times.set_enabled(true);
+    let mut spent = (0, 0);
+    for _ in 0..64 {
+        let after = round(&mut load, &mut mesh);
+        assert!(
+            after.0 >= spent.0 && after.1 >= spent.1,
+            "the sums fell from {spent:?} to {after:?}"
+        );
+        spent = after;
+    }
+    assert!(
+        spent.0 > 0 && spent.1 > 0,
+        "64 rounds of a load and a mesh task summed {spent:?}, in microseconds"
+    );
+
+    // Off again, the sums stay where the last timed round left them.
+    times.set_enabled(false);
+    assert_eq!(round(&mut load, &mut mesh), spent);
+}
+
+/// A terrain pages a viewer in on its workers: each of its load and mesh
+/// tasks adds the time of its run to the sums while the timers are on, and
+/// none does while they are off.
+#[test]
+fn the_tasks_of_a_terrain_add_their_time_while_the_timers_are_on() {
+    fn at(position: Vector3i) -> ViewerUpdate {
+        ViewerUpdate {
+            world_position_voxels: position,
+            ..viewer()
+        }
+    }
+    // Three places far enough apart that a viewer at each loads and meshes
+    // blocks none of the others brought in, and inside the bounds of both
+    // terrains, the smaller of which is the cube of ±256 voxels.
+    let east = [at(Vector3i::new(224, 0, 0))];
+    let west = [at(Vector3i::new(-224, 0, 0))];
+    let south = [at(Vector3i::new(0, 0, 224))];
+    let sums = |core: &VoxelTerrainCore| (core.load_task_usec(), core.mesh_task_usec());
+
+    for (name, mut core) in [
+        ("fixed LOD", build_core()),
+        ("variable LOD", variable_core()),
+    ] {
+        // Off, which a terrain is by default, no task is timed, whatever the
+        // workers do.
+        page(&mut core, &[viewer()], false);
+        assert_eq!(sums(&core), (0, 0), "{name}: with the timers off");
+
+        // On, each load and each mesh task adds the time of its run.
+        page(&mut core, &east, true);
+        let timed = sums(&core);
+        assert!(
+            timed.0 > 0 && timed.1 > 0,
+            "{name}: a viewer paged in loads and meshes blocks on the workers, \
+             which summed {timed:?}, in microseconds"
+        );
+
+        // Off again, the sums stay where the last timed task left them.
+        page(&mut core, &west, false);
+        assert_eq!(sums(&core), timed, "{name}: with the timers off again");
+
+        // On again, they grow with the tasks of the place the viewer came to.
+        page(&mut core, &south, true);
+        let more = sums(&core);
+        assert!(
+            more.0 > timed.0 && more.1 > timed.1,
+            "{name}: a second arrival added to {timed:?} and gave {more:?}"
+        );
+    }
 }

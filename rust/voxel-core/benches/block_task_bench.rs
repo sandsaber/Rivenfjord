@@ -21,7 +21,14 @@
 //!   so the gather generates the rest of the padding. `sphere_16_halo`: the
 //!   3×3×3 data blocks around it are resident, so the gather copies the whole
 //!   padding. That is the block a terrain gives a task: it asks for the mesh
-//!   of a block only once the data blocks around it are there.
+//!   of a block only once the data blocks around it are there. The rest of
+//!   the group is of that kind, and a name ending in `_lod_hint` sets the
+//!   hint a terrain of several levels gives the task of every one of its
+//!   levels: `sphere_16_halo_lod_hint`; `sphere_r12_halo[_lod_hint]`, a
+//!   sphere of radius 12 that crosses all six faces of its block;
+//!   `fjord_16_halo[_lod_hint]`, a block of level 0 of the demo's fjord that
+//!   its ground crosses; and `fjord_16_dense_halo`, the block under it, all
+//!   rock and no surface.
 //! - `block_task/mt` — N worker threads meshing blocks round-robin from the
 //!   in-bounds block range (asserting every task does real work), to show
 //!   multi-threaded throughput scaling (the retired `rust/pilot` Wave-1 DoD:
@@ -35,6 +42,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use voxel_core::engine::MeshingDependency;
 use voxel_core::generators::base::{GenResult, VoxelGenerator, VoxelQueryData};
+use voxel_core::generators::fjord::Fjord;
 use voxel_core::math::{Box3i, Vector3i};
 use voxel_core::meshers::mesh_block_task::try_gather_voxels_cpu;
 use voxel_core::meshers::{
@@ -116,15 +124,38 @@ enum Resident {
     Halo,
 }
 
-/// One buffer of a block of the bench: the periodic generator's sphere for
-/// that block, in the format of the bench.
-fn sphere_block_buffer(block_size: i32) -> VoxelBuffer {
+/// The radius, in voxels of the block, of the sphere that crosses all six
+/// faces of a block of 16: its centre is 8 from each face and 13.9 from each
+/// corner, so every face cuts the ball and the corners are left outside it.
+/// The test `transvoxel_lod_hint_produces_transition_geometry` of
+/// `meshers/builtin.rs` meshes it (`sphere_buffer(16, 12.0)`).
+const CROSSING_SPHERE_RADIUS: f32 = 12.0;
+
+/// The seed the fjord resource of the demo starts with, and the one the other
+/// benches and the tests of `fjord.rs` take.
+const FJORD_SEED: i32 = 731;
+
+/// The block of level 0 the fjord benches mesh: the house pad at the origin
+/// of the demo, whose ground is the lawn `Fjord::height` puts 12 above sea
+/// level. The ground crosses the block and its four side faces, neither its
+/// bottom nor its top: 1 088 of the 4 096 voxels are air and the other 2 688
+/// are rock.
+const FJORD_SURFACE_BLOCK: Vector3i = Vector3i::new(0, 0, 0);
+
+/// The block under [`FJORD_SURFACE_BLOCK`]: all of it rock, and no surface in
+/// the padding the task gathers with it either. Its values are not one — from
+/// -24, where the fjord clips its field, up to -10 under the lawn — so it is
+/// not a buffer of one value, only one without a surface.
+const FJORD_DENSE_BLOCK: Vector3i = Vector3i::new(0, -1, 0);
+
+/// One buffer of a block of the bench: the periodic generator's sphere of
+/// `radius` for that block, in the format the bench began with.
+fn sphere_block_buffer(block_size: i32, radius: f32) -> VoxelBuffer {
     let mut block_buf = VoxelBuffer::with_size(Vector3i::splat(block_size));
     let mut format = VoxelFormat::new();
     format.depths[ChannelId::Sdf.index()] = ChannelDepth::Bit16;
     format.configure_buffer(&mut block_buf);
     let centre = block_size as f32 * 0.5;
-    let radius = SphereSdfGenerator::new(block_size).radius;
     for z in 0..block_size {
         for x in 0..block_size {
             for y in 0..block_size {
@@ -140,52 +171,163 @@ fn sphere_block_buffer(block_size: i32) -> VoxelBuffer {
     block_buf
 }
 
-/// Build the data of the bench: the blocks `resident` names, each holding that
-/// sphere. They are inserted populated and edited, which makes them resident
-/// whatever the streaming mode says.
-fn sphere_voxel_data(block_size: i32, resident: Resident) -> VoxelData {
+/// What fills the data blocks of the bench, and the generator that fills what
+/// no resident block holds.
+enum Source {
+    /// The periodic sphere of `radius` about the centre of every block, in
+    /// 16-bit SDF.
+    Sphere { block_size: i32, radius: f32 },
+    /// The fjord of the demo at level 0, in 32-bit SDF: the depth a terrain
+    /// starts from when it is given no format (`resolve_core_format` in
+    /// `voxel-gdext/src/terrain.rs`), which is the demo's. (`meshers_bench`
+    /// takes the fjord in 16 bits.) No two blocks of it are alike, so a block
+    /// is told by its position.
+    Fjord { block_size: i32, fjord: Arc<Fjord> },
+}
+
+impl Source {
+    /// The sphere of 35% of the block, which stays inside it: what the group
+    /// began with.
+    fn sphere(block_size: i32) -> Self {
+        Self::Sphere {
+            block_size,
+            radius: SphereSdfGenerator::new(block_size).radius,
+        }
+    }
+
+    fn block_size(&self) -> i32 {
+        match self {
+            Self::Sphere { block_size, .. } => *block_size,
+            Self::Fjord { block_size, .. } => *block_size,
+        }
+    }
+
+    /// The format of the data of the bench.
+    fn format(&self) -> VoxelFormat {
+        let mut format = VoxelFormat::new();
+        if let Self::Fjord { .. } = self {
+            format.depths[ChannelId::Sdf.index()] = ChannelDepth::Bit32;
+        }
+        format
+    }
+
+    /// The generator a task is given, which fills what no resident block
+    /// holds: a terrain gives its tasks the generator it loads with.
+    fn generator(&self) -> Arc<dyn VoxelGenerator> {
+        match self {
+            Self::Sphere { block_size, radius } => {
+                let generator = SphereSdfGenerator {
+                    block_size: *block_size,
+                    radius: *radius,
+                };
+                Arc::new(generator)
+            }
+            Self::Fjord { fjord, .. } => fjord.clone(),
+        }
+    }
+
+    /// One data block at `position`, in the format of the bench. The fjord
+    /// fills one as the load task of a terrain does: at the origin of the
+    /// block in voxels, a voxel a sample.
+    fn block_buffer(&self, position: Vector3i) -> VoxelBuffer {
+        match self {
+            Self::Sphere { block_size, radius } => sphere_block_buffer(*block_size, *radius),
+            Self::Fjord { block_size, fjord } => {
+                let mut block_buf = VoxelBuffer::with_size(Vector3i::splat(*block_size));
+                self.format().configure_buffer(&mut block_buf);
+                fjord.generate_block(VoxelQueryData {
+                    buffer: &mut block_buf,
+                    origin_in_voxels: position * *block_size,
+                    lod: 0,
+                });
+                block_buf
+            }
+        }
+    }
+
+    /// How many of the voxels of the data blocks at `positions` are air, an
+    /// SDF of zero or more, and whether the blocks are all of one value.
+    fn air(&self, positions: impl IntoIterator<Item = Vector3i>) -> (usize, bool) {
+        let sdf = ChannelId::Sdf.index();
+        let (mut air, mut one_value) = (0, true);
+        for position in positions {
+            let buffer = self.block_buffer(position);
+            one_value &= buffer.is_uniform(sdf);
+            let size = buffer.size();
+            for z in 0..size.z {
+                for x in 0..size.x {
+                    for y in 0..size.y {
+                        air += usize::from(buffer.get_voxel_f(x, y, z, sdf) >= 0.0);
+                    }
+                }
+            }
+        }
+        (air, one_value)
+    }
+}
+
+/// Build the data of the bench: the blocks `resident` names around `block`,
+/// each holding what `source` fills it with. They are inserted populated and
+/// edited, which makes them resident whatever the streaming mode says.
+fn voxel_data(source: &Source, block: Vector3i, resident: Resident) -> VoxelData {
     let mut data = VoxelData::new();
-    data.set_bounds(volume_bounds(block_size));
+    data.set_bounds(volume_bounds(source.block_size()));
+    data.set_format(source.format());
     data.set_streaming_enabled(false);
     data.set_full_load_completed(true);
     let halo = Box3i::new(Vector3i::splat(-1), Vector3i::splat(3));
     let positions: Box<dyn Iterator<Item = Vector3i>> = match resident {
-        Resident::Centre => Box::new(std::iter::once(Vector3i::zero())),
-        Resident::Halo => Box::new(halo.iter_cells_zxy()),
+        Resident::Centre => Box::new(std::iter::once(block)),
+        Resident::Halo => Box::new(halo.iter_cells_zxy().map(move |offset| block + offset)),
     };
     for position in positions {
-        let mut block = VoxelDataBlock::with_voxels(sphere_block_buffer(block_size), 0);
-        block.set_edited(true);
-        data.try_set_block(position, block);
+        let mut data_block = VoxelDataBlock::with_voxels(source.block_buffer(position), 0);
+        data_block.set_edited(true);
+        assert!(
+            data.try_set_block(position, data_block),
+            "bench block {position:?} could not be made resident"
+        );
     }
     data
 }
 
+/// The data of the sphere of 35% around the origin.
+fn sphere_voxel_data(block_size: i32, resident: Resident) -> VoxelData {
+    voxel_data(&Source::sphere(block_size), Vector3i::zero(), resident)
+}
+
 /// Build a `SharedVoxelData` holding that data, and a transvoxel meshing
-/// dependency on the same sphere.
+/// dependency on the generator of the source.
+fn setup(
+    source: &Source,
+    block: Vector3i,
+    resident: Resident,
+) -> (Arc<SharedVoxelData>, Arc<MeshingDependency>) {
+    let shared = Arc::new(SharedVoxelData::new(voxel_data(source, block, resident)));
+    let mesher: Arc<dyn VoxelMesher> = Arc::new(TransvoxelMesher::new());
+    let meshing_dep = MeshingDependency::new(mesher, Some(source.generator()));
+    (shared, meshing_dep)
+}
+
+/// The sphere data and dependency of the `mt` group.
 fn sphere_setup(
     block_size: i32,
     resident: Resident,
 ) -> (Arc<SharedVoxelData>, Arc<MeshingDependency>) {
-    let shared = Arc::new(SharedVoxelData::new(sphere_voxel_data(
-        block_size, resident,
-    )));
-    let mesher: Arc<dyn VoxelMesher> = Arc::new(TransvoxelMesher::new());
-    let generator: Arc<dyn VoxelGenerator> = Arc::new(SphereSdfGenerator::new(block_size));
-    let meshing_dep = MeshingDependency::new(mesher, Some(generator));
-    (shared, meshing_dep)
+    setup(&Source::sphere(block_size), Vector3i::zero(), resident)
 }
 
-/// One full gather+mesh of one block. Returns the vertex count so the
-/// compiler cannot elide the work. The shared [`MeshArraysPool`] mirrors how
-/// the terrain core drives tasks (steady-state buffer reuse). Panics if the
-/// task was dropped (out of bounds) or produced no geometry — the bench must
-/// never count no-op tasks as meshed blocks.
-fn run_one_block(
+/// One full gather+mesh of one block, with the hint of a variable-LOD context
+/// when `lod_hint`. Returns the vertex count so the compiler cannot elide the
+/// work. The shared [`MeshArraysPool`] mirrors how the terrain core drives
+/// tasks (steady-state buffer reuse). Panics if the task was dropped (out of
+/// bounds).
+fn mesh_one_block(
     data: &Arc<SharedVoxelData>,
     meshing_dep: &Arc<MeshingDependency>,
     pool: &Arc<MeshArraysPool>,
     pos: Vector3i,
+    lod_hint: bool,
 ) -> usize {
     let mut task = MeshBlockTask::new(MeshBlockTaskParams {
         key: MeshBlockKey {
@@ -195,20 +337,54 @@ fn run_one_block(
         data: data.clone(),
         meshing_dependency: meshing_dep.clone(),
         collision_hint: false,
-        lod_hint: false,
+        lod_hint,
         mesh_arrays_pool: Some(pool.clone()),
     });
     task.run_meshing();
     let output = task.take_output().expect("task produced output");
     assert!(!output.dropped(), "bench block {pos:?} was dropped");
     let verts = output.upload().output().total_vertex_count();
-    assert!(verts > 0, "bench block {pos:?} produced no geometry");
     drop(output);
+    verts
+}
+
+/// [`mesh_one_block`] on a block that must give a mesh: the bench must never
+/// count a no-op task as a meshed block.
+fn run_one_block(
+    data: &Arc<SharedVoxelData>,
+    meshing_dep: &Arc<MeshingDependency>,
+    pool: &Arc<MeshArraysPool>,
+    pos: Vector3i,
+) -> usize {
+    let verts = mesh_one_block(data, meshing_dep, pool, pos, false);
+    assert!(verts > 0, "bench block {pos:?} produced no geometry");
     verts
 }
 
 fn bench_block_task_single(c: &mut Criterion) {
     let block_size = 16; // matches the default VoxelData block size
+    let sphere = Source::sphere(block_size);
+    let crossing = Source::Sphere {
+        block_size,
+        radius: CROSSING_SPHERE_RADIUS,
+    };
+    let fjord = Source::Fjord {
+        block_size,
+        fjord: Arc::new(Fjord::new(FJORD_SEED)),
+    };
+    // Confirm the fjord blocks are what they are named by: the surface block
+    // has rock and air in it, and the dense block is all rock, and yet not of
+    // one value.
+    let voxels = (block_size as usize).pow(3);
+    let (air, _) = fjord.air([FJORD_SURFACE_BLOCK]);
+    assert!(
+        (1..voxels).contains(&air),
+        "the surface block of the fjord has {air} voxels of air in its {voxels}"
+    );
+    let (air, one_value) = fjord.air([FJORD_DENSE_BLOCK]);
+    assert_eq!(air, 0, "the dense block of the fjord has air");
+    assert!(!one_value, "the dense block of the fjord is of one value");
+
     let mut group = c.benchmark_group("block_task/single");
     // Throughput unit = voxels in one data block (the work one task does).
     group.throughput(Throughput::Elements((block_size as u64).pow(3)));
@@ -237,6 +413,83 @@ fn bench_block_task_single(c: &mut Criterion) {
             });
         });
     }
+
+    // The block a terrain gives a task on the 3×3×3 resident data, with the
+    // hint where the name says so. The sphere of 35% stays inside its block,
+    // so its faces are of one sign: the hint costs its passes and adds no
+    // vertex. A surface that crosses the faces of its block, as the ground of
+    // a terrain's does, gives the transition cells their vertices.
+    for (id, source, block, lod_hint, crosses) in [
+        (
+            "sphere_16_halo_lod_hint",
+            &sphere,
+            Vector3i::zero(),
+            true,
+            false,
+        ),
+        ("sphere_r12_halo", &crossing, Vector3i::zero(), false, true),
+        (
+            "sphere_r12_halo_lod_hint",
+            &crossing,
+            Vector3i::zero(),
+            true,
+            true,
+        ),
+        ("fjord_16_halo", &fjord, FJORD_SURFACE_BLOCK, false, true),
+        (
+            "fjord_16_halo_lod_hint",
+            &fjord,
+            FJORD_SURFACE_BLOCK,
+            true,
+            true,
+        ),
+    ] {
+        let (data, meshing_dep) = setup(source, block, Resident::Halo);
+        let pool = Arc::new(MeshArraysPool::new());
+        // Confirm the block gives a mesh to time, and what the hint makes of
+        // it.
+        let plain = mesh_one_block(&data, &meshing_dep, &pool, block, false);
+        let hinted = mesh_one_block(&data, &meshing_dep, &pool, block, true);
+        assert!(
+            plain > 0 && hinted > 0,
+            "{id}: the block gives too little to time"
+        );
+        if crosses {
+            assert!(
+                hinted > plain,
+                "{id}: the surface crosses the faces of the block, so the hint adds \
+                 vertices: {hinted} against {plain}"
+            );
+        } else {
+            assert_eq!(
+                hinted, plain,
+                "{id}: no face is crossed, so the hint adds no vertex"
+            );
+        }
+
+        group.bench_function(id, |b| {
+            b.iter(|| {
+                let n = mesh_one_block(&data, &meshing_dep, &pool, block, lod_hint);
+                std::hint::black_box(n);
+            });
+        });
+    }
+
+    // The dense block gives no mesh, and neither does the padding the task
+    // gathers with it: what is timed is the task finding that out.
+    let (data, meshing_dep) = setup(&fjord, FJORD_DENSE_BLOCK, Resident::Halo);
+    let pool = Arc::new(MeshArraysPool::new());
+    let verts = mesh_one_block(&data, &meshing_dep, &pool, FJORD_DENSE_BLOCK, false);
+    assert_eq!(
+        verts, 0,
+        "the dense block of the fjord gives {verts} vertices"
+    );
+    group.bench_function("fjord_16_dense_halo", |b| {
+        b.iter(|| {
+            let n = mesh_one_block(&data, &meshing_dep, &pool, FJORD_DENSE_BLOCK, false);
+            std::hint::black_box(n);
+        });
+    });
     group.finish();
 }
 

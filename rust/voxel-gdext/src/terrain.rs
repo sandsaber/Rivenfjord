@@ -506,6 +506,10 @@ pub(crate) enum PendingRenderOp {
 /// in bytes the meshes the resident blocks hold reserve, and
 /// `retained_mesh_bytes` the capacity the pool of mesh buffers keeps for
 /// reuse, at most 8 MiB: what the meshes of a terrain cost in memory.
+/// `load_task_usec` and `mesh_task_usec` are the sums of the time the load
+/// and the mesh tasks took on the workers, in microseconds, from the terrain's
+/// beginning: what a block costs a worker. Like the times, they grow only
+/// while a script reads the statistics.
 /// `stream_starved_updates` counts the updates that published no event of
 /// the stream while one waited behind the meshes edits asked for, and
 /// `longest_stream_starved_run` the most that came in a row; a LOD terrain
@@ -564,6 +568,8 @@ pub(crate) fn statistics_dictionary(
     dictionary.set("render_ops", count(timings.render_ops));
     dictionary.set("render_uploads", count(timings.render_uploads));
     dictionary.set("time_render_uploads", microseconds(timings.uploads));
+    dictionary.set("load_task_usec", saturating(core.load_task_usec()));
+    dictionary.set("mesh_task_usec", saturating(core.mesh_task_usec()));
     dictionary.set("stream_starved_updates", count(starvation.updates));
     dictionary.set("longest_stream_starved_run", count(starvation.longest_run));
     let mut unmeasured = PackedStringArray::new();
@@ -3311,7 +3317,9 @@ impl VoxelTerrain {
     /// empty. The `time_*` keys are the phases of the last update, in
     /// microseconds, `render_ops` the render operations it applied,
     /// `render_uploads` those that uploaded a mesh and `time_render_uploads`
-    /// their time; `resident_mesh_bytes` is the capacity the meshes of the
+    /// their time; `load_task_usec` and `mesh_task_usec` the sums of the time
+    /// the load and the mesh tasks took on the workers;
+    /// `resident_mesh_bytes` is the capacity the meshes of the
     /// resident blocks reserve and `retained_mesh_bytes` the capacity the pool
     /// of mesh buffers keeps for reuse, at most 8 MiB.
     /// `stream_starved_updates` and `longest_stream_starved_run` are 0: this

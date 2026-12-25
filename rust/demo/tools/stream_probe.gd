@@ -20,6 +20,11 @@ extends SceneTree
 ## fill the budget, and what tells then that the world is not brought in.
 ## The phases print them before the first stroke, so a stroke prints them too,
 ## as they stand once its mesh is shown.
+## `blocks_loaded`, `meshes_built`, `load_usec` and `mesh_usec` are what the
+## workers did in the phase: the data blocks it loaded and the meshes it built,
+## and the time its load tasks and its mesh tasks took on the workers in all,
+## in microseconds, which the terrain sums only while its statistics are read.
+## The phase lines print them; a stroke line prints none of the four.
 ## `--retain-geometry=0` turns `retain_mesh_geometry` of the terrain off:
 ## the blocks then keep their meshes without their arrays once Godot took
 ## them, and `resident_mesh_bytes` counts none. `--retain-geometry=1`, and
@@ -191,7 +196,7 @@ func _settle(flying := false, editing := false) -> Dictionary:
 	var p := {"start": now, "last": now, "moved": now, "busy": now, "worst": 0, "over18": 0,
 		"over25": 0, "probe": 0, "frame": 0, "issued": 0, "editing": editing, "moving": moving,
 		"publish": 0, "publish_sum": 0, "ops": 0,
-		"uploads": 0, "upload_sum": 0}
+		"uploads": 0, "upload_sum": 0, "loaded": 0, "meshed": 0, "load_usec": 0, "mesh_usec": 0}
 	while _tick(p):
 		await process_frame
 	for stroke in strokes:
@@ -255,6 +260,12 @@ func _tick(p: Dictionary) -> bool:
 	p.ops += int(statistics["render_ops"])
 	p.uploads += int(statistics["render_uploads"])
 	p.upload_sum += int(statistics["time_render_uploads"])
+	# What the workers have done so far when the phase begins: its own share is the difference at its end.
+	if p.frame == 1:
+		p.loaded = int(statistics["blocks_loaded"])
+		p.meshed = int(statistics["meshes_built"])
+		p.load_usec = int(statistics["load_task_usec"])
+		p.mesh_usec = int(statistics["mesh_task_usec"])
 	p.probe = maxi(p.probe, Time.get_ticks_usec() - probe)
 	return now - p.start < SETTLE_USEC and (p.frame <= p.moving or now - p.busy < QUIET_USEC)
 
@@ -340,11 +351,16 @@ func _report(phase: String, p: Dictionary) -> void:
 	# What the stream waited since the terrain began, counted at the end of the phase.
 	var stream_starved: int = statistics["stream_starved_updates"]
 	var stream_starved_run: int = statistics["longest_stream_starved_run"]
-	print("PROBE %s max_fps=%d budget=%d budget_msec=%d threads=%d profile=%s retain=%d hardware_threads=%d pool_threads=%d calm_ms=%.1f worst_ms=%.1f over18=%d over25=%d probe_us=%d publish_usec_max=%d publish_usec_sum=%d render_ops=%d render_uploads=%d publish_usec_op=%.0f publish_usec_upload=%.0f resident_mesh_bytes=%d retained_mesh_bytes=%d stream_starved_updates=%d longest_stream_starved_run=%d" % [
+	# What the workers loaded, meshed and spent in the phase.
+	var loaded: int = int(statistics["blocks_loaded"]) - p.loaded
+	var meshed: int = int(statistics["meshes_built"]) - p.meshed
+	var load_usec: int = int(statistics["load_task_usec"]) - p.load_usec
+	var mesh_usec: int = int(statistics["mesh_task_usec"]) - p.mesh_usec
+	print("PROBE %s max_fps=%d budget=%d budget_msec=%d threads=%d profile=%s retain=%d hardware_threads=%d pool_threads=%d calm_ms=%.1f worst_ms=%.1f over18=%d over25=%d probe_us=%d publish_usec_max=%d publish_usec_sum=%d render_ops=%d render_uploads=%d publish_usec_op=%.0f publish_usec_upload=%.0f resident_mesh_bytes=%d retained_mesh_bytes=%d stream_starved_updates=%d longest_stream_starved_run=%d blocks_loaded=%d meshes_built=%d load_usec=%d mesh_usec=%d" % [
 		phase, Engine.max_fps, budget, budget_msec, threads, profile, int(retaining), VoxelEngine.get_hardware_threads(), int(pool.thread_count),
 		calm, p.worst * .001, p.over18, p.over25, p.probe, p.publish, p.publish_sum, p.ops, p.uploads,
 		per_op, per_upload, int(statistics["resident_mesh_bytes"]), int(statistics["retained_mesh_bytes"]),
-		stream_starved, stream_starved_run])
+		stream_starved, stream_starved_run, loaded, meshed, load_usec, mesh_usec])
 
 
 func _print_stroke(stroke: Stroke) -> void:

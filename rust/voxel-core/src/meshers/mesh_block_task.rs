@@ -28,7 +28,80 @@ use crate::tasks::{
 use crate::terrain::lod_clipbox::{
     bounds_in_lod_blocks, lod_block_stride, mesh_to_data_factor, LodMathError,
 };
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
+use std::time::Instant;
+
+/// The time the tasks of a terrain took on its workers, summed by the kind of
+/// task. The terrain makes one and gives it to each of its load and mesh
+/// tasks; a worker adds to it as a task ends, and the terrain reads it in its
+/// statistics. Off, which it is until it is turned on, no task reads a clock
+/// for it.
+#[derive(Debug, Default)]
+pub struct TaskTimes {
+    enabled: AtomicBool,
+    load_nanos: Arc<AtomicU64>,
+    mesh_nanos: Arc<AtomicU64>,
+}
+
+impl TaskTimes {
+    /// Turns the timing of the tasks on or off. A task that starts while it
+    /// is on is summed, one that starts while it is off is not.
+    pub fn set_enabled(&self, enabled: bool) {
+        self.enabled.store(enabled, Ordering::Relaxed);
+    }
+
+    /// The microseconds the load tasks took in all.
+    pub fn load_usec(&self) -> u64 {
+        Self::micros(&self.load_nanos)
+    }
+
+    /// The microseconds the mesh tasks took in all.
+    pub fn mesh_usec(&self) -> u64 {
+        Self::micros(&self.mesh_nanos)
+    }
+
+    fn micros(nanos: &AtomicU64) -> u64 {
+        nanos.load(Ordering::Relaxed) / 1_000
+    }
+
+    /// Times the run of a load task that starts now, until the timer is
+    /// dropped; [`None`] while the timing is off.
+    pub fn load_timer(&self) -> Option<TaskTimer> {
+        Self::timer(Arc::clone(&self.load_nanos), &self.enabled)
+    }
+
+    /// [`Self::load_timer`], of a mesh task.
+    pub fn mesh_timer(&self) -> Option<TaskTimer> {
+        Self::timer(Arc::clone(&self.mesh_nanos), &self.enabled)
+    }
+
+    fn timer(nanos: Arc<AtomicU64>, enabled: &AtomicBool) -> Option<TaskTimer> {
+        if !enabled.load(Ordering::Relaxed) {
+            return None;
+        }
+        Some(TaskTimer {
+            nanos,
+            started: Instant::now(),
+        })
+    }
+}
+
+/// The run of one task of a terrain, timed from here to the end of the scope
+/// that made it — at each of its returns, and when it panics — and added to
+/// the sums of [`TaskTimes`] then.
+#[must_use = "the task is timed while the timer lives"]
+pub struct TaskTimer {
+    nanos: Arc<AtomicU64>,
+    started: Instant,
+}
+
+impl Drop for TaskTimer {
+    fn drop(&mut self) {
+        let spent = u64::try_from(self.started.elapsed().as_nanos()).unwrap_or(u64::MAX);
+        self.nanos.fetch_add(spent, Ordering::Relaxed);
+    }
+}
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct MeshBuildFeatures {
@@ -378,6 +451,9 @@ pub struct MeshBlockTask {
     edited: bool,
     has_run: bool,
     output: Option<MeshBlockTaskOutput>,
+    /// The sums of the terrain the time of each run goes to, for a task of a
+    /// terrain that times them.
+    task_times: Option<Arc<TaskTimes>>,
 }
 
 impl MeshBlockTask {
@@ -395,7 +471,16 @@ impl MeshBlockTask {
             edited: false,
             has_run: false,
             output: None,
+            task_times: None,
         }
+    }
+
+    /// Sums the time [`Self::run`](ThreadedTask::run) takes on a worker into
+    /// these, while they are enabled.
+    #[must_use]
+    pub fn with_task_times(mut self, task_times: Arc<TaskTimes>) -> Self {
+        self.task_times = Some(task_times);
+        self
     }
 
     /// Marks the request as one an edit asked for, which its output's
@@ -592,6 +677,7 @@ impl MeshBlockTask {
 
 impl ThreadedTask for MeshBlockTask {
     fn run(&mut self, _ctx: ThreadedTaskContext) -> TaskRunStatus {
+        let _timer = self.task_times.as_deref().and_then(TaskTimes::mesh_timer);
         self.run_meshing();
         TaskRunStatus::Complete {
             follow_up_tasks: Vec::new(),
