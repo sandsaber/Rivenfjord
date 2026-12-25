@@ -16,10 +16,24 @@ a seeded coast and editable buildings. See the [feature matrix](doc/source/statu
 for integration limits and the [migration report](REPORT.md) for the original
 C++ comparison.
 
+## Delivery sequence
+
+The [A–D plan](research/PLAN.md#delivery-sequence) keeps the next
+milestones and [deferred ideas](research/PLAN.md#ideas-to-revisit)
+together. [Stage A](research/stage-a/README.md) consolidated cube
+collision and water updates. The [adoption register](research/ADOPTION.md)
+links each study to its consumer. Stage B covers the mutable world,
+C tests the combined research hypothesis and D brings up a separate
+rendering host and engine bindings.
+
 ## Research status
 
-The [research plan](research/PLAN.md) tracks completed studies, negative
-results and proposed experiments. [R&D 4.0](research/rd04-method/README.md)
+The [next goal](research/PLAN.md#next-goal) is to derive independent water
+volumes from streamed cave geometry. The [mine guide](doc/source/mine.md)
+shows which features run today. The [research plan](research/PLAN.md)
+tracks completed studies, negative results and proposed experiments.
+
+[R&D 4.0](research/rd04-method/README.md)
 profiled mining and established the controls for water, sand and timber.
 [R&D 4.1](research/rd04-1-journal/README.md) rejected late mesh and
 collision results on three devices. The journal remains opt-in.

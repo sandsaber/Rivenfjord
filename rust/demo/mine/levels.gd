@@ -7,6 +7,7 @@ const SAVE := "user://underflow"
 const STEP := .5
 const TINT := [Color("56e8ff"),Color("bb93ff"),Color("52ffc9")]
 var world := RivenMineLevels.new()
+var updates := preload("res://mine/update_policy.gd").new()
 var camera := Camera3D.new()
 var mesher := VoxelMesherCubes.new()
 var slabs: Array[StaticBody3D] = []
@@ -252,7 +253,7 @@ func _hit(level: int, cell: Vector2i) -> bool:
 
 
 func _step() -> bool:
-	state = world.advance(tick)
+	state = world.advance(tick, updates.dense_steps)
 	tick += 1
 	return state.size()==12 and state[0]==tick
 

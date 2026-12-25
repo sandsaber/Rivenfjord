@@ -9,6 +9,25 @@ A [standalone Rust host](setup/standalone.md) can use `ReplicationServer`
 and `ReplicationClient` directly. They handle block snapshots. The example
 uses two in-process recipients. A networked game supplies the transport.
 
+## Mine contact recovery
+
+The [mine server experiment](https://github.com/sandsaber/Rivenfjord/blob/master/research/mine-rejoin/README.md)
+runs a separate Rust Jolt process with one controller and two observers.
+The [interactive Underflow scene](mine.md) uses its own local save.
+
+The test driver stops the server after it saves a stone hitting a beam,
+before it acknowledges the cut. Reloading poses alone reproduced the
+impact frame but changed the next step. The replacement server instead
+replays from a contact-free checkpoint, compares the complete impact
+state and keeps the solver that produced the match.
+
+The Mac controller retried its pending cut once without duplicating
+debris. It and both Android observers resumed at tick 230 after tick
+229. All 481 world payloads per client matched the uninterrupted run.
+This test uses two scripted cuts, a resident map, a single-threaded
+server and acknowledgements from every client on local TCP. Recovery
+during region eviction and play over a wide-area network remain open.
+
 ## Live castle
 
 Mac and Galaxy A16 can join before the collapse or after a restart.

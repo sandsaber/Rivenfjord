@@ -24,10 +24,20 @@ impl RivenMineLevelsGD {
     }
 
     #[func]
-    fn advance(&mut self, expected: i64) -> PackedInt64Array {
+    fn advance(
+        &mut self,
+        expected: i64,
+        #[opt(default = false)] reference: bool,
+    ) -> PackedInt64Array {
         u32::try_from(expected)
             .ok()
-            .and_then(|t| self.world.advance(t))
+            .and_then(|t| {
+                if reference {
+                    self.world.advance_reference(t)
+                } else {
+                    self.world.advance(t)
+                }
+            })
             .map(|a| PackedInt64Array::from(&a[..]))
             .unwrap_or_default()
     }

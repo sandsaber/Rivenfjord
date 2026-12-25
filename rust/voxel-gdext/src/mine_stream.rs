@@ -50,7 +50,7 @@ impl RivenMineStreamGD {
             .iter()
             .map(PendingRenderSurface::from_surface)
             .collect();
-        let Some(faces) = PendingRenderSurface::cube_faces(&surfaces) else {
+        let Some(faces) = PendingRenderSurface::cube_faces(&surfaces, 1.) else {
             return result;
         };
         if faces.is_empty() {

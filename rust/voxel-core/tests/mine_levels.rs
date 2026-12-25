@@ -116,3 +116,45 @@ fn a_dry_shaft_and_midair_edits_never_create_water() {
         assert!(m.parcels().chunks_exact(4).all(|p| p[1] == i as i64));
     }
 }
+
+#[test]
+fn state_only_and_dense_match_through_idle_flight_and_reload() {
+    let mut fast = MineLevels::default();
+    let mut dense = MineLevels::default();
+    for t in 1..=600 {
+        hit(&mut fast, t);
+        hit(&mut dense, t);
+        assert_eq!(fast.advance(t - 1), dense.advance_reference(t - 1));
+        assert_eq!(fast.parcels(), dense.parcels());
+        for level in 0..3 {
+            assert_eq!(fast.surface(level), dense.surface(level));
+        }
+        if [1, 87, 300, 600].contains(&t) {
+            let bytes = fast.snapshot().unwrap();
+            assert_eq!(bytes, dense.snapshot().unwrap());
+            fast = MineLevels::restore(&bytes).unwrap();
+        }
+    }
+}
+
+#[test]
+fn state_only_keeps_face_velocities_even_below_one_millilitre() {
+    use voxel_core::destruction::flood::{grid_state_step, grid_step};
+
+    let mut water = vec![40, 40, 0, 0, 1000, 0];
+    let mut field = vec![0.; 24];
+    field[2] = 0.0001;
+    field[8] = -1.;
+    field[17] = 0.2;
+    for tick in 0..60 {
+        let control = grid_step(3, 0.5, &water, &field, 0.02).unwrap();
+        (water, field) = grid_state_step(3, 0.5, &water, &field, 0.02).unwrap();
+        assert_eq!(control.water, water);
+        assert_eq!(control.field, field);
+        if tick == 0 {
+            assert_eq!(control.flux[0], 0);
+            assert!(field[2] > 0.);
+        }
+    }
+    assert!(grid_state_step(3, 0.5, &water, &field[..23], 0.02).is_none());
+}

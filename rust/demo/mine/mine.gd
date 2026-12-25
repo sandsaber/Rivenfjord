@@ -119,16 +119,10 @@ func _setup() -> bool:
 	add_child(drain)
 	if "--braced" in OS.get_cmdline_user_args():
 		drain.rack.mode = "braced"
-	if "--grid-water" in OS.get_cmdline_user_args():
-		drain.hybrid.enabled = false
-	if "--fixed-water" in OS.get_cmdline_user_args():
-		drain.hybrid.adaptive = false
-	if "--adaptive-grid" in OS.get_cmdline_user_args():
-		drain.adaptive_grid = true
+	var updates := preload("res://mine/update_policy.gd").new()
+	updates.apply_to_drain(drain)
 	if "--three-falls" in OS.get_cmdline_user_args():
 		drain.hybrid.triple = true
-	if "--full-upload" in OS.get_cmdline_user_args():
-		drain.hybrid.upload.full = true
 	drain.build(works)
 	camera.add_child(pick)
 	pick.equip(works)

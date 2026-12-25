@@ -1359,12 +1359,13 @@ impl VoxelMesherCubesGD {
         voxel_core::meshers::cubes::greedy::PADDING
     }
 
-    /// Build the render mesh and a matching concave collider in voxel units.
+    /// Keep the render mesh in voxel units and scale only the collision vertices.
     /// Both material slots participate. Empty input yields an empty dictionary.
     #[func]
     fn build_mesh_with_collision(
         &self,
         voxel_buffer: Gd<crate::voxel_buffer::VoxelBufferGD>,
+        #[opt(default = 1.0)] collision_pitch: f32,
     ) -> VarDictionary {
         let mut result = VarDictionary::new();
         if self.palette_is_missing() {
@@ -1389,7 +1390,9 @@ impl VoxelMesherCubesGD {
             return result;
         };
         drop(bound);
-        let Some(faces) = crate::terrain::PendingRenderSurface::cube_faces(&surfaces) else {
+        let Some(faces) =
+            crate::terrain::PendingRenderSurface::cube_faces(&surfaces, collision_pitch)
+        else {
             return result;
         };
         let mut shape = godot::classes::ConcavePolygonShape3D::new_gd();

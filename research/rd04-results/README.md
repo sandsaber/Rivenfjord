@@ -53,8 +53,9 @@ p95 regression despite lower installation cost. Retain the scalar override.
   Batching independent inputs reduced synchronous GPU cost per job.
 - [4.6](../rd04-6-recovery/README.md) recovered 408 ticks of falling
   timber and 300 late observer views per device. The stop occurred
-  before contact with water. Recovery during an active Jolt contact
-  and across streamed regions remains unverified.
+  before contact with water. A later [mine experiment](../mine-rejoin/README.md)
+  recovered an active Jolt contact in a fixed gallery. Recovery during
+  region eviction remains open.
 
 ## Combined test
 
@@ -89,10 +90,11 @@ protocol and limits.
 
 ## Next decision
 
-Keep the [streamed mine](../PLAN.md#2-a-changing-mine-across-streamed-blocks)
-as the next integration target. Test a boundary edit, a remote support,
-a water route and a restart on a region unload. Use independent readers
-and a full-publication control. Record which stage consumes the response
+The [streamed mine](../streamed-mine/README.md) has since exercised
+boundary edits, a water route and a local restart. The
+[next goal](../PLAN.md#next-goal) combines streaming with independent
+water volumes. Keep independent readers and a full-publication control
+when repeating the comparison. Record which stage consumes the response
 budget. Open a fifth research series if that workload exposes a specific
 unresolved limit. The current data do not establish which of GPU
 bandwidth, submission overhead, streaming or continuous physics would

@@ -6,8 +6,15 @@ question, baseline, correctness check, costs, failure cases and commands
 to repeat the work. Keep measurements in text form. Captures, device logs
 and build products stay local.
 
+The [adoption register](ADOPTION.md) tracks defaults, options, playable
+scenes and separate trials. [Stage A](stage-a/README.md) compares scaled
+tile collision and stacked water on three devices. The
+[delivery sequence](PLAN.md#delivery-sequence) records stages B–D.
+
 The [R&D 4 results](rd04-results/README.md) include a reproducible check
 of the final comparisons and a list of changes to engine defaults.
+See the [mine guide](../doc/source/mine.md) for playable entry points,
+optional switches and the scope of each default.
 
 [Deep Shift](streamed-mine/README.md) follows the mine from a reservoir
 breach through two collapses, terrain eviction and process recovery.
@@ -26,7 +33,7 @@ See the [research plan](PLAN.md) for what remains open after each
 series and the proposed sequence beyond the water tests.
 
 [R&D 4 plan · Shared change tracking, material profiles and granular flow](rd04-plan.md)
-covers the current series. The [4.0 protocol](rd04-method/protocol.md)
+covers the completed series. The [4.0 protocol](rd04-method/protocol.md)
 defines the controls for subsequent measurements. The [model checks](rd04-models/README.md)
 and [baked fracture study](rd04-models/hybrid.md) separate local analytical
 results from the proposed device experiments.

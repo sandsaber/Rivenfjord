@@ -130,7 +130,7 @@ Transfers water between stacked galleries through holes cut in two-layer rock fl
 
 **Methods**
 
-- `advance(expected: int) -> PackedInt64Array`
+- `advance(expected: int, reference: bool) -> PackedInt64Array`
 - `parcels() -> PackedInt64Array`
 - `restore(bytes: PackedByteArray) -> int`
 - `slab(level: int) -> PackedByteArray`
@@ -1933,7 +1933,7 @@ Builds coloured cube faces with optional greedy merging and palette lookup.
 - `_set_opaque_material(material: Material)`
 - `_set_transparent_material(material: Material)`
 - `build_mesh(voxel_buffer: VoxelBuffer, materials: Array, additional_data: Dictionary) -> Mesh`
-- `build_mesh_with_collision(voxel_buffer: VoxelBuffer) -> Dictionary`
+- `build_mesh_with_collision(voxel_buffer: VoxelBuffer, collision_pitch: float) -> Dictionary`
 - `build_vertex_count(buffer: VoxelBuffer) -> int`
 - `color_channel_index() -> int`
 - `generate_mesh_from_image(image: Image, voxel_size: float) -> Mesh`
@@ -1969,7 +1969,7 @@ Builds coloured cube faces with optional greedy merging and palette lookup.
 
 **Rivenfjord additions**
 
-`build_mesh_with_collision(voxel_buffer: VoxelBuffer) -> Dictionary`, `build_vertex_count(buffer: VoxelBuffer) -> int`, `color_channel_index() -> int`, `get_color_channel() -> int`, `get_greedy() -> bool`, `is_greedy() -> bool`, `set_color_channel(color_channel: int)`, `set_greedy(greedy: bool)`, `set_packed_face_masks(enabled: bool)`, `color_channel`, `greedy`
+`build_mesh_with_collision(voxel_buffer: VoxelBuffer, collision_pitch: float) -> Dictionary`, `build_vertex_count(buffer: VoxelBuffer) -> int`, `color_channel_index() -> int`, `get_color_channel() -> int`, `get_greedy() -> bool`, `is_greedy() -> bool`, `set_color_channel(color_channel: int)`, `set_greedy(greedy: bool)`, `set_packed_face_masks(enabled: bool)`, `color_channel`, `greedy`
 
 
 ### VoxelMesherBlocky

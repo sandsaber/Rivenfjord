@@ -21,6 +21,19 @@ For a rounded surface and a smooth opening, see the
 [Transvoxel example](meshers.md#smooth-mesh-edits). It renders the same
 source model using a signed distance field.
 
+## Mesh and collision updates
+
+The add-on builds each edited tile and its collider from the same
+indexed CPU surfaces. With `mesher.build_mesh_with_collision(buffer, pitch)`,
+scale the visual node by `pitch` and leave the collider at unit scale.
+The triangles already include the pitch. Omitting the second argument
+keeps both outputs in voxel units. An empty tile clears both resources.
+
+The [three-device comparison](https://github.com/sandsaber/Rivenfjord/blob/master/research/stage-a/README.md)
+replays cuts and repairs across tile seams. This change covers the
+colour-grid add-on and cabin. [Mesh fracture](fracture.md) has its own
+publication path.
+
 ## Build a wall
 
 Install the [desktop ZIP](setup/loading_in_godot.md). It includes

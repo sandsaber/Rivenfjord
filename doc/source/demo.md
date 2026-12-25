@@ -20,6 +20,9 @@ To keep a previous
 world and try the new rooms, run `bash rust/demo/start.sh -- --interiors`
 from the repository root. This save persists across launches.
 
+For mining, cave-ins and flooding, [choose a mine scene](mine.md).
+Each uses a separate launch command and leaves the coast save alone.
+
 ## Language
 
 The demo opens in English on first launch. Press **Esc** or **F1** to

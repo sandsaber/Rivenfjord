@@ -237,6 +237,11 @@ impl Mine {
                         continue;
                     }
                     removed += 1;
+                    // The hydraulic bed samples exactly y=1. A successful cut
+                    // only opens this column, even at a shared mesh seam.
+                    if y == 1 {
+                        self.field[4 * (z * WIDTH + x)] = 0.;
+                    }
                     for zz in z.saturating_sub(1)..=(z + 1).min(LENGTH - 1) {
                         for xx in x.saturating_sub(1)..=(x + 1).min(WIDTH - 1) {
                             let neighbor = address(xx, y, zz).0;
@@ -248,9 +253,6 @@ impl Mine {
             }
         }
         self.dirty &= self.resident;
-        if removed > 0 {
-            self.refresh();
-        }
         Some(removed)
     }
 

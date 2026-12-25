@@ -6,6 +6,12 @@ stream around the player on `high`, four on `medium` and `low`. A seed
 of 731 keeps the trail, cave mouths and building site in the same places on
 each visit.
 
+## Comparing updates
+
+See the [mine guide](../../doc/source/mine.md#compare-update-policies)
+for the shared `--reference-updates` switch and the [Stage A replay](../../research/stage-a/README.md)
+for scaled tile collision and stacked water on three devices.
+
 ## Abandoned mine
 
 From `rust/`, run `bash demo/start.sh res://mine/mine.tscn`. This expedition

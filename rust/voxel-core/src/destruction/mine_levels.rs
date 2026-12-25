@@ -24,6 +24,10 @@ struct Deck {
     field: Vec<f32>,
     // Number of intact rock voxels under each cell, counted from the bottom.
     rock: Vec<u8>,
+    // Only a freshly constructed level is known to be at rest. Restored
+    // velocities may still carry momentum even if integer transfers round to 0.
+    #[serde(skip)]
+    resting: bool,
 }
 
 impl Deck {
@@ -32,6 +36,7 @@ impl Deck {
             ml: vec![0; N],
             field: vec![0.; 4 * N],
             rock: vec![2; N],
+            resting: true,
         };
         for i in 0..N {
             if basin(i) {
@@ -182,6 +187,15 @@ impl MineLevels {
     }
 
     pub fn advance(&mut self, expected: u32) -> Option<[i64; 12]> {
+        self.step(expected, false)
+    }
+
+    /// Dense control for comparing the optimized simulation with grid_step.
+    pub fn advance_reference(&mut self, expected: u32) -> Option<[i64; 12]> {
+        self.step(expected, true)
+    }
+
+    fn step(&mut self, expected: u32, reference: bool) -> Option<[i64; 12]> {
         if self.tick != expected {
             return None;
         }
@@ -191,7 +205,9 @@ impl MineLevels {
         let mut holes = [0; 2];
         for p in self.flight.pop_front()? {
             landed[p.level] += p.ml;
-            self.decks[p.level + 1].ml[p.cell] += p.ml;
+            let target = &mut self.decks[p.level + 1];
+            target.ml[p.cell] += p.ml;
+            target.resting = false;
         }
         let mut group = Vec::new();
         for (level, d) in self.decks.iter_mut().enumerate() {
@@ -210,12 +226,17 @@ impl MineLevels {
                     let ml = (*v).min(demand.round() as i64);
                     *v -= ml;
                     leaving[level] += ml;
+                    d.resting = false;
                     group.push(Drop { level, cell: i, ml });
                 }
             }
-            let next = flood::grid_step(WIDTH, 0.5, &d.ml, &d.field, 1. / 30.)?;
-            d.ml = next.water;
-            d.field = next.field;
+            if reference {
+                let next = flood::grid_step(WIDTH, 0.5, &d.ml, &d.field, 1. / 30.)?;
+                d.ml = next.water;
+                d.field = next.field;
+            } else if !d.resting {
+                (d.ml, d.field) = flood::grid_state_step(WIDTH, 0.5, &d.ml, &d.field, 1. / 30.)?;
+            }
         }
         self.flight.push_back(group);
         self.tick = tick;

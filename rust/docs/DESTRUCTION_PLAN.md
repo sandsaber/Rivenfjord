@@ -15,7 +15,13 @@ smallest failing fixture. See the [original motion investigation](CASTLE_MOTION.
 and [add-on contract](../../doc/source/fracture.md). All shell commands on
 this page run from `rust/` unless stated otherwise.
 
-### Active work · 24 December 2026
+### Active work
+
+[Stage A](../../research/stage-a/README.md) transferred the mine's
+CPU collision path to scaled colour-grid tiles. The
+[adoption register](../../research/ADOPTION.md) lists the current
+consumers and the [A–D plan](../../research/PLAN.md#delivery-sequence)
+keeps the remaining integration work separate from numbered studies.
 
 The [research plan](../../research/PLAN.md) records the handoff from
 the local mine and water studies. The [adaptive grid](../../research/water-grid/README.md)
@@ -57,8 +63,8 @@ a large A16 response to 3D render scale.
 transit between three fixed galleries. Its
 [contact restart](../../research/mine-rejoin/README.md) replays the
 native Jolt world through a confirmed collision and serves three
-reconnecting clients. The next water study tracks connected volumes
-in streamed cave geometry.
+reconnecting clients. The [next water study](../../research/PLAN.md#next-goal)
+tracks connected volumes in streamed cave geometry.
 
 [Godot class compatibility](API_COMPATIBILITY_PLAN.md) has its own plan.
 The former R9 label there is independent of stages 9.1–9.6 below.

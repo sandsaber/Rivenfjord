@@ -120,7 +120,20 @@ pub fn grid_step(
     field: &[f32],
     seconds: f32,
 ) -> Option<GridStep> {
-    solve(width, pitch, water, field, seconds, None, None, None).map(|(step, _)| step)
+    solve::<false>(width, pitch, water, field, seconds, None, None, None).map(|(step, _)| step)
+}
+
+/// Advance a uniform grid when the caller only needs the next simulation state.
+/// Use grid_step instead when any consumer reads flux or a surface this tick.
+pub fn grid_state_step(
+    width: usize,
+    pitch: f32,
+    water: &[i64],
+    field: &[f32],
+    seconds: f32,
+) -> Option<(Vec<i64>, Vec<f32>)> {
+    let (step, _) = solve::<true>(width, pitch, water, field, seconds, None, None, None)?;
+    Some((step.water, step.field))
 }
 
 /// Aligned 2x2 finite volumes over a dense input/output grid. Pass the
@@ -137,7 +150,7 @@ pub fn adaptive_grid_step(
     if detail.len() != water.len() || detail.iter().any(|&v| v > 2) {
         return None;
     }
-    solve(
+    solve::<false>(
         width,
         pitch,
         water,
@@ -179,7 +192,7 @@ pub(super) fn porous_routed(
     {
         return None;
     }
-    solve(
+    solve::<false>(
         width,
         pitch,
         water,
@@ -197,7 +210,7 @@ fn height(depth: f32, bed: f32, void: f32) -> f32 {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn solve(
+fn solve<const STATE_ONLY: bool>(
     width: usize,
     pitch: f32,
     water: &[i64],
@@ -294,7 +307,13 @@ fn solve(
         water.to_vec()
     };
     let mut state = field.to_vec();
-    let mut flux = vec![0; 4 * n];
+    // Adaptive redistribution and the routed kernel both consume the flux array.
+    debug_assert!(!STATE_ONLY || (detail.is_none() && route.is_none()));
+    let mut flux = if STATE_ONLY {
+        Vec::new()
+    } else {
+        vec![0; 4 * n]
+    };
     for i in 0..n {
         let k = 4 * i;
         let coarse = !layout.is_empty() && layout[i] == 2;
@@ -362,8 +381,10 @@ fn solve(
                 next[j] += delta;
             }
             state[v] = velocity;
-            flux[k + axis] = delta;
-            flux[v] = (delta as f64 * f64::from(pores / open)).round() as i64;
+            if !STATE_ONLY {
+                flux[k + axis] = delta;
+                flux[v] = (delta as f64 * f64::from(pores / open)).round() as i64;
+            }
         }
     }
     if let Some(worker) = route {
@@ -380,14 +401,16 @@ fn solve(
     for i in blocks {
         distribute(i, width, &mut next, &mut state, &mut flux);
     }
-    for (i, &ml) in next.iter().enumerate() {
-        let k = 4 * i;
-        let depth = ml as f32 / area_ml;
-        let depth = pores_by_cell.map_or(depth, |p| height(depth, field[k + 1], p[i][0]));
-        surface[k] = field[k].max(0.) + depth;
-        surface[k + 1] = depth;
-        surface[k + 2] = state[k + 2];
-        surface[k + 3] = state[k + 3];
+    if !STATE_ONLY {
+        for (i, &ml) in next.iter().enumerate() {
+            let k = 4 * i;
+            let depth = ml as f32 / area_ml;
+            let depth = pores_by_cell.map_or(depth, |p| height(depth, field[k + 1], p[i][0]));
+            surface[k] = field[k].max(0.) + depth;
+            surface[k + 1] = depth;
+            surface[k + 2] = state[k + 2];
+            surface[k + 3] = state[k + 3];
+        }
     }
     Some((
         GridStep {

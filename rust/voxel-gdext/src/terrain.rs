@@ -224,13 +224,20 @@ impl PendingRenderSurface {
 
     /// Expand all material slots in render order without reading back the GPU mesh.
     /// Only for cube meshes where the visual and collision triangles coincide.
-    pub(crate) fn cube_faces(surfaces: &[Self]) -> Option<PackedVector3Array> {
+    pub(crate) fn cube_faces(surfaces: &[Self], pitch: f32) -> Option<PackedVector3Array> {
+        if !pitch.is_finite() || pitch <= 0. {
+            return None;
+        }
         let mut faces = PackedVector3Array::new();
         faces.resize(surfaces.iter().map(|s| s.indices.len()).sum());
         let mut target = faces.as_mut_slice().iter_mut();
         for surface in surfaces {
             for &index in &surface.indices {
-                *target.next()? = *surface.vertices.get(usize::try_from(index).ok()?)?;
+                let vertex = *surface.vertices.get(usize::try_from(index).ok()?)? * pitch;
+                if !vertex.is_finite() {
+                    return None;
+                }
+                *target.next()? = vertex;
             }
         }
         Some(faces)

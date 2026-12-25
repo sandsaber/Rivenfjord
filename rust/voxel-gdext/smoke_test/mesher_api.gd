@@ -278,6 +278,12 @@ func cubes_materials_and_generate_mesh_from_image() -> void:
 		if reference and not pair.is_empty():
 			var visual: Mesh = pair.mesh
 			var shape: ConcavePolygonShape3D = pair.shape
+			for pitch in [0.2, 1.75]:
+				var scaled: Dictionary = mesher.build_mesh_with_collision(buffer, pitch)
+				var transform := Transform3D.IDENTITY.scaled(Vector3.ONE * pitch)
+				_ok(scaled.mesh.get_faces() == reference.get_faces() and
+					scaled.shape.get_faces() == transform * reference.get_faces(),
+					"only collision faces scale with pitch %s" % pitch)
 			_ok(visual.get_surface_count() == 2 and visual.surface_get_material(0) == opaque
 				and visual.surface_get_material(1) == transparent, "both materials retained")
 			_ok(reference.get_faces() == visual.get_faces() and shape.get_faces() == reference.get_faces(),
@@ -288,6 +294,8 @@ func cubes_materials_and_generate_mesh_from_image() -> void:
 	mesher.set_greedy_meshing_enabled(true)
 	var air := VoxelBuffer.new()
 	air.create(6, 6, 6)
+	for pitch in [0.0, -0.5, INF, NAN, 3.4e38]:
+		_ok(mesher.build_mesh_with_collision(buffer, pitch).is_empty(), "invalid collider scale")
 	_ok(mesher.build_mesh_with_collision(air).is_empty(), "empty volume clears mesh and shape")
 
 	# Explicit array wins for the slots it covers; uncovered slots still fall

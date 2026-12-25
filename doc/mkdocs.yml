@@ -52,6 +52,7 @@ validation:
 nav:
   - Home: index.md
   - Play the demo: demo.md
+  - Mine scenes and engine defaults: mine.md
   - Shattered Coast: shattered-coast.md
   - Getting started:
       - Use Rust without Godot: setup/standalone.md

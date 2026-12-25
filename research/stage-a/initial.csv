@@ -1,0 +1,10 @@
+device,metric,reference_median_us,default_median_us,paired_saving_pct,wins
+Mac,tile_build,95232.0,19927.0,79.04,12
+Mac,tile_intervals,112392.5,99336.0,11.21,12
+Mac,water_steps,4976.0,2798.0,43.91,12
+A16,tile_build,575727.0,93640.5,83.69,12
+A16,tile_intervals,608689.0,267550.5,55.42,12
+A16,water_steps,22247.0,10798.5,51.54,12
+S26,tile_build,190010.0,55727.5,68.97,12
+S26,tile_intervals,198860.5,106065.5,45.15,12
+S26,water_steps,17920.5,9921.0,44.38,12
