@@ -139,6 +139,22 @@ revision on a changed patch even if the released list is empty. On load,
 rebuild the contacts from saved fields and reject work from the previous
 world instance.
 
+### Move a load across a span
+
+Call `voxel_core::destruction::stress::span_response` with two `Seat`
+values and a slice of `Load` values. Each seat specifies a contact
+centroid in metres, an area in m² and a pressure limit in Pa. Include
+the span's own mass, the loads it carries and each moving load once.
+For shared piers, pass only the loads on this span.
+
+The result gives forces in newtons, pressure at each seat and the
+longitudinal moment that would remain after an overloaded seat failed.
+Check both overload flags. Losing both seats means free fall even when
+the reported moment is zero. The host decides whether to crush a seat
+and when to transfer bodies to physics. See the
+[bridge experiment](https://github.com/sandsaber/Rivenfjord/blob/master/research/e4-bridge/README.md)
+for the assumptions and measured limits.
+
 ## What the host supplies
 
 | Task | Provided by the core | Provided by the host |

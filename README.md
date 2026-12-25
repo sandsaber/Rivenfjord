@@ -46,6 +46,8 @@ before and after the change. The [restart comparison](research/e2-retry/README.m
 follows a falling beam across a process restart and shows what happens
 when an old hit arrives after the save. On [Raven tower](research/e3-contacts/README.md),
 four cuts break the roof contacts while leaving the posts standing.
+The [bridge crossing](research/e4-bridge/README.md) shows why the
+same damaged span can carry a 5 t cart and collapse under 10 t.
 
 ## Run the demos
 

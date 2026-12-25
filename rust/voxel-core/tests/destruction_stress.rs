@@ -1,4 +1,4 @@
-use voxel_core::destruction::stress::{bearing_loads, Bearing, Load};
+use voxel_core::destruction::stress::{bearing_loads, span_response, Bearing, Load, Seat};
 use voxel_core::math::Vector3f as V;
 
 fn load(kg: f32, x: f32) -> Load {
@@ -181,4 +181,91 @@ fn lateral_strike_follows_the_seed_material_and_hit_point() {
     assert_ne!(a, strike(v.clone(), 732, 0., 1));
     assert_ne!(a, strike(v.clone(), 731, 0.5, 1));
     assert_ne!(a, strike(v.clone(), 731, 0., 2));
+}
+
+#[test]
+fn moving_weight_balances_each_seat_until_the_weaker_joint_breaks() {
+    let bed = [-5., 5.].map(|x| Seat {
+        point: load(0., x).point,
+        area: 2.,
+        capacity_pa: 1_600_000.,
+    });
+    let mut damaged = bed;
+    damaged[1].area = 0.55;
+    let mut first = None;
+    for step in 0..=100 {
+        let x = step as f32 * 0.1 - 5.;
+        let loads = [load(160000., 0.), load(8000., 0.), load(10000., x)];
+        let control = span_response(bed, &loads).unwrap();
+        let actual = span_response(damaged, &loads).unwrap();
+        let [a, b] = actual.forces_n;
+        assert!((a + b - 178000. * 9.81).abs() < 1e-6);
+        assert!((b * 10. - (178000. * 5. + 10000. * f64::from(x)) * 9.81).abs() < 0.1);
+        assert!((b - control.forces_n[1]).abs() < 0.1);
+        assert_eq!(control.overloaded, [false, false]);
+        if actual.overloaded[1] {
+            first.get_or_insert(step);
+            assert!((actual.unbalanced_nm - b * 10.).abs() < 0.1);
+        } else {
+            assert_eq!(actual.unbalanced_nm, 0.);
+        }
+    }
+    assert_eq!(first, Some(58));
+}
+
+#[test]
+fn centroid_shift_rotated_axis_and_no_tension() {
+    let bed = [0., 4.].map(|z| Seat {
+        point: V::new(1., 2., z),
+        area: 1.,
+        capacity_pa: 1e6,
+    });
+    let weight = Load {
+        kg: 100.,
+        point: V::new(1., 3., 2.),
+    };
+    let mut wider = bed;
+    wider[1].point.z = 5.;
+    let intact = span_response(bed, &[weight]).unwrap();
+    let moved = span_response(wider, &[weight]).unwrap();
+    assert!((moved.forces_n[0] - 60. * 9.81).abs() < 1e-5);
+    assert!(moved.forces_n[0] > intact.forces_n[0]);
+    let beyond = span_response(
+        bed,
+        &[Load {
+            point: V::new(1., 3., 6.),
+            ..weight
+        }],
+    )
+    .unwrap();
+    assert_eq!(beyond.forces_n[0], 0.);
+    assert!((beyond.unbalanced_nm - 1962.).abs() < 1e-6);
+    assert!(span_response([bed[0]; 2], &[weight]).is_err());
+    assert!(span_response(bed, &[]).is_err());
+    assert!(span_response(bed, &[load(-1., 1.)]).is_err());
+    assert!(span_response(bed, &[load(1., f32::NAN)]).is_err());
+    for bad in [0., -1., f32::NAN, f32::INFINITY] {
+        assert!(span_response(
+            [
+                Seat {
+                    area: bad,
+                    ..bed[0]
+                },
+                bed[1]
+            ],
+            &[weight]
+        )
+        .is_err());
+        assert!(span_response(
+            [
+                Seat {
+                    capacity_pa: bad,
+                    ..bed[0]
+                },
+                bed[1]
+            ],
+            &[weight]
+        )
+        .is_err());
+    }
 }

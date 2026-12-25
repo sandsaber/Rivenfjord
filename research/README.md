@@ -9,6 +9,10 @@ presents selected scenes. Its edited reel illustrates game behaviour.
 Use the separate [timing samples](c6-rollout/measurements.csv) for
 performance comparisons.
 
+[E4](e4-bridge/README.md) measures both reactions under a moving cart.
+A damaged seat carries 5 t and fails under 10 t. The comparison includes
+a field reload and a separate check across Godot versions.
+
 [E3](e3-contacts/README.md) cuts four contacts on Raven tower while
 keeping the posts. It compares all 209 authored links with local
 measurements and reloads the edited fields halfway through.

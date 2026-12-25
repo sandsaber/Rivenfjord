@@ -15,15 +15,21 @@ to run. The order below is a proposal. Public release remains on hold.
 | C · Combined research | [C1](c1-mine/README.md), [C2](c2-arch/README.md), [C3](c3-sluice/README.md), [C4](c4-policy/README.md) and [C5](c5-combined/README.md) measured and [C6](c6-rollout/README.md) integrated | Couple irregular cuts, live support, materials, Jolt and water. Measure coordinated and independent updates against a full reference on held-out traces. |
 | Documentation before D | [Demo gallery](../doc/source/demos/index.md) and [technical index](../rust/docs/README.md) | Show recorded results before setup. Link each scene to controls, save behaviour and the relevant test. |
 | D · Independent host | [D1](d1-host/README.md), [D2](d2-stream/README.md), [D3](d3-prefetch/README.md), [D4](d4-aim/README.md), [D5](d5-saves/README.md), [D6](d6-roofs/README.md), [D7](d7-flood/README.md), [D8](d8-timber/README.md), [D9](d9-drift/README.md) and [D10](d10-twin/README.md) measured | [Load, render, cut and restore](#later-integration) outside Godot. Reuse that fixture for C++, Unreal, Unity and Bevy. Finish with the [city stress test](#final-city-stress-test). |
-| E · Portability | [E1](e1-support/README.md), [E2](e2-retry/README.md) and [E3](e3-contacts/README.md) integrated | Share support paths across three hosts and cut handling across the mine and Jolt rooms. Keep body ownership with the host. |
+| E · Portability | [E1](e1-support/README.md), [E2](e2-retry/README.md) and [E3](e3-contacts/README.md) integrated, [E4](e4-bridge/README.md) measured | Share support paths across three hosts and cut handling across the mine and Jolt rooms. Keep body ownership with the host. |
 
 ## Next goal
 
-**E4 · Proposed · Load redistribution on a damaged bridge.** Keep both
-piers connected. Reduce the bearing area on one side and track how much
-load moves to the other. Compare the existing reaction solver against
-force and moment balance before and after a reload. Check whether a
-narrow support fails under a moving load before its last patch disappears.
+**E5 · Proposed · Authoritative bridge collapse and reconnection.**
+Repeat the E4 crossing with the native Jolt server owning the released
+sections and cart. Restore during the fall. Reconnect a client and
+compare body ownership and poses to an uninterrupted server. Include
+clients with different engine versions to check which motion needs
+authoritative updates.
+
+[E4](e4-bridge/README.md) measured pressure and longitudinal moment
+on the middle span. The damaged bearing held 5 t and failed under 10 t
+at step 159. The decision survived a reload and a Godot version change.
+Post-release motion diverged between Godot 4.7.1 and 4.8 on the same Mac.
 
 [E3](e3-contacts/README.md) checks the contact revision independently
 of the list of attached members. The 189-member castle keeps its full
@@ -297,6 +303,19 @@ Keep the rigid solver comparison independent of this experiment. First
 profile contact generation and solving separately from voxel edits. Only
 prototype a custom solver if one measured bottleneck warrants it. Test
 stack stability, friction, sleeping, replay and recovery against Jolt.
+
+**Portable rigid bodies.** Keep the [Oxijolt adapter](../rust/voxel-jolt/Cargo.toml)
+as the first place to try changes. Consider a small Jolt fork only for
+a measured limitation inside the solver that the adapter cannot address.
+Keep the patch isolated and rerun the same regression after each update.
+
+[Bullet 4](https://github.com/bulletphysics/bullet4#readme) is an early
+C++ alpha with multithreaded CPU and CUDA paths. Compare its CPU solver
+with Jolt using the same E4 convex bodies, time step, materials and initial
+velocities. Check build support on both platforms first. Record contact
+counts, step time, sleeping, memory and recovery. Inspect its separate
+[scene and state format](https://github.com/bulletphysics/bullet4/blob/main/docs/b4_file_format.md)
+for reusable ideas. Keep CUDA optional.
 
 **Rigid body performance.** Keep Oxijolt as the baseline. In the
 [RustyJolt data](https://github.com/kkuzar/RustyJolt/blob/master/oracle/speed/results/2026-12-24.csv),

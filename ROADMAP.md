@@ -45,6 +45,8 @@ shares a Rust support graph across the mine, castle and harbour town.
 falling beams and damaged rooms without releasing them twice.
 [E3](research/e3-contacts/README.md) tracks changing contacts on the
 189-member castle and checks the order of the falling roof sections.
+[E4](research/e4-bridge/README.md) measures the reactions on two bridge
+seats and checks the load that brings down the middle span.
 Bindings come later.
 Public release remains on hold.
 
@@ -439,7 +441,7 @@ findings](research/c5-combined/findings.md) for the limits of shared tracking.
 [C6](research/c6-rollout/README.md) enables bounded anchor repair on
 repeated queries and skips diagnostic work during normal mine ticks.
 The [register](research/ADOPTION.md) identifies which callers use each result.
-The [next proposed step](research/PLAN.md#next-goal) checks load redistribution on a damaged bridge.
+The [next proposed step](research/PLAN.md#next-goal) tests server ownership of the falling bridge and client reconnection.
 
 <a id="r9--canonical-api-compatibility"></a>
 

@@ -384,6 +384,46 @@ func reactions(density: float) -> Dictionary:
 	return result
 
 
+## Snapshot two individual seats and the weight carried by this span.
+## Loads on adjacent spans sharing the same pier belong to other joints.
+func span_inputs(id: String, density: float) -> Dictionary:
+	if not _index.has(id) or _removed.has(id) or not is_finite(density) or density <= 0.0:
+		return {}
+	var at: int = _index[id]
+	var beds := PackedVector4Array()
+	var supports := PackedStringArray()
+	var materials := PackedInt32Array()
+	for link in _by_piece.get(id, []):
+		var edge := _links[link]
+		if edge.to != at or edge.patches.is_empty():
+			continue
+		if edge.patches.size() != 1:
+			return {}
+		var patch: Dictionary = edge.patches[0]
+		var p: Vector3 = patch.centroid
+		beds.append(Vector4(p.x, p.y, p.z, patch.area))
+		supports.append(ids[edge.from])
+		materials.append(patch.from_material)
+	if beds.size() != 2 or supports[0] == supports[1]:
+		return {}
+	var imposed := reactions(density)
+	if not imposed.has(id):
+		return {}
+	var center: Vector3 = _states[id][3]
+	var own := Vector4(center.x, center.y, center.z, _relative_masses[at] * density)
+	return {"revision": _revision, "supports": supports, "seats": beds,
+		"materials": Vector2i(materials[0], materials[1]),
+		"loads": PackedVector4Array([own, imposed[id]])}
+
+
+func span_reactions(inputs: Dictionary, moving: Vector4) -> Dictionary:
+	if inputs.get("revision") != _revision:
+		return {}
+	var loads: PackedVector4Array = inputs.loads.duplicate()
+	loads.append(moving)
+	return RivenVolume.span_reactions(inputs.seats, inputs.materials, loads)
+
+
 func carried(density: float) -> Dictionary:
 	var result := reactions(density)
 	for id in result:

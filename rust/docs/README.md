@@ -10,6 +10,7 @@ and [engine status](../../doc/source/status.md) for compatibility.
 
 | Goal | Start here | What to verify |
 | --- | --- | --- |
+| Move a cart over a damaged arch | [Span reactions](../voxel-core/src/destruction/stress.rs) | [Bridge loads and recovery](../../research/e4-bridge/README.md) |
 | Change bearings on Raven tower | [Castle contacts](../voxel-core/src/destruction/support/contacts.rs) | [Full and local measurements](../../research/e3-contacts/README.md) |
 | Retry a cut after a restart | [Support changes](../voxel-core/src/destruction/support/change.rs) | [Mine replay and Jolt room recovery](../../research/e2-retry/README.md) |
 | Check structural support in Rust | [Example](../voxel-core/examples/support_paths.rs) | [Portability audit and three-device comparison](../../research/e1-support/README.md) |

@@ -37,9 +37,11 @@ for mine supports, castle contact paths and town walls.
 [E2](../../research/e2-retry/README.md) handles repeat cuts and
 restores the attached set in the mine and town.
 [E3](../../research/e3-contacts/README.md) follows the loss of contact
-patches while both members survive. The
-[next proposed check](../../research/PLAN.md#next-goal) measures the
-load on each pier of a damaged bridge.
+patches while both members survive.
+[E4](../../research/e4-bridge/README.md) measures how a moving cart
+loads the two seats of a damaged arch. The
+[next proposed check](../../research/PLAN.md#next-goal) moves the
+falling sections to the authoritative server and reconnects a client.
 
 ### Completed work and open questions
 

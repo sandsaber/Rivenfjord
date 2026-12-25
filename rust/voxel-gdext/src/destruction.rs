@@ -21,7 +21,7 @@ use voxel_core::destruction::{
     publication::{CutBatch, PendingTiles, TileBacklog},
     service::{BakeSource, Templates, Workers},
     source::SourceMesh,
-    stress::{bearing_loads, Bearing, Load},
+    stress::{bearing_loads, span_response, Bearing, Load, Seat},
     support::{
         contact_change, joint_components, SupportConfig, SupportLayout, MAX_SUPPORT_LINKS,
         MAX_SUPPORT_NODES,
@@ -1973,6 +1973,57 @@ impl RivenVolumeGD {
                     .collect()
             })
             .unwrap_or_default()
+    }
+
+    /// Seats store world centroids and areas. Loads store world points and kg.
+    #[func]
+    fn span_reactions(
+        seats: PackedVector4Array,
+        materials: Vector2i,
+        loads: PackedVector4Array,
+    ) -> VarDictionary {
+        let mut out = VarDictionary::new();
+        if seats.len() != 2 || loads.len() > MAX_SUPPORT_NODES {
+            return out;
+        }
+        let seat = |index: usize, id: i32| {
+            let v = seats.as_slice()[index];
+            Some(Seat {
+                point: Vector3f::new(v.x, v.y, v.z),
+                area: v.w,
+                capacity_pa: voxel_core::destruction::damage::Material::from_id(id)?.capacity_pa,
+            })
+        };
+        let (Some(a), Some(b)) = (seat(0, materials.x), seat(1, materials.y)) else {
+            return out;
+        };
+        let applied: Vec<_> = loads
+            .as_slice()
+            .iter()
+            .map(|p| Load {
+                point: Vector3f::new(p.x, p.y, p.z),
+                kg: p.w,
+            })
+            .collect();
+        if let Ok(result) = span_response([a, b], &applied) {
+            out.set(
+                "forces_n",
+                &PackedFloat64Array::from(result.forces_n.as_slice()),
+            );
+            out.set(
+                "pressure_pa",
+                &PackedFloat64Array::from(result.pressure_pa.as_slice()),
+            );
+            out.set(
+                "overloaded",
+                Vector2i::new(
+                    i32::from(result.overloaded[0]),
+                    i32::from(result.overloaded[1]),
+                ),
+            );
+            out.set("unbalanced_nm", result.unbalanced_nm);
+        }
+        out
     }
 
     /// Evaluate one landing of a uniform span. Each seam is (local X, remaining strength).
