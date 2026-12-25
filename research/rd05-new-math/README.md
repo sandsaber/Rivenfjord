@@ -1,15 +1,16 @@
 # R&D 5 · More voxels a frame on a weak machine
 
 Opening record of 2026-12-25 on `poc_new_math_formula`, revised after its
-first and second rounds, and read a second time after the synchronisation
-that followed the rewrite of the history. What stood at the opening: a base that passed the
-check with three optional steps skipped, what one block of each kind of work
-costs on this machine and what the paging costs on the emulated weak machine
-K, a survey written from the code and the committed records, and fifteen
-hypotheses that came through a skeptical screening — one to keep, thirteen
-worth a changed version, one to drop. At the opening nothing was prototyped
-and no default changed. **The state now is under *The state after round 2*,
-below the state after round 1, which is kept as it stood.**
+first, second and third rounds, and read a second time after the
+synchronisation that followed the rewrite of the history. What stood at the
+opening: a base that passed the check with three optional steps skipped, what
+one block of each kind of work costs on this machine and what the paging
+costs on the emulated weak machine K, a survey written from the code and the
+committed records, and fifteen hypotheses that came through a skeptical
+screening — one to keep, thirteen worth a changed version, one to drop. At
+the opening nothing was prototyped and no default changed. **The state now
+is under *The state after round 3*, below the states after rounds 2 and 1,
+which are kept as they stood.**
 
 **The state after round 1**, as it stood when that round was recorded; what
 round 2 changed is in the next block. The sections below keep the record of
@@ -94,6 +95,79 @@ In short:
   ARM and Apple Silicon. The whole check builds for this machine alone.
 - **Not decided:** **which hypothesis is prototyped next**.
 
+**The state after round 3.** Master was merged into the branch four times in
+the round; **no default changed**; two measuring changes were committed and
+each is on `origin`. A rule for the round was written down before its first
+measurement and is kept as written
+([Method](#the-rule-of-round-3-written-before-measuring)). Every number and
+verdict below is from the facts of the round, and each is recorded in
+[5.2](5.2-fjord-column.md#round-3-the-arms-at-the-depth-of-the-demo) or
+[5.4](5.4-counters.md), or in the scenario's own
+[file of facts](facts/round-3.md), with what is measured and what is not.
+In short:
+
+- **In the tree, committed and on `origin`:** three rows of the generator at
+  Bit32, the depth of the demo (`e8e3a00…`), and the counters of the round
+  (`eee46da…`) — ten fields on the PROBE line: the three sums of the pool's
+  threads, the queue's peak and the publication in three parts. **No
+  default changed: the engine computes what it computed at the end of
+  round 2.**
+- **Measured — by the scenario, three runs.** The Fjord column at Bit32: A
+  26.264, B 23.913, C 16.169 µs a block — **at the depth of the demo the
+  lanes are 38.4 % under the closure**; the same session gives 43.2 % at
+  Bit16 ([5.2](5.2-fjord-column.md#round-3-the-arms-at-the-depth-of-the-demo)).
+  The depth itself was read from the code, not off a running terrain.
+- **Measured — the base of the round on K**, three runs after the third
+  merge: the time to calm 100.4, 83.2, 0 and 65.8 ms at the arrival, the
+  teleport, the flight and the step back; no frame over 25 ms; a loaded
+  block 28.1 µs and a mesh 29.9 µs at the arrival
+  ([Baseline](#the-base-of-round-3-and-the-rows-at-two-depths-round-3)).
+- **Measured — the counters on K.** At the arrival the one thread of the
+  pool spends 44.7 ms inside its tasks, 534.9 ms waiting for work and 1.1 ms
+  in the loop of the runner: inside the tasks 8 % of the three. The
+  publication of the arrival, in the worst update of each part — the three
+  maxima are not one update's: 6284 µs on colliders, 21 on freeing and
+  5272 on meshes. **The share of uniform blocks was not
+  counted**, for meshes or for loaded data
+  ([5.4](5.4-counters.md#what-came-of-it)).
+- **Judged by the rule of the round — once.** Its first point, on the
+  counters: the price of a loaded block moved by 1.8 % against the base,
+  over the rule's 1.5 % — by the rule's letter *the instrument distorts,
+  and that is written down*; what follows from that the rule does not say.
+  A mesh moved by 0.4 %. **The counters are in the tree** (`eee46da`). By
+  the code of the run they stayed because its conditions held — green quick
+  checks, the reviewer's list empty or the repair after it green, three runs
+  of K passed and a green smoke run — and none of the five points the
+  reviewer was given names a distortion: the reviewer is asked before the
+  probe that computes it. **The reviewer's verdict is in no record**, and
+  the decision to keep a change that distorts was written down by nobody
+  ([5.4](5.4-counters.md#decision)). **Its second point judged nothing**: no
+  speed-up was tried. **The endpoint E1 + E2 judged nothing**, as before.
+- **Not made: the uniform mesh block without the gather.** The scenario's
+  code makes the prototype only when the share of uniform mesh blocks at the
+  arrival is at least 25 %; not counted, it was not made, no confirmer was
+  asked, and **there is no `5.5`** — the "drop" among the facts is a value
+  the code holds for that case
+  ([Hypotheses](#hypotheses), its last block).
+- **What master brought** — read, not built or run: after its first merge
+  nothing of the pipeline the round measures, and in that one a single
+  function off the publication path of a terrain; and two methods to carry
+  to the places R&D 5 measures, named and not built
+  ([Survey](#survey)).
+- **The whole check at the end of the round:** `verify: OK, 12 steps run, 3
+  skipped` — the scenario's entry in the file of facts, with the command and
+  no tree beside it; not run by the scribe. On which tree it ran the entry
+  does not say: by the order of the code it was `092f4ca…` with the file of
+  facts uncommitted, an inference; the five tests of the counters' commit
+  are in its second step, and no line names them
+  ([The full check](#the-full-check)). **From the first
+  merge to 19:28 one test of the gate's Python suite was red**, by the file
+  of facts, and no check saw it.
+- **Not covered:** ThreadSanitizer — the counters add state shared between
+  threads —, the render bench, real weak devices, ARM and Apple Silicon.
+- **Not decided:** **which hypothesis is prototyped next**, and whether the
+  rule of round 3 stands for the next round ([After round 3](#after-round-3)).
+
 The lines this note cites in the three files the metric changed —
 `rust/demo/tools/stream_probe.gd`,
 `rust/voxel-core/benches/block_task_bench.rs` and
@@ -108,6 +182,18 @@ notes of round 1 revised them; what it found unverified is marked in
 [5.1](5.1-measure.md) and in the part of [5.2](5.2-fjord-column.md) that
 round 1 wrote, and the questions put to that round are answered under
 [The owner's questions after round 1](#the-owners-questions-after-round-1).
+*The records of round 3 were read a second time too*: the passages that
+reading changed are marked *Second reading* in this note and in
+[5.4](5.4-counters.md), and the questions it put in the owner's name are
+answered under [The owner's questions after the second reading of round
+3](#the-owners-questions-after-the-second-reading-of-round-3).
+The notes of round 3 cite SHAs of the clone — `e8e3a00…` for
+[5.2](5.2-fjord-column.md#round-3-the-arms-at-the-depth-of-the-demo) and
+`eee46da…` for [5.4](5.4-counters.md) — and each says so. **One file moved
+twice in the round:** `rust/voxel-gdext/src/terrain.rs` took seven lines at
+`:227` in the first merge of master and more from the counters, so a line of
+it that a note of an earlier round cites is that many lines higher in the
+tree now ([After round 3](#after-round-3), item 11).
 
 Names used in this note:
 
@@ -121,12 +207,21 @@ Names used in this note:
   text and the raw output of every call are in the journal of the run,
   which is kept outside the repository
   ([the scenario in its code](#round-2-the-scenario-in-its-code-and-in-the-journal-of-its-run))
-  — still in no file of the repository.
+  — still in no file of the repository. *Round 3, second reading:* for the
+  runs of this round no such journal was found. The text of every ask the
+  scenario gave is in the client's model IO logs, outside the repository,
+  for the three actors that have one — the scribe of [5.4](5.4-counters.md),
+  the reader and the scribe of the record — and for no other: what the
+  engineer, the reviewer and the confirmer were asked and answered is in
+  none ([Checks of round 3](#checks-of-round-3)).
 - **The reading** is the independent reader's list of what was unclear or
   unsupported in the first version of the notes of the round; each item the
   scribe could check, it checked. *Round 2:* the second such list, on the
   records of the round, is answered under
   [The owner's questions after round 2](#the-owners-questions-after-round-2).
+  *Round 3:* the third, on the records of that round, under
+  [The owner's questions after the second reading of round
+  3](#the-owners-questions-after-the-second-reading-of-round-3).
 - **The confirmer**, and in round 2 **the engineer** and **the reviewer**,
   are steps of the scenario, known to the facts only by what the facts
   quote of them: the engineer's work and what it ran, the confirmer's
@@ -139,6 +234,26 @@ Names used in this note:
   another's work, not of model
   ([Method](#round-2-the-scenario-in-its-code-and-in-the-journal-of-its-run)).
   **By what rule the confirmer sets its confidence is in no record.**
+- **The file of facts** (round 3) is what the fourth point of the round's
+  rule asked for: a file in the repository,
+  [`facts/round-3.md`](facts/round-3.md), that the scenario fills itself
+  with what its commands printed — the PROBE lines of every run verbatim,
+  the HEAD each library was built from, the medians and the last run's row
+  of each bench session, and the last line of the whole check. What it does
+  not hold — the rows of the other runs, a log of the check — its own
+  introduction says. **The scout** is the step that inventories what a merge
+  of master brought, in a note under `survey/`; **the code of the run** is
+  the lowered form of the scenario's draft that a run actually executed,
+  kept on this machine alone under `.zcode/workflow-runs/`, where git does
+  not look ([Checks of round 3](#checks-of-round-3)). **Two numberings of
+  one draft.** The rule's section and the introduction of the file of facts
+  cite the draft as it stood at 19:01, when the rule was committed; the
+  draft was written again at 19:08:41, and from the base of the round on
+  every line is 86 lines lower, because the section of the second merge of
+  master was put in before it. The rule's section is left as it was
+  written — the scenario's own order — so its numbers are the old ones;
+  every other citation names the file and gives the new number
+  ([Checks of round 3](#checks-of-round-3)).
 - **The run's record** is the list of facts the run handed to the scribe
   with the task of writing this note: the base commit, the verdict of the
   check, the Criterion table, the four probe runs, the list of the survey
@@ -200,6 +315,12 @@ machine, and which change buys the most of it for the least risk?
   and its rule of three other conditions took the passes
   ([Method](#round-2-the-parsing-corrected-and-the-rule-as-it-was-applied),
   [the scenario in its code](#round-2-the-scenario-in-its-code-and-in-the-journal-of-its-run)).
+  *Round 3:* a rule for the round was written down **before** its first
+  measurement — thresholds on the target rows, on the control rows and on
+  the rows that are not targets, the probe of K and a confirmer
+  ([Method](#the-rule-of-round-3-written-before-measuring)); its second
+  point has judged no speed-up, because none was tried, and the endpoint
+  judged nothing in that round either.
 
 The survey took six areas of the engine — generation, meshing, storage,
 paging, destruction and the Godot boundary — one note on the measures and
@@ -210,6 +331,8 @@ an inventory of what master's merge brought,
 [master-changes-round-2](survey/master-changes-round-2.md), and five web
 studies of other engines with an [index](survey/engines.md). None of the
 seven was read by the scribe of this revision, and none is summarised here.
+*Round 3:* two inventories more, of what master's first and second merges of
+the round brought, summed up under [Survey](#survey).
 
 ## Baseline
 
@@ -268,6 +391,71 @@ the tip of `origin/poc_new_math_formula`
 the merge touch `rust/`: the two of the table in bold
 (`git log cc6bc5c1..HEAD -- rust`).
 
+*Round 3.* **Master was merged into the branch four times** — the first by
+the scenario at the opening of the round; the second, the third and the
+fourth at the owner's request, the second by the scenario and the last two
+by hand while steps of the round were reading (the file of facts, `:180-204`
+and `:269-282`):
+
+| Merge | Time | Second parent | Commits of master brought | Files |
+| --- | --- | --- | ---: | --- |
+| `dd516cb2010b…` | 18:22:01 | `cd4acb1…` | 12 | 228, +15 953/−313 |
+| `8fc8e7bb…` | 19:16:28 | `8685a24…` | 2 | 54, +2 348/−106 |
+| `10c8f1f…` | 19:23:01 | `50b80e6…` | 1 | 66, +1 363/−174 |
+| `e86b220…` | 20:33:18 | `4376541…` | 3 | 53, +8 334/−31 |
+
+— the scribe's `git log -1 --format='%p'`, `git rev-list --count
+<merge>^1..<merge>^2` and `git diff --shortstat <merge>^1 <merge>`
+([Checks of round 3](#checks-of-round-3)); the first parent of the first is
+the record of round 2, `fb47de3…`. **What the merges touched of what the
+round measures.** By `git diff --stat <merge>^1 <merge> -- rust/voxel-core
+rust/voxel-gdext rust/demo`: the first changed the add-on —
+`rust/voxel-core/src/destruction/`, the mine's scenes and scripts under
+`rust/demo/` — and six files of the binding's sources: `cave.rs`, `lib.rs`,
+`meshers.rs`, `mine_levels.rs`, `mine_stream.rs` and `terrain.rs`, the last
+by eleven lines in one function, `cube_faces`
+(`rust/voxel-gdext/src/terrain.rs:227-244`), called from
+`build_mesh_with_collision` (`rust/voxel-gdext/src/meshers.rs:1365`, the
+call at `:1394`) and from the add-on's `poll_page`
+(`rust/voxel-gdext/src/mine_stream.rs:53`) — and no terrain's publication
+calls it. **None of the other three changed a file under
+`rust/voxel-core`.** In all four the files of the pipeline the round times
+are the same blobs — `threaded_task_runner.rs`, `lod_terrain.rs`,
+`mesh_block_task.rs`, `voxel_terrain_core.rs`, `stream_probe.gd`,
+`fjord.rs`, the two benches, `world.gd` and `quality.gd`, and `terrain.rs`
+in the last three — and no merge touched `rust/Cargo.toml` or
+`rust/Cargo.lock`.
+What master brought is inventoried by the scout in
+[master-changes-round-3](survey/master-changes-round-3.md) and
+[master-changes-round-3b](survey/master-changes-round-3b.md)
+([Survey](#survey)). The round then committed:
+
+| Commit | Time | What |
+| --- | --- | --- |
+| `a71e8a9…` | 18:47:07 | the inventory of master's first merge |
+| `69cb0ed…` | 19:01:17 | **the rule of round 3 and the file of facts opened** — this note and `facts/round-3.md`, 224 lines; pushed at 19:01:18, and the first entry of a measurement in the file is of 19:04:56 |
+| `af2bd53…` | 19:08:53 | the file of facts: the rows measured before the second merge, kept |
+| `1857329…` | 19:28:26 | the study registered in `research/ADOPTION.md` — one row |
+| `0b06a49…` | 19:47:38 | the inventory of master's second merge |
+| `e8e3a00…` | 20:36:44 | **three rows of the generator at Bit32** — one file, 72 insertions, 42 deletions |
+| `4f6c0fc…` | 20:57:49 | [5.2](5.2-fjord-column.md), its section of round 3 |
+| `eee46da…` | 22:26:50 | **the counters** — eight files, 1 067 insertions, 31 deletions |
+| `092f4ca…` | 22:47:48 | [5.4](5.4-counters.md) |
+
+At the scribe's check, 2026-12-25 23:12, `HEAD` was `092f4ca…` and so was
+the local `origin/poc_new_math_formula` (`git rev-list --left-right --count
+'HEAD...@{u}'` gives `0 0`; not fetched), and its reflog shows every commit
+of the table pushed within seconds of being made. The working tree held one
+modified file at that check — the file of facts, 126 lines uncommitted,
+everything after the entry of 19:08:53 — and no stash existed. *Second
+reading, 2026-12-26 00:01:* the same `HEAD` and the same `0 0`, and six
+modified files — that file and the five of this record, which the scenario
+commits after the revision (the lowered code, `:2501-2505`); still no
+stash. The local `master` is at
+`371572e…`, behind the tip that was merged; nothing of master is outside
+the branch (`git rev-list --count HEAD..origin/master` gives `0`). Of the
+round's own commits two touch `rust/`: the two in the table in bold.
+
 ### The full check
 
 `scripts/verify.sh --with-godot` on the base gave **`verify: OK, 12 steps
@@ -308,6 +496,50 @@ The scribe ran nothing either time. **The check builds for this machine
 alone**: `aarch64` and Android occur in the workflow only in the job
 `android-smoke` (`.github/workflows/rust.yml:155-192`), which the script
 of the check does not run.
+
+*Round 3.* By the fifth point of the round's rule the whole check ran at
+the end of the round, before this record: **`verify: OK, 12 steps run, 3
+skipped`** — the scenario's entry in the [file of facts](facts/round-3.md)
+(`:298-304`), written at 22:55:44, with the command and no HEAD beside it.
+The scribe ran nothing and found no log of it. What fits it on this
+machine: the debug library of the smoke project, built at 22:53:49; test
+executables and libraries under `rust/target/debug/deps` written from
+22:47:51 — three seconds after the commit of [5.4](5.4-counters.md) — to
+22:53:49; and the smoke project's log of 22:55:44, 38 lines of the
+shutdown-failure check alone, ending `=== result: 0 failure(s) ===`. By
+the script's counting the three skipped steps were again the API dumps,
+ThreadSanitizer and `cargo audit`; the script did not change in the round
+(`git diff --stat b9c434f HEAD -- rust/scripts/verify.sh` gives nothing).
+
+*Second reading.* **The tree of that check is named nowhere.** The entry
+holds the command and the last line alone. By the order of the code the
+check runs after the commit of [5.4](5.4-counters.md) and before the record
+of the round (the lowered code, `:2447`, between `:2286-2288` and `:2455`),
+so it ran on `092f4ca…` with the file of facts uncommitted — an inference
+from the code, not a record. **The five tests the counters' commit added**
+stand in the lib targets of three crates, so the step that runs them is the
+script's second, `cargo test --locked --workspace`
+(`rust/scripts/verify.sh:115`):
+`rust/voxel-core/src/tasks/threaded_task_runner.rs:2674`, `:2762` and
+`:2807`,
+`rust/voxel-core/src/terrain/voxel_terrain_core/tests/timings.rs:273` and
+`rust/voxel-gdext/src/terrain.rs:3023`, each under a `#[test]`. That they
+ran and passed is read off the verdict line and the script's steps, not off
+a list of tests; the scribe ran none.
+
+**And one thing the round found about the gate.** After the first merge of
+master the gate's Python tests were red for an hour, and no check saw it —
+the scenario's own entry in the file of facts (`:198`), **not run by the
+scribe**: `python3 -m unittest discover -s scripts/tests` from `rust/` gave
+449 tests, 1 failure —
+`test_consolidation.Consolidation.test_every_study_names_a_consumer_and_scope`:
+the register `research/ADOPTION.md`, which master brought with `1288eeb`,
+named no consumer for this study. The checks the scenario runs after a
+merge are the four quick ones, and the whole check waits for the end of the
+round. A row was added in `1857329…` — the scribe read the commit: six
+lines, the study with the scope `Default` and the generator of the Fjord
+as its consumer — and by the same entry the command then gave 449 tests,
+OK; after the fourth merge, 456 tests, OK (`:277`).
 
 ### Cost of one block, this machine, today
 
@@ -473,6 +705,74 @@ the clone, Criterion's folder there holds rows of 16:57 to 16:58 for them;
 the rows of 11:24 and of 14:16 to 14:17 are in the copy from before the
 rewrite.
 
+### The base of round 3 and the rows at two depths (Round 3)
+
+*Round 3.* Every number in this subsection is the scenario's, from its
+[file of facts](facts/round-3.md) or from the facts of the round; the
+scribe ran no bench and no probe. A session is now three runs of one binary
+for the target rows and two for the control rows, under `--warm-up-time 1
+--measurement-time 3`; an entry of the file gives the median over the runs
+of the estimate of each id and the triple of the last run — lower —
+estimate — upper. **The rows of the other runs are not in the file.**
+
+**The base of the round was taken twice.** Under `halo` at 19:04:56, on the
+tree after the first merge of master; then master came twice more, and it
+was taken again at 19:51:21 — the base every comparison of the round reads.
+Both are in the file (`:138-149`, `:206-224`); the second, in µs:
+
+| Id | The median of the 3 runs' estimates | The last run: lower — estimate — upper |
+| --- | ---: | --- |
+| `block_task/single/sphere_16_halo` | 29.594 | 29.560 — 29.611 — 29.663 |
+| `block_task/single/sphere_16_halo_lod_hint` | 33.456 | 33.513 — 33.517 — 33.521 |
+| `block_task/single/sphere_r12_halo` | 20.178 | 20.156 — 20.162 — 20.167 |
+| `block_task/single/sphere_r12_halo_lod_hint` | 31.450 | 31.370 — 31.373 — 31.376 |
+| `block_task/single/fjord_16_halo` | 19.838 | 19.834 — 19.838 — 19.842 |
+| `block_task/single/fjord_16_halo_lod_hint` | 26.357 | 26.234 — 26.236 — 26.239 |
+| `block_task/single/fjord_16_dense_halo` | 9.916 | 9.8942 — 9.8976 — 9.9041 |
+| `block_task/single/fjord_16_dense_halo_lod_hint` | 9.916 | 9.9079 — 9.9098 — 9.9115 |
+
+The control rows, two runs each: `streams/block_codec/serialize_compress_lz4`
+4.877 µs (the last run 4.8667 — 4.8680 — 4.8703) and
+`decompress_deserialize_lz4` 1.030 µs (1.0323 — 1.0332 — 1.0340). The
+price of the hint — the row with it minus its twin — is on this base +3.862,
++6.519 and +11.272 µs on `sphere_16_halo`, `fjord_16_halo` and
+`sphere_r12_halo`, and on the first base +4.103, +6.544 and +11.334 (the
+scribe's subtraction; [Checks of round 3](#checks-of-round-3)). **No
+speed-up was put against this base**: the rule's second point judged
+nothing.
+
+**The base on K** — three runs on the library built from `0b06a49…`, with
+the flags of [The stream probe](#the-stream-probe) as the file of facts
+gives them (`:103-130`). The medians — the scribe's, of the raw lines in
+the file (`:236-238`), the same as the facts of the round give them:
+
+| Phase | `calm_ms` | `worst_ms` | > 25 ms | loaded | meshed | `load_usec` | `mesh_usec` |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| arrival | 100.4 | 17.2 | 0 | 1 104 | 432 | 30 977 | 12 930 |
+| teleport | 83.2 | 17.3 | 0 | 792 | 256 | 22 608 | 8 264 |
+| flight | 0 | 17.6 | 0 | 4 992 | 2 272 | 182 350 | 98 096 |
+| step back | 65.8 | 17.2 | 0 | 72 | 32 | 3 194 | 1 182 |
+
+The worst frame is 17.1–17.8 ms over the twelve lines, and no frame went
+over 25 ms. A loaded block costs 28.1 µs and a mesh 29.9 µs at the arrival,
+by the medians of the three runs. **Run by run the base itself swings by a
+frame at two phases**: the arrival calmed in 84.2, 100.4 and 100.4 ms, the
+teleport in 83.2, 99.3 and 82.7. The rows against these are
+[5.4](5.4-counters.md#measurements), the counters' three runs.
+
+**The rows at two depths** — the generator of the Fjord at Bit16 and at
+Bit32 and the four rows of the block task on the Fjord, one session, three
+runs each — are in [5.2](5.2-fjord-column.md#round-3-the-rows-at-two-depths);
+the six rows of the generator stand once more under
+[Hypotheses](#hypotheses), in the block *Round 3 · silicon-fjord-column-lanes*.
+**What is on disk.** Criterion's folder on this machine still holds the
+last pass of that session and nothing newer: no file under
+`rust/target/criterion` is newer than 20:34:11, and the slope's interval
+saved for the three Bit32 ids is the facts' last run, figure for figure
+([Checks of round 3](#checks-of-round-3)). The medians of the three runs
+are the scenario's figures; of the two runs before the last Criterion keeps
+no row.
+
 ### The stream probe
 
 The [stream probe](../../rust/demo/tools/stream_probe.gd) under
@@ -621,7 +921,10 @@ also print the publication times and the profile. *Round 2:* K ran six
 times more, three times after the column and three times after the passes;
 the rows are in [5.2](5.2-fjord-column.md#round-2-the-probe-of-k-before-and-after)
 and [5.3](5.3-transitions.md#round-2-the-probe-of-k), and again no raw line
-of them is on this machine.
+of them is on this machine. *Round 3:* K ran six times more — three times
+for the base of the round and three with the counters — **and this time
+every raw line is in the repository**, in the [file of facts](facts/round-3.md)
+(`:236-238`, `:294-296`), by the fourth point of the round's rule.
 
 ## Method
 
@@ -693,6 +996,41 @@ The order of the opening stage, who did what and under what rules.
 13. **This record, revised again** (round 2; the scribe), from the facts of
     the round and by read-only checks under
     [Checks of round 2](#checks-of-round-2).
+14. **Master merged, and the rule of the round written down** (round 3;
+    the scenario, the scout, the scribe). The first merge of master
+    ([The tree](#the-tree)); the scout's inventory of what it brought; and
+    then, **before one bench or one probe of the round ran**, the rule of
+    round 3 with the file of facts opened — committed as `69cb0ed…` and
+    pushed at 19:01:18; the first entry of a measurement in the file is of
+    19:04:56. The rule is kept as it was written, in the section that
+    follows this list.
+15. **The base of the round, taken twice** (round 3; the scenario). Under
+    `halo` and on K at 19:04; then master came a second and a third time,
+    and both were taken again at 19:51 on `0b06a49…`
+    ([Baseline](#the-base-of-round-3-and-the-rows-at-two-depths-round-3)).
+16. **The column of the Fjord at the depth of the demo** (round 3; the
+    engineer, the reviewer). The depth read from the code; three rows of the
+    generator at Bit32 added to the bench and timed in one session with the
+    three at Bit16; a measuring change — **no default changed** — kept as
+    `e8e3a00…` ([5.2](5.2-fjord-column.md#round-3-the-arms-at-the-depth-of-the-demo)).
+17. **The counters** (round 3; the engineer, the reviewer). Ten fields on
+    the PROBE line and seven keys in the statistics; K three times with them
+    against the base; the price of a loaded block moved by 1.8 % — by the
+    first point of the rule *the instrument distorts, and that is written
+    down* — and they stayed by the conditions of the scenario's code, not by
+    a judgement on that move; **no default changed**; kept as `eee46da…`
+    ([5.4](5.4-counters.md#decision)).
+18. **The uniform mesh block — not made** (round 3; the scenario). Its gate
+    was the share of uniform mesh blocks at the arrival, which was not
+    counted; so there is no note `5.5`
+    ([Hypotheses](#hypotheses), its last block).
+19. **The whole check at the end of the round** (round 3; the scenario):
+    `verify: OK, 12 steps run, 3 skipped` — its entry in the file of facts,
+    with the command and no tree: which tree it ran on is an inference; not
+    run by the scribe ([The full check](#the-full-check)).
+20. **This record, revised for round 3** (round 3; the scribe), from the
+    facts of the round, the file of facts and read-only checks under
+    [Checks of round 3](#checks-of-round-3).
 
 ### The rule of round 3, written before measuring
 
@@ -1068,6 +1406,27 @@ facts of the round.
   check passed at the end of the round is the scenario's word, with the
   same tail in the journal
   ([The full check](#the-full-check)).
+- **Of the counters and the rows (round 3).** The quick checks and the
+  reviewer are conditions in the code of the run, not records: by the code
+  the outcome the facts give is written only after the smoke run was green
+  ([5.4](5.4-counters.md#after-this-note-was-written)). The whole check at
+  the end of the round is the scenario's entry in the file of facts —
+  `verify: OK, 12 steps run, 3 skipped` — with the command and no tree: on
+  which tree it ran is an inference, `092f4ca…` with the file of facts
+  uncommitted; the scribe ran nothing
+  ([The full check](#the-full-check)). The commit of the counters
+  adds five tests, and among the three parts of the publication they assert
+  only that the meshes were summed; it adds to a worker's loop state shared
+  between threads — atomics and a list under a mutex — that no
+  ThreadSanitizer test covers
+  ([5.4](5.4-counters.md#what-is-not-verified)). The three rows at Bit32
+  are guarded by a check in the bench, the bytes of the three arms against
+  the closure's at each depth before any id is timed; it ran in the session
+  by the code and was not run by the scribe
+  ([5.2](5.2-fjord-column.md#round-3-the-change-in-the-tree)). **The gate's
+  Python suite was red for an hour after the first merge of master**, and
+  green again once the register had its row — the scenario's entry, not
+  run by the scribe ([The full check](#the-full-check)).
 
 ### What failed, or could not be done
 
@@ -1202,6 +1561,41 @@ facts of the round.
   the oracle** are named there
   ([The full check](#the-full-check),
   [Method](#round-2-the-scenario-in-its-code-and-in-the-journal-of-its-run)).
+- *Round 3:* **the share of uniform blocks was not counted**, so the one
+  prototype the round had planned — a mesh block that ends without the
+  gather — was not made, and its note, `5.5`, does not exist. The "drop"
+  among the facts of the round is a value the scenario's code holds for the
+  case *not made*: no confirmer was asked, and the claim is neither built
+  nor refuted ([Hypotheses](#hypotheses), its last block).
+- *Round 3:* **the counters moved the price of a loaded block by 1.8 %**,
+  over the rule's 1.5 % — written down, as the rule's first point asks —
+  and whether the counters cause it is not established: the base's own
+  three runs give 20.875, 28.059 and 28.332 µs a block, a wider spread than
+  the move, so three runs cannot tell one from the other
+  ([5.4](5.4-counters.md#decision)).
+- *Round 3:* **the rule's second point judged nothing, and the endpoint
+  nothing either.** No speed-up was tried in the round; the acceptance
+  threshold of E1 has no value still.
+- *Round 3:* **still measured only where there are no passages.** The rows
+  at Bit32 close half of the owner's question of round 2; a block a passage
+  crosses is untimed at both depths
+  ([5.2](5.2-fjord-column.md#round-3-what-is-not-measured)).
+- *Round 3:* **the worker of K waits, and nobody knows for what.** The
+  counters say how long — it is parked for 92.0–99.2 % of its thread's time
+  in each of the twelve phase lines — and not whether the main thread hands
+  it too little or the tasks wait on one another; how the scope's one CPU is
+  split among the threads was read by nobody in any round
+  ([5.4](5.4-counters.md#1-the-worker-outside-its-tasks)). And the worst
+  update of the publication is not split: the probe keeps the greatest of
+  each part apart, and the three maxima are not one update's
+  ([5.4](5.4-counters.md#2-the-publication-of-the-worst-update)).
+- *Round 3:* **the gate's Python tests were red on the branch for an hour**
+  after the first merge of master, and no check after a merge saw it —
+  the scenario's own finding, in the file of facts
+  ([The full check](#the-full-check)).
+- *Round 3:* **no log of the whole check in the repository**: its command
+  and its last line are in the file of facts, and nothing more; the file
+  itself was uncommitted from the entry of 19:16 on when this was written.
 
 ## Survey
 
@@ -1221,6 +1615,8 @@ What each covers and what it found; the numbers are in the notes.
 | [measures](survey/measures.md) | What the repository measures today, the arithmetic of K's frame, what is missing and the cheapest way to get it, the open leads and the decisions on record | The area is measured in time, not in voxels. On K the terrain fits its frame at the demo's loads; what has a price there is the main thread and the structure of the update, and the worker's single thread becomes the limit at `high` or on a little core. Every number of the older records is of an older build. |
 | [prior-art](survey/prior-art.md) | What is published on storing an SDF, finding the surface, generating the field, streaming and updates, and the cost of voxel engines | Twenty-one techniques with the source's numbers and conditions, a cross-check against the repository's own engine reviews, and the gaps: no CPU figure for an editable sparse SDF, no bound on the slope of 3D OpenSimplex2, no published SIMD noise on ARM, no Android budget for streaming. |
 | [master-changes](survey/master-changes.md) — on disk, not in the run's list | The commit the sync brought | One production file, `edition/grouping.rs`; nothing under the paths the benchmarks time. |
+| [master-changes-round-3](survey/master-changes-round-3.md) — round 3 | The first merge of master in round 3, `fb47de3d..dd516cb2` | No file of the pipeline the round times, beside one function of `terrain.rs` that no terrain's publication calls. For the price of a frame: on the Galaxy A16 the mine scene is the GPU's, and 57 % less CPU work on a crossing bought 0–4 %. |
+| [master-changes-round-3b](survey/master-changes-round-3b.md) — round 3 | The second merge of master in round 3, `af2bd535..8fc8e7bb` | No file of the pipeline the round times. In the destruction scenes the units of work fell and the frame did not. Two methods to carry to the places R&D 5 measures, named and not built. |
 
 **What limits K at `low`: the notes answer differently, and this note does
 not settle it.** [paging](survey/paging.md) says the owner thread is what
@@ -1255,6 +1651,88 @@ among the threads, which nobody measured. The other half stays open: the
 main thread and the structure of the update are not timed by the four
 counters ([5.1](5.1-measure.md#what-the-numbers-say)).
 
+*Round 3.* Two inventories more, of what master's first and second merges of
+the round brought — each by the scout, read-only: nothing built or run, and
+every number quoted from a committed table or recomputed by a command the
+note lists. **The scribe read neither note in full and recomputed none of
+their numbers**; what follows is the facts' summary of them, and the two
+things the scribe checked itself are marked so.
+
+- **[master-changes-round-3](survey/master-changes-round-3.md)** — the
+  first merge. **No engine code on the path the round measures**: the
+  scribe's `git diff` confirms it — `threaded_task_runner.rs`,
+  `lod_terrain.rs`, `mesh_block_task.rs` and `voxel_terrain_core.rs` are the
+  same blobs through the merge, and the one function `terrain.rs` gained,
+  `cube_faces`, is called from `build_mesh_with_collision` and from the
+  add-on's `poll_page`, not from a terrain's publication
+  ([The tree](#the-tree)). The inventory counts 86 citations of lines of
+  `terrain.rs` in the notes of R&D 5, 81 of them above the merge's line 227,
+  and each of those pointed seven lines too high after the merge. **For the price of a frame the weightiest thing master
+  brought is the measurement `b34c1a7`**, which closes a request of round 2:
+  on the Galaxy A16 the mine scene is bound by its GPU — a GPU median of
+  21.36 ms against 5.6 ms of CPU at 43.00 fps on 90 Hz; a quarter of the
+  pixels gives 13.72 ms and 59.70 fps; the controller of streaming and of
+  the simulation is at p95 2.85 ms; one lamp with shadows adds a refresh,
+  the p95 going from 23.2 to 33.5 ms — while VSync off, a build without
+  Swappy and 57 % less CPU work on a crossing give 0–4 %. The rest is the
+  price of an edit and the boundary of Godot: Stage A took 82 % off a tile
+  update on the A16 (539 → 91 ms over twelve states) by not reading the
+  mesh back from the render server, which a terrain does for neither its
+  mesh nor its collider; C1 showed that an edit costs its pages and not the
+  resident set (176 → 21 pages, the longest frame of the A16 66 → 35 ms,
+  the p95 33.4–34.2 ms under any policy); C4, that a trained selector lost
+  to the fixed local path on all three devices (a calibration of 417 ms on
+  the A16; the full path never won); Rift, that streaming saves memory (RSS
+  −175 MiB on the Mac) while a synchronous activation of a page doubles the
+  crossing's p95 on the S26 (9.32 → 19.80 ms).
+- **[master-changes-round-3b](survey/master-changes-round-3b.md)** — the
+  second merge. No file of the pipeline the round measures changed — the
+  scribe's `git diff` again. In the destruction scenes the units of work
+  fell and the frame did not: the mine tick by 86, 74 and 85 % (57.851 →
+  7.888, 119.304 → 30.709 and 58.336 → 8.877 ms over 480 ticks, medians of
+  twelve samples; the tick of the A16 from 0.75 % to 0.19 % of its slot at
+  30 Hz), the support of a tower by 55, 38 and 57 % where the whole edit
+  with its rebuild moved only by 7.3, 1.4 and 10.5 %, and the solver of C5
+  7.7 to 10.6 times cheaper with the step within 0.7 %
+  (`research/c5-combined/runs.csv`). The scout's decomposition of the
+  tick's gain — 128 KiB of 288 not allocated, and a hash of 96 KiB done
+  serially (`rust/voxel-core/src/destruction/mine.rs:125-129`) — is its own
+  arithmetic, as the facts say. **For the price of a frame: a gain in a unit
+  of work buys no frame while the work is off the frame's chain.**
+- **Two methods to carry to the places R&D 5 measures — named by the
+  inventory, built by nobody.** *The reader names what it reads*: the six
+  transition passes behind one bit, `lod_hint`
+  (`rust/voxel-core/src/terrain/voxel_terrain_core.rs:12137`, `:16932` →
+  `rust/voxel-core/src/meshers/builtin.rs:487-498`), starting from the
+  last level, whose mask is always empty
+  (`rust/voxel-core/src/terrain/variable_lod_coverage/transitions.rs:66-68`);
+  by the first base of round 3 the hint costs +4.10, +6.54 and +11.33 µs a
+  block on `sphere_16_halo`, `fjord_16_halo` and `sphere_r12_halo`. *Repair,
+  do not recompute*: the edit on K — seven copies of a 16³ block and three
+  downscales (`survey/measures.md:64`). The two lines of
+  `voxel_terrain_core.rs` are those of the tree at `8fc8e7b…`, the
+  inventory's; the counters of the round moved them, and in the tree at
+  `092f4ca…` they are `:12155` and `:16954`. The scribe checked that
+  `builtin.rs:487-498` is the loop over the six directions behind
+  `input.lod_hint`, and `transitions.rs:66-68` the return of `NONE` on the
+  last level.
+
+**What the counters add to the question above.** Over a whole phase the
+one worker of K waits for work for 92.0–99.2 % of its thread's time, in
+each of the twelve phase lines; before the calm — bounded in
+[5.4](5.4-counters.md#1-the-worker-outside-its-tasks), not measured — it is
+inside its tasks for at least 40–45 % of its time at the arrival (at most
+62–64 %, if every millisecond that is in no sum was a task), 31–39 % at the
+teleport and 6–7 % at the step back. *Second reading:* the first version of
+this sentence said 51–71 % at the arrival and "a third to a half" at the
+teleport, from a divisor that left out the time the worker stood parked
+before the calm; the reader's figures stand, recomputed by the scribe's
+command. That fits the reading of
+[measures](survey/measures.md) — the worker's single thread is not busy the
+whole calm at `low` — and **does not settle what does limit the calm**: the
+owner's updates and the structure of the update are timed by no counter
+still.
+
 ## Hypotheses
 
 Fifteen notes after the skeptics, in the order of the run's record.
@@ -1272,6 +1750,10 @@ verdict and confidence are the screening's, and the confirmers' verdicts of
 the round, *keep* at 0.85 and *keep* at 0.8, stand in those blocks.
 Whether the table is rewritten with those, or is left as the screening's
 word, is the owner's to decide; the record keeps it as it was written.
+*Round 3:* the table still does not change. One row has a measurement at a
+second depth now — silicon-fjord-column-lanes, in its block *Round 3* —
+and the round added four claims that are in no table of this note; they
+stand in the last block of this section.
 
 **The "before" of a row is the number its note or its screening used, and
 the notes used two series.** The survey and the notes were written while
@@ -2050,6 +2532,39 @@ and the endpoint E1 + E2 judged nothing. The commit `9316da6a…` keeps it
   Silicon and WASM; Bit8 and Bit64; Bit32 — the depth of the demo and of K
   — on a bench. What would overturn the decision:
   [5.2](5.2-fjord-column.md#round-2-what-would-overturn-the-decision).
+  *Round 3:* Bit32 is measured — the next block; the passages are not.
+
+**Round 3 · silicon-fjord-column-lanes — measured at the depth of the demo:
+the lanes 38.4 % under the closure at Bit32.** The 44.7 % of round 2 was a
+bench at Bit16, and the demo and K run at Bit32 — by reading the code, not
+off a running terrain
+([5.2](5.2-fjord-column.md#round-3-the-depth-of-the-demo-read-from-the-code)).
+Three rows of the generator at Bit32 were added to the bench and timed in
+one session with the three at Bit16 (`e8e3a00…`;
+[5.2](5.2-fjord-column.md#round-3-the-rows-at-two-depths)); **measured by
+the scenario, three runs, the medians of the estimates; no default
+changed.**
+
+| Arm | At Bit16 | At Bit32 — the demo's |
+| --- | ---: | ---: |
+| A, the closure | 29.681 µs | 26.264 µs |
+| B, the scalar column pass | 28.321 µs | 23.913 µs |
+| C, the lanes | 16.853 µs | 16.169 µs |
+
+- **At Bit32 the lanes are 38.4 % under the closure** and 32.4 % under the
+  scalar control; at Bit16, in the same session, 43.2 % and 40.5 % —
+  divisions of the facts' medians
+  ([5.2](5.2-fjord-column.md#round-3-what-the-rows-say-and-what-they-do-not)).
+- **Read against the first condition of the rule of round 2**, the lanes'
+  median is 0.616 of the closure's, under its 0.8. **A division, and no
+  decision**: the lanes have been the default since round 2, and nothing was
+  put to the rule of round 3 for them.
+- **Not measured:** a block that a passage crosses, at either depth — the
+  second half of the owner's question is open; Bit8 and Bit64; LOD 1 and
+  above; ARM and Apple Silicon
+  ([5.2](5.2-fjord-column.md#round-3-what-is-not-measured)).
+- **The status of the row: the screening's *keep* at 0.8, as before — not
+  re-judged.**
 
 **Round 1 · field-column-run-fill — not prototyped; its method was.** The
 A/B of the prototype took what this note's changed version asks: the arms in
@@ -2059,6 +2574,53 @@ note has no measurement of its own in the round. *Round 2:* the same, and
 its generator timed unchanged — the block *Round 2 · field-column-run-fill*
 above.
 
+**Round 3 · four claims the round added — none in the table.** They are
+rows of the scenario's own list, not notes under `hypotheses/`: the code of
+the run reports each with an id, an area, a status and a confidence, and
+**the confidence is set by the code — 0.9 or 0.5 by a condition — not by a
+judge** (the lowered code of the run, `:2253-2269` and `:2412-2420`; the
+draft, `:2711-2734` and `:2887-2898`). The table of fifteen stands as the
+screening left it. *Second reading:* the 0.5 of the first row is the code's
+mark of the moved price, not a reviewer's finding; the reviewer of the
+counters is asked five questions about the timers and the fields, none about
+a distortion, and before the probe that computes it — and its verdict is in
+no record ([5.4](5.4-counters.md#decision)).
+
+| Id | Area | What it is | Result of the round | Confidence, by the code | Note |
+| --- | --- | --- | --- | --- | --- |
+| `measure-runner-outside-tasks` | paging | three sums of the pool's threads on K: waiting for work, the loop of the runner outside a task, inside the tasks | **Measured.** At the arrival 44.7 ms inside the tasks, 534.9 ms waiting, 1.1 ms in the loop — 8 % inside the tasks; the teleport 5 %, the flight 5 %, the step back 1 % | 0.5 — the price of a block moved | [5.4](5.4-counters.md) |
+| `measure-publication-split` | binding | the publication on the main thread in three parts: colliders, freeing, meshes | **Measured.** The arrival, the worst update of each part: colliders 6284 µs, freeing 21, meshes 5272; over the phase 6543, 30 and 6721 | 0.9 | [5.4](5.4-counters.md) |
+| `measure-uniform-share` | meshing | the share of mesh blocks, and of loaded data blocks, whose field with its halo is of one sign | **Not counted** — neither `meshes_uniform` nor `loads_uniform` exists: the sign of a block is known only by reading its samples again, a second pass that would land in `load_usec` and `mesh_usec` | none | [5.4](5.4-counters.md#5-the-uniform-blocks-not-built) |
+| `paging-uniform-mesh-skip` | meshing | a mesh task whose block's field with its halo is uniform ends with the same empty mesh without the gather and without the mesher | **Not made.** The code makes the prototype only when the share above is at least 25 % (`R3_UNIFORM_SHARE`); not counted, the gate stayed shut | 0 — a value the code holds for the case *not made*; no confirmer was asked | none: there is no `5.5` |
+
+- **Why there is no note `5.5-uniform-mesh-block.md`.** The prototype was
+  not made. The share it depended on was not counted — the engineer's
+  reason is in the header of the probe
+  (`rust/demo/tools/stream_probe.gd:45-53`): nothing before the gather has
+  read a sample, and reading every block's samples again to learn their
+  sign would be a second pass inside the tasks, which would land in the
+  two prices the rule compares with the base. The scenario had allowed
+  that: *if a field cannot be counted without changing the behaviour, do
+  not make it and say why*. Its code then makes the prototype only when
+  that share is a number of at least 0.25 (the draft, `:2779`); a number it
+  is not, so the gate shut, no engineer was asked, no confirmer was asked,
+  and the diary of the prototype was not asked for. **The "drop at 0" among
+  the facts of the round is the object the code holds before its gate** (the
+  draft, `:2769-2777`) — not a verdict on the claim. The claim is neither
+  built nor refuted, and its novelty was not checked.
+- **How the share could be counted is not decided.** Inside the timed
+  tasks it would distort the two prices; outside them nothing was tried.
+  *Second reading, to two questions of the reader.* Why not count it
+  outside the timed tasks, or with the timers off: the scenario asked for
+  the three measurements, forbade a second pass, and tied the gate of the
+  prototype to the counter by a comment of its code (the lowered code,
+  `:2309`) — nothing else was tried. Why not take the empty meshes as a
+  bound: an empty mesh is not a uniform block (the header's word, above),
+  and the 280 that the arrival built and did not upload are told apart by
+  no line ([5.4](5.4-counters.md#3-the-uniform-blocks-not-counted)).
+- **None of the four changes a verdict of the table**, and none of the
+  fifteen notes was prototyped in round 3.
+
 ## Next
 
 **Not decided:** which hypotheses get a prototype, in what order, and
@@ -2066,7 +2628,114 @@ against which endpoint. Nobody has chosen yet, and this note takes no side.
 *Round 1:* the scenario began with silicon-fjord-column-lanes; which comes
 next is as undecided as before. *Round 2:* the scenario went on with the
 column again and then with the transition passes, and kept both; which
-comes next is still not decided.
+comes next is still not decided. *Round 3:* the round measured and did not
+prototype — the column at the depth of the demo, the counters of the worker
+and of the publication — and the one prototype it had planned was not made,
+because the share it depended on was not counted; which comes next is not
+decided.
+
+### After round 3
+
+The rule of the round was written before measuring and is kept as written;
+two measuring changes are in the tree and on `origin`; no default changed;
+the prototype of the uniform mesh block was not made. What the round closed
+is named where it closed it; what remains:
+
+1. **For the endpoint to judge anything — as after both rounds.** The value
+   of the acceptance threshold; a run of E1's first term on the tree of a
+   candidate. **The rule of round 3 judged no speed-up**, because none was
+   tried: its second point — 0.90 of the base on each target row, the
+   control rows within 1.5 %, no other row dearer by more than 2 %, K
+   within a frame, a confirmer's *keep* — has been applied to nothing, and
+   whether it stands for the next round is not decided. The rule's section
+   says the code of the run was not compared with the draft when it was
+   written; **at the end of the round the scribe compared them, read-only:
+   the four constants are the same** — 0.9, 0.015, 0.02 and 0.25 — in the
+   draft (`:2112-2115`) and in the lowered code of the run that executed
+   (`:1717-1720`), and so is the gate of the uniform block
+   ([Checks of round 3](#checks-of-round-3)).
+2. **The share of uniform blocks.** Not counted, for meshes or for loaded
+   data; so the gate of the prototype of a uniform mesh block stayed shut,
+   and the claim is neither built nor refuted. To count it inside the timed
+   tasks would distort the two prices the rule compares; how else is not
+   decided ([Hypotheses](#hypotheses), its last block). *Second reading:*
+   the 280 meshes that the arrival built and did not upload are of two
+   kinds — meshes that came out empty and results dropped as stale — and no
+   line tells them apart; the empty ones are a removal in the binding, not
+   an upload
+   ([5.4](5.4-counters.md#3-the-uniform-blocks-not-counted)).
+3. **Whether the counters distort.** The price of a loaded block moved by
+   1.8 %, over the rule's 1.5 %, and the base's own three runs spread more
+   than that — 20.9, 28.1 and 28.3 µs against the counters' 21.6, 28.6 and
+   28.7, the first run of each library the fast one; nothing isolates the
+   counters. **The counters stayed by the conditions of the scenario's code,
+   not by a judgement on that move**: the reviewer of the counters was asked
+   about its timers and fields before the probe, its verdict is in no
+   record, and the rule says only that the distortion is written down. More
+   runs, or another way to read the move, are the owner's decision
+   ([5.4](5.4-counters.md#decision)).
+4. **Why the worker of K waits, and how the scope's one CPU is split** — as
+   after round 1. The counters measured how long the thread waits, not for
+   what; `cpu.stat` of the scope was read by nobody in any round. Before
+   the calm the worker was inside its tasks for at least 40–45 % of its
+   time at the arrival — a bound under two assumptions, not a measurement —
+   and what it does in the rest the counters do not say. And the worst
+   update of the publication is not split in one update: the probe keeps
+   the greatest of each part apart and names no update
+   (`rust/demo/tools/stream_probe.gd:292-295`;
+   [5.4](5.4-counters.md#what-the-numbers-say)).
+5. **For the column: a block a passage crosses**, at either depth — the
+   second half of the owner's question of round 2, still open — and ARM and
+   Apple Silicon
+   ([5.2](5.2-fjord-column.md#round-3-what-is-not-measured)).
+6. **What master's two merges left for R&D 5** — read, not built: the
+   reader that names what it reads, on the six transition passes behind one
+   bit; repair instead of recomputation, on the edit on K
+   ([Survey](#survey)). And a limit on what a candidate can show: **on a
+   real weak device the frame is the GPU's** — the A16's mine scene, by
+   master's `b34c1a7` — so a candidate of this study shows on a device only
+   where the CPU limits.
+7. **The gate after a merge.** One test of the gate's Python suite was red
+   for an hour in the round and no check saw it; whether the checks after a
+   merge are to include that suite is the owner's decision
+   ([The full check](#the-full-check)).
+8. **The other notes.** None of the fifteen was prototyped in the round;
+   their verdicts and changed versions stand as in
+   [Hypotheses](#hypotheses); whether the table is rewritten with the
+   confirmers' verdicts and the round's four claims is still the owner's
+   decision.
+9. **The checks of a candidate.** ThreadSanitizer — now for the counters'
+   state too —, the render bench, real weak devices, ARM and Apple Silicon
+   were not covered; the whole check builds for this machine alone.
+10. **The raw outputs.** The file of facts holds the PROBE lines of the
+    round's six runs verbatim, in the repository — and **was uncommitted
+    from the entry of 19:16 on when this was written**; the Criterion lines
+    are the median and the last run's row alone, and the whole check is its
+    command and its last line. Whether a copy of the journal of the run is
+    kept with the study is the owner's decision, as after round 2.
+    *Second reading:* the file was still uncommitted at 00:01 of 2026-12-26,
+    with the five files of this record modified beside it; by the code of
+    the run the scenario commits them together after its revision (the
+    lowered code, `:2501-2505`). Of the round's runs no journal was found:
+    the text of every ask is in the client's model IO logs alone, outside
+    the repository.
+11. **The lines the records cite.** `rust/voxel-gdext/src/terrain.rs` moved
+    twice in the round: by seven lines at `:227` in the first merge of
+    master, and by the counters — `resolve_core_format`, the function the
+    depth of the demo rests on, is at `:4622` in the tree of `e8e3a00…` and
+    at `:4825` at `092f4ca…`. The notes name their trees; a reader
+    following a line into that file from a note of an earlier round must
+    add the moves.
+12. **Closed in the round, for the record:** the gain at Bit32
+    ([5.2](5.2-fjord-column.md#round-3-the-arms-at-the-depth-of-the-demo));
+    what the worker does outside its tasks on K
+    ([5.4](5.4-counters.md)); a rule for the order of a round — written
+    for this round ([Method](#the-rule-of-round-3-written-before-measuring),
+    point 5) and exercised by the counters alone, since no speed-up was
+    tried; the raw PROBE lines, now in the repository; and the question
+    whether a frame off the teleport is K's own spread — **it is**: the
+    base of the round gave the teleport 83.2, 99.3 and 82.7 ms in three
+    runs of one tree, and the arrival 84.2, 100.4 and 100.4.
 
 ### After round 2
 
@@ -2429,9 +3098,13 @@ and whose decision it is.
   ([The full check](#the-full-check)). To copy either under `research/` is
   the owner's decision ([After round 2](#after-round-2), item 7).
 - **What is the gain at Bit32 — the depth of the demo and of K — and on
-  the blocks a passage crosses?** — *Not measured.* The 44.7 % is at
+  the blocks a passage crossed?** — *Not measured.* The 44.7 % is at
   Bit16; the demo and K run at Bit32, where the lanes are the default and
   no bench times them; and no block crossed by a passage was timed anywhere.
+  *Round 3:* measured — at Bit32 the lanes are 38.4 % under the closure,
+  16.169 against 26.264 µs a block
+  ([5.2](5.2-fjord-column.md#round-3-the-arms-at-the-depth-of-the-demo)); a
+  block crossed by a passage is untimed still.
 - **Android, aarch64 and Apple Silicon: built, and was the oracle run
   there? Is a switch by target needed, as the noise has?** — *Nothing ran*,
   and the whole check builds for this machine alone. On Apple Silicon the
@@ -2484,7 +3157,10 @@ and whose decision it is.
 - **Is a frame off the teleport within K's own spread?** — *It may be.*
   The base gave the teleport 82.9 ms — five frames — once at the opening
   ([The stream probe](#the-stream-probe)). Not shown either way
-  ([After round 2](#after-round-2), item 8).
+  ([After round 2](#after-round-2), item 8). *Round 3:* it is. In three
+  runs of one base the teleport took 83.2, 99.3 and 82.7 ms, and the
+  arrival 84.2, 100.4 and 100.4 — one run of three a frame longer at each
+  ([After round 3](#after-round-3), item 12).
 - **Who decides a default and a push — the scenario, the confirmer or the
   owner? By what rule does the confirmer count its confidence?** — *The
   scenario's code*: it decides by its thresholds, commits and pushes; the
@@ -2492,14 +3168,167 @@ and whose decision it is.
   the code — it is the confirmer's own number. Every step of the round ran
   on one model
   ([the scenario in its code](#round-2-the-scenario-in-its-code-and-in-the-journal-of-its-run)).
+  *Round 3:* the rule of the round wrote the order down before measuring —
+  the smoke run before the push, the whole check at the end, and a
+  confirmer's *keep* as a condition of a default — and by the draft's code
+  a *drop* still does not stop the commit and the push of a speed-up
+  ([the rule of the round](#the-rule-of-round-3-written-before-measuring),
+  *What the draft holds beside the rule*); no speed-up was tried, so that
+  was not exercised. The confidences the code reports for the four claims
+  of the round are conditions of the code, not numbers of a judge
+  ([Hypotheses](#hypotheses), its last block).
 - **Is ThreadSanitizer run for the task timers of the metric?** — *Not in
   either round*; they are still without a TSan test
   ([5.2](5.2-fjord-column.md#round-2-after-this-section-was-written)). The
-  owner's decision.
+  owner's decision. *Round 3:* not in that round either, and the counters
+  added more state of the kind
+  ([5.4](5.4-counters.md#what-is-not-verified)).
 - **Is the stale corrected — the title of 5.2, its two phrases "not in
   this note", the citations of 5.3 by line, "kept beside" and "measured
   only where there are no passages" in the journal row?** — *Done in this
   revision.*
+
+### The owner's questions after the second reading of round 3
+
+Put in the owner's name by the reader of the records of round 3. Each
+answer says where the record holds it. **Nothing here was measured or run
+by the scribe in this reading**, and no number is new: each stands in
+[5.4](5.4-counters.md) or in the [file of facts](facts/round-3.md), with
+the command that gave it under [Checks of round 3](#checks-of-round-3).
+The draft and the lowered code of the run are named apart, for their line
+numbers differ ([Checks of round 3](#checks-of-round-3)).
+
+- **The counters stay after +1.8 % at a threshold of 1.5 %: are the numbers
+  to be trusted, and is the round to be repeated with more runs, or the
+  threshold read against the base's spread?** — *The owner's decision.* By
+  the letter of the rule a move past 1.5 % means *the instrument distorts,
+  and that is written down*, and nothing more is said to follow
+  ([the rule](#the-rule-of-round-3-written-before-measuring), point 1).
+  The counters are in the tree because the conditions of the scenario's
+  code held — green quick checks, the reviewer's list empty or repaired,
+  three runs of K passed and a green smoke run — and the move is not one of
+  them: the code logs it and gives the row its confidence 0.5 (the lowered
+  code, `:2201-2203`, `:2213-2218`, `:2258`). And the base's own runs
+  spread wider than the move: a loaded block cost 20.9, 28.1 and 28.3 µs in
+  them and 21.6, 28.6 and 28.7 with the counters, the first run of each
+  library the fast one; the medians 28.1 and 28.6
+  ([5.4](5.4-counters.md#decision)). Three runs against three show neither
+  that the counters distort nor that they do not. More runs, a threshold
+  read against the spread, or another first point — the owner's; by the
+  rule's third point a threshold the owner changes is applied again to the
+  decisions, and that is written down. **What the counters read is a
+  question apart from what they cost**: whether the three sums cover the
+  thread of the pool without overlap was put to the reviewer, and its
+  answer is in no record.
+- **Where are the reviewer's verdict and the result of the quick checks —
+  for the counters and for the Bit32 rows — and is the scenario to be made
+  to put them in the file of facts?** — *In no file.* The quick checks are
+  four — `cargo fmt --all -- --check`, `cargo clippy --locked --workspace
+  --all-targets -- -D warnings`, `cargo test --locked --workspace` and
+  `python3 scripts/unwrap_ratchet.py` (the lowered code, `:702-707`) — and
+  the code goes on to the reviewer, the probe and the smoke run only when
+  they are green (`:740-745`), so both changes passed them: an inference
+  from the two commits. What the two reviewers answered is in no record,
+  not even in the client's logs, which keep no reviewer
+  ([5.4](5.4-counters.md#decision),
+  [5.2](5.2-fjord-column.md#round-3-the-change-in-the-tree)). The fourth
+  point of the rule asks that every *number* a decision rests on lie in the
+  file of facts; the code writes no verdict there. To make it write one —
+  the owner's decision.
+- **What does the thread of K do in the first ~19 ms, and why does it wait
+  — who turns the timers on before a phase and reads `cpu.stat`, and
+  when?** — *Not measured, and asked of nobody.* The 18.7–19.0 ms are the
+  time of the arrival that lies before the calm and in none of the three
+  sums: the sums begin when the timers go on, at the terrain's first update
+  after the probe's first read of the statistics
+  (`rust/voxel-gdext/src/lod_terrain.rs:887`,
+  `rust/demo/tools/stream_probe.gd:280-281`), and the scribe did not trace
+  what the thread did before that. If all of it was a task, the worker was
+  inside its tasks for at most 62–64 % of the time before the calm; if none
+  of it, for 40–45 % at least — a bound under two assumptions, not a
+  measurement ([5.4](5.4-counters.md#1-the-worker-outside-its-tasks)).
+  Why it waits is not measured either: the counters say how long, not for
+  what. To time the thread from the first frame of a phase, or to read
+  `cpu.stat` of the scope while one runs, is a change to the probe and a
+  run that no code of the round makes
+  ([After round 3](#after-round-3), item 4).
+- **When will the probe keep the three shares of one worst update?** —
+  *Not planned in any record.* The probe keeps the greatest of each part
+  apart and names no update (`rust/demo/tools/stream_probe.gd:292-295`), so
+  the three maxima of a phase need not be one update's. To keep them
+  together is a change to the probe that no code of the round asks for.
+- **Why not count the uniform share outside the timed tasks or with the
+  timers off; why not take `MeshBlockBecameEmpty` as a bound; what are the
+  280 meshes; which hypothesis is next?** — The scenario asked for the
+  share as a counter on the PROBE line, forbade a second pass over the
+  samples, and where the field was not made shut the gate of the prototype
+  on it; nothing else was tried — neither outside the tasks nor with the
+  timers off (the lowered code, `:2167-2169`, `:2309-2310`). An empty mesh
+  does not say that the field with its halo is uniform, the header's word,
+  and in the binding it is a removal, not an upload; which way the empty
+  meshes would bound the share the scribe did not read in the mesher. The
+  280 are two kinds that no line tells apart: meshes that came out empty
+  and results dropped as stale
+  ([5.4](5.4-counters.md#3-the-uniform-blocks-not-counted)). **Which
+  hypothesis is next is not decided**: the next step of the scenario is a
+  decision taken after this record is committed, from the counters and the
+  rest of the list, and it is in no file (the lowered code,
+  `:2511-2539`; [Next](#next)).
+- **ThreadSanitizer for the state the counters share between threads —
+  when?** — *Not scheduled.* The counters' commit touches no file under
+  `rust/tsan/` (`git show --name-only eee46da`: eight files, none there),
+  the whole check of the round ran without `--with-tsan` — one of its three
+  skipped steps — and no record names a run to come
+  ([After round 3](#after-round-3), item 9). The owner's decision.
+- **Does the rule of round 3 stand if its second point was never applied,
+  and what does the rule require after *the instrument distorts*?** — *The
+  owner's decision, both.* The second point — the five conditions of a
+  speed-up — was applied to nothing, for no speed-up was tried; whether the
+  rule stands for the next round is not decided
+  ([After round 3](#after-round-3), item 1). After *the instrument distorts*
+  the rule requires one thing: that it is written down (point 1) — and it
+  is, in [5.4](5.4-counters.md#decision). It does not say that the change
+  leaves the tree, nor who decides that; the scenario's code keeps a
+  measuring change on conditions that do not include the move.
+- **On which tree did the whole check pass, did the five tests get in, and
+  when are the file of facts and the records committed — six files were
+  modified where this note said one, at 23:12?** — The entry names no
+  tree: by the order of the code the check ran on `092f4ca…` with the file
+  of facts uncommitted, an inference ([The full check](#the-full-check)).
+  The five tests are in the tree, in the lib targets, which the script's
+  second step runs; that they ran and passed is read off the verdict line,
+  for no list of tests is kept. The scribe commits nothing: by the code the
+  scenario commits the file of facts with the record right after this
+  revision (the lowered code, `:2501-2505`). One modified file was true at
+  23:12 and six at 00:01 — the five of this record among them
+  ([The tree](#the-tree)).
+- **Was the base library of 19:53:30 built from a clean tree?** — *Not
+  recorded.* The file of facts says only *with the working tree as it stood
+  when the build began* (`:226-230`). By the order of the code the two
+  bench sessions of the base had appended their entries to that file before
+  the build (the lowered code, `:2079-2083`), and the file was uncommitted
+  from the entry of 19:08:53 on — so the tree held at least the modified
+  file of facts. Under `rust/` nothing was being changed by the code at
+  that moment — the engineer of the Bit32 rows starts after the base's
+  probe (`:2088-2091`) — an inference, not a record. The library of the
+  counters was necessarily built with its change uncommitted: the build is
+  recorded at 22:23:29, the commit is of 22:26:50.
+- **Is the gate's Python suite to run in the checks after a merge?** — *The
+  owner's decision.* The code runs the same four quick checks after a merge
+  as after a change (the draft, `:2464`), and `python3 -m unittest discover
+  -s scripts/tests` is the eleventh step of the whole check alone
+  (`rust/scripts/verify.sh:124`); in the round one test of it was red for
+  an hour and no check saw it
+  ([The full check](#the-full-check); [After round 3](#after-round-3),
+  item 7).
+- **Is the growth of `probe_us` on K acceptable, and is its cause
+  proven?** — `probe_us` is the probe's own reading of a frame, the
+  greatest of a phase: 117, 165 and 165 µs in the base and 218, 247 and 218
+  with the counters, at the arrival. That the statistics carry seven keys
+  more is a guess at the cause, not a measurement: nobody timed the reading
+  of a key. The worst frame did not move — 17.1–17.8 ms against 17.1–18.0
+  ([5.4](5.4-counters.md#measurements)). Acceptable or not is the owner's
+  decision; to prove the cause is a timing nobody has made.
 
 ### The owner's questions
 
@@ -3092,6 +3921,359 @@ for ns, since in ((B, (10, 15)), (A, (11, 16))):
 # 10:58:00–10:58:25 #10234 … cargo bench … generator_bench -- generators/ … · 10:58:49–10:59:14 #10242 …
 # 11:56:04–11:56:06 #10629 push origin poc_new_math_formula … 15:20:56–15:20:58 #10786 push origin poc_new_math_formula
 # — the rows of the table under [the scenario in its code](#round-2-the-scenario-in-its-code-and-in-the-journal-of-its-run)
+```
+
+### Checks of round 3
+
+Run by the scribe on 2026-12-25 from 22:58 on, read-only, from the root
+of the repository, while the round was being recorded: no `cargo`, no
+Godot, no script of the repository. **No check of the round counts as passed
+by the scribe's hand.** What is under `.zcode/` is ignored by git and is on
+this machine alone.
+
+**The tree.**
+
+```sh
+for m in dd516cb 8fc8e7b 10c8f1f e86b220; do for f in <the eleven files of the pipeline>; do git diff --quiet "$m^1" "$m" -- "$f" || echo "$m $f"; done; done
+# dd516cb rust/voxel-gdext/src/terrain.rs        — the one of the forty-four that a merge changed
+git diff --stat dd516cb^1 dd516cb -- rust/voxel-core rust/voxel-gdext rust/demo | tail -n 1   #  58 files changed, 4826 insertions(+), 62 deletions(-)
+git diff --stat 8fc8e7b^1 8fc8e7b -- rust/voxel-core rust/voxel-gdext rust/demo | tail -n 1   #  28 files changed, 733 insertions(+), 68 deletions(-)
+git diff --stat 10c8f1f^1 10c8f1f -- rust/voxel-core rust/voxel-gdext rust/demo | tail -n 1   #  2 files changed, 28 insertions(+), 5 deletions(-)
+git diff --stat e86b220^1 e86b220 -- rust/voxel-core rust/voxel-gdext rust/demo | tail -n 1   #  1 file changed, 57 insertions(+)
+git diff dd516cb^1 dd516cb -- rust/voxel-gdext/src/terrain.rs | grep '^@@'                     # @@ -224,13 +224,20 @@ impl PendingRenderSurface {
+grep -n 'fn cube_faces\|cube_faces(' rust/voxel-gdext/src/terrain.rs rust/voxel-gdext/src/mine_stream.rs rust/voxel-gdext/src/meshers.rs
+# rust/voxel-gdext/src/mine_stream.rs:53:         … cube_faces(&surfaces, 1.) else {
+# rust/voxel-gdext/src/meshers.rs:1394:            … cube_faces(&surfaces, collision_pitch)
+# rust/voxel-gdext/src/terrain.rs:227:     pub(crate) fn cube_faces(surfaces: &[Self], pitch: f32) -> Option<PackedVector3Array> {
+git log --format='%h %ad %p | %s' --date=format:'%Y-%m-%d %H:%M:%S' -26    # the parents and the times of the two tables under The tree
+git show --stat --format='%h %ad %s' --date=format:'%H:%M:%S' a71e8a9 69cb0ed af2bd53 1857329 0b06a49 e8e3a00 4f6c0fc eee46da 092f4ca
+git rev-list --count HEAD..origin/master            # 0 — nothing of master is outside the branch
+git rev-list --count 371572e..cd4acb1              # 4 — the local master, behind the tip that was merged
+git rev-parse --abbrev-ref --symbolic-full-name '@{u}'; git rev-list --left-right --count 'HEAD...@{u}'
+# origin/poc_new_math_formula
+# 0	0   — two columns: nothing to push, nothing to fetch; not fetched   (git prints a tab between)
+git reflog show --date=format:'%H:%M:%S' origin/poc_new_math_formula | head -n 12
+# 092f4ca …@{22:47:50}: update by push … e8e3a00 …@{20:36:45} … 69cb0ed …@{19:01:18}: update by push
+# a71e8a9 …@{18:47:09}: update by push   dd516cb …@{18:22:04}: update by push
+git status --short                                  #  M research/rd05-new-math/facts/round-3.md — before this record
+git diff --stat -- research/rd05-new-math/facts/round-3.md | tail -n 1   #  1 file changed, 126 insertions(+)
+git stash list | wc -l                              # 0
+git diff --stat b9c434f HEAD -- rust/scripts/verify.sh | wc -l   # 0 — the script of the check did not change in the round
+ls research/rd05-new-math/5.5-uniform-mesh-block.md   # ls: cannot access …: No such file or directory
+git log --oneline --all -- research/rd05-new-math/5.5-uniform-mesh-block.md | wc -l   # 0 — no commit on any ref holds the note
+```
+
+**The lines the depth of the demo rests on** — those of [5.2](5.2-fjord-column.md#round-3-the-depth-of-the-demo-read-from-the-code),
+in its tree and in the tree now — **and the lines the inventory names.**
+
+```sh
+P='pub(crate) fn resolve_core_format\|Shared by `VoxelTerrain` and `VoxelLodTerrain`\|format.depths\[ChannelId::Sdf.index()\] = ChannelDepth::Bit32'
+git show e8e3a00:rust/voxel-gdext/src/terrain.rs | grep -n "$P"   # 4621: … Shared by …   4622: pub(crate) fn resolve_core_format …   4632: … Bit32;
+grep -n "$P" rust/voxel-gdext/src/terrain.rs                       # 4824: …                 4825: …                                  4835: …
+grep -n 'format_resource: None\|fn ready\|resolve_core_format' rust/voxel-gdext/src/lod_terrain.rs   # 523, 631, 676
+grep -n 'VoxelLodTerrain\|Quality.apply\|add_child(terrain)' rust/demo/world.gd                       # 46, 141, 151
+grep -rn 'set_format(\|VoxelFormat\|format_resource' rust/demo --include='*.gd' --include='*.tscn' --include='*.tres' | wc -l   # 0
+grep -c -i format rust/demo/quality.gd                             # 0
+grep -n DEFAULT_SDF_CHANNEL_DEPTH rust/voxel-core/src/storage/voxel_buffer.rs | head -n 1   # 176: pub const DEFAULT_SDF_CHANNEL_DEPTH: ChannelDepth = ChannelDepth::Bit16;
+grep -n 'lod_hint' rust/voxel-core/src/terrain/voxel_terrain_core.rs             # 8170: false · 12155: true · 16954: self.variable_lod.is_some()
+git show 8fc8e7b:rust/voxel-core/src/terrain/voxel_terrain_core.rs | grep -n 'lod_hint'   # 8152 · 12137 · 16932 — the inventory's lines
+sed -n '487,498p' rust/voxel-core/src/meshers/builtin.rs                 # if !empty_regular_mesh && input.lod_hint && … { for direction in 0..SIDE_COUNT { build_transition_mesh_with_textures(…) } }
+sed -n '66,68p' rust/voxel-core/src/terrain/variable_lod_coverage/transitions.rs   # if block.lod_index >= lod_count.saturating_sub(1) { return Self::NONE; }
+grep -rn 'meshes_uniform\|loads_uniform' rust/voxel-core/src rust/voxel-gdext/src rust/demo/tools | cut -c1-80   # stream_probe.gd:45 alone — the header that says they are not counted
+for k in runner_parked_usec runner_dispatch_usec runner_task_usec queue_max publish_collider_usec publish_free_usec publish_array_usec meshes_uniform loads_uniform; do printf '%s:%s ' $k "$(grep -c -a $k rust/demo/bin/libvoxel_gdext.so)"; done; echo
+# runner_parked_usec:1 runner_dispatch_usec:1 runner_task_usec:1 queue_max:1 publish_collider_usec:1 publish_free_usec:1 publish_array_usec:1 meshes_uniform:0 loads_uniform:0
+find rust/target/criterion -type f -newermt '2026-12-25 20:34:12' | wc -l   # 0 — nothing measured there after the depth session
+ls -la --time-style='+%H:%M:%S' rust/target/release/deps/ | grep -E '(generator|block_task|streams)_bench-[0-9a-f]{16}$' | awk '{print $6, $7}'
+# 19:48:29 block_task_bench-f68ddd3ccd1734bf   20:29:00 generator_bench-dc030f3ec4e60705   19:51:03 streams_bench-839bd4618748e613
+python3 -I -c "import json; e = json.load(open('rust/target/criterion/generators/fjord_16_b32_lanes/new/estimates.json')); print(e['slope']['confidence_interval']['lower_bound'], e['slope']['point_estimate'], e['slope']['confidence_interval']['upper_bound'])"
+# 16159.75517248147 16166.868266423657 16175.195518785116 — 16.160 — 16.167 — 16.175 µs: the facts' last run of that id
+```
+
+**What fits the whole check on this machine** — read, not run.
+
+```sh
+ls -la --time-style='+%Y-%m-%d %H:%M:%S' rust/demo/bin/libvoxel_gdext.so rust/voxel-gdext/smoke_test/libvoxel_gdext.so
+# 15818248   2026-12-25 22:23:29 rust/demo/bin/libvoxel_gdext.so                  — the counters' library, the one the probe ran on
+# 369938240  2026-12-25 22:53:49 rust/voxel-gdext/smoke_test/libvoxel_gdext.so    — the debug build the check made
+find rust/voxel-core/src rust/voxel-gdext/src rust/demo/tools -type f -newer rust/demo/bin/libvoxel_gdext.so | wc -l   # 0 — no source is newer than the probe's library
+find rust/target/debug/deps -maxdepth 1 -type f ! -name '*.d' -newermt '2026-12-25 22:47:48' ! -newermt '2026-12-25 22:56:00' -printf '%TH:%TM:%.2TS\n' | sort | sed -n '1p;$p'
+# 22:47:51
+# 22:53:49
+find rust/target/debug/deps -maxdepth 1 -type f ! -name '*.d' -newermt '2026-12-25 22:47:48' ! -newermt '2026-12-25 22:56:00' | wc -l   # 172
+G=~/.local/share/godot/app_userdata/voxel_gdext_smoke_test/logs/godot.log
+wc -l < $G; sed -n '3p' $G; tail -n 1 $G; grep -c -a FAIL $G; grep -c -a 'SCRIPT ERROR' $G; grep -c -a '^ERROR' $G
+# 38
+# === voxel-gdext shutdown failure test (R9) ===
+# === result: 0 failure(s) ===
+# 0
+# 0
+# 7
+```
+
+**The code of the run against the draft** — the rule's constants, the gate
+of the uniform block and the confidences the code reports. The lowered code
+of a run is one JSON string in the run's file; it is read here and never
+executed.
+
+```sh
+python3 -I - <<'PY'
+import json
+from pathlib import Path
+P = ('const R3_', 'if (r3CountersGreen && Number.isFinite(r3UniformShare)', 'confidence: r3ProbeCounters', 'id: "measure-', 'id: "paging-uniform', 'let r3UniformConfirm', 'r3CountersOutcome = "')
+for run in ('88984c40-6e2b-4f65-939e-efe293a76ffb', 'bac34e4e-181d-4ef8-89f9-b0714ef03d83'):
+    text = Path('.zcode/workflow-runs/dwfrun-%s.mjs' % run).read_text(encoding='utf-8')
+    i = text.index('export const payload = ')
+    lowered = json.JSONDecoder().raw_decode(text, i + len('export const payload = '))[0]['lowered']
+    for n, line in enumerate(lowered.split('\n'), 1):
+        if line.strip().startswith(P):
+            print('%s %d: %s' % (run[:8], n, line.strip()[:96]))
+PY
+grep -n 'const R3_\|r3UniformShare >= R3_UNIFORM_SHARE' .zcode/workflow-drafts/poc-new-math-seed.dwf.ts
+```
+
+What it printed, set in two columns here — the run that executed,
+`88984c40`, its lowered code of 2 543 lines; and `bac34e4e`, the file of
+19:07:24, an earlier run of the round whose entry in the file of facts says
+the working tree was not clean at the second merge (19:07:26): the same
+lines, the constants at the same numbers and the rest five lower.
+
+```
+88984c40 1717: const R3_ADOPT_BELOW = 0.9;            1718: const R3_MACHINE_DRIFT = 0.015;
+          1719: const R3_NO_REGRESSION = 0.02;        1720: const R3_UNIFORM_SHARE = 0.25;
+          1722: const R3_SCRIBE_PERSONA = "Ты — летописец исследования: …   — the persona of the scribe, no constant of the rule
+          2218: r3CountersOutcome = "счётчики измерены, изменение в дереве";
+          2253: id: "measure-runner-outside-tasks",
+          2258: confidence: r3ProbeCounters.every((run) => run.passed) && r3Distortion === "" ? 0.9 : 0.5,
+          2262: id: "measure-publication-split",
+          2267: confidence: r3ProbeCounters.every((run) => run.passed) ? 0.9 : 0.5,
+          2300: let r3UniformConfirm = {
+          2310: if (r3CountersGreen && Number.isFinite(r3UniformShare) && r3UniformShare >= R3_UNIFORM_SHARE) {
+          2413: id: "paging-uniform-mesh-skip",
+bac34e4e 1717–1722: the same five, at the same numbers · 2213 · 2248 · 2253 · 2257 · 2262 · 2295 · 2305 · 2408: the same lines, five lower
+the draft  2112: const R3_ADOPT_BELOW = 0.9;          2113: const R3_MACHINE_DRIFT = 0.015;
+          2114: const R3_NO_REGRESSION = 0.02;        2115: const R3_UNIFORM_SHARE = 0.25;
+          2117: const R3_SCRIBE_PERSONA =
+          2779: if (r3CountersGreen && Number.isFinite(r3UniformShare) && r3UniformShare >= R3_UNIFORM_SHARE) {
+```
+
+**The medians, the prices and the calm run by run** — every figure of the
+round the scribe states on its own, from the raw lines in the file of
+facts; the same divisions give the facts of the round:
+
+```sh
+python3 -I - <<'PY'
+import re, statistics
+from pathlib import Path
+# The file of facts: three runs of the base of round 3 and three of the counters, their PROBE lines joined by commas.
+text = Path('research/rd05-new-math/facts/round-3.md').read_text(encoding='utf-8').split('\n')
+PH = ('arrival', 'teleport', 'flight', 'back')
+def runs(label):
+    out = []
+    for line in text:
+        m = re.match(r'^### %s, K, прогон (\d) — exit (\d+),' % re.escape(label), line)
+        if not m:
+            continue
+        phases = {}
+        for part in line.split(',PROBE ')[1:]:
+            phases[part.split()[0]] = dict(re.findall(r'(\w+)=(\S+)', part))
+        out.append((int(m.group(1)), int(m.group(2)), phases))
+    return sorted(out)
+base, cnt = runs('база круга 3'), runs('счётчики круга 3')
+v = lambda r, ph, key: float(r[2][ph][key])
+med, rng = statistics.median, lambda xs: '%g..%g' % (min(xs), max(xs))
+print('1. runs (number, exit): base', [(r[0], r[1]) for r in base], '| counters', [(r[0], r[1]) for r in cnt])
+print('2. the base of round 3 on K, medians of three runs — phase | calm_ms | worst_ms | over25 | blocks_loaded | meshes_built | load_usec | mesh_usec')
+for ph in PH:
+    row = [med(v(r, ph, k) for r in base) for k in ('calm_ms', 'worst_ms', 'over25', 'blocks_loaded', 'meshes_built', 'load_usec', 'mesh_usec')]
+    print('   %-8s %s' % (ph, ' | '.join('%g' % x for x in row)))
+print('3. the calm of the base, run by run (ms):', ' | '.join('%s %s' % (ph, [v(r, ph, 'calm_ms') for r in base]) for ph in ('arrival', 'teleport', 'back')))
+print('   worst_ms %s | frames over 25 ms in the twelve lines: %d' % (rng([v(r, ph, 'worst_ms') for r in base for ph in PH]), sum(int(v(r, ph, 'over25')) for r in base for ph in PH)))
+print('4. the price of a block at the arrival, medians of three runs: base -> counters')
+price = lambda rr, n, d: med(v(r, 'arrival', n) / v(r, 'arrival', d) for r in rr)
+for name, n, d in (('load', 'load_usec', 'blocks_loaded'), ('mesh', 'mesh_usec', 'meshes_built')):
+    b, c = price(base, n, d), price(cnt, n, d)
+    print('   %-5s %.3f -> %.3f us (%+.2f %%)' % (name, b, c, 100 * (c / b - 1)))
+print('5. the counters, medians of three runs — phase | task, parked, dispatch in ms | inside the tasks | queue_max')
+for ph in PH:
+    t, p, d, q = (med(v(r, ph, k) for r in cnt) for k in ('runner_task_usec', 'runner_parked_usec', 'runner_dispatch_usec', 'queue_max'))
+    print('   %-8s %.1f | %.1f | %.1f | %.0f %% | %d' % (ph, t / 1e3, p / 1e3, d / 1e3, 100 * t / (t + p + d), q))
+print('6. the publication at the arrival, medians (us): colliders sum / worst | freeing sum / worst | meshes sum / worst')
+a = [med(v(r, 'arrival', k) for r in cnt) for k in ('publish_collider_usec_sum', 'publish_collider_usec_max', 'publish_free_usec_sum', 'publish_free_usec_max', 'publish_array_usec_sum', 'publish_array_usec_max')]
+print('   %d / %d | %d / %d | %d / %d' % tuple(a))
+print('7. the rows of the two bases under `halo`, as the file prints them: the median of each id, and the price of the hint — the row with the hint minus its twin')
+heads = [i for i, l in enumerate(text) if l.startswith('## Base of round 3 — block_task_bench')]
+for h in heads:
+    rows = {}
+    for l in text[h:h + 14]:
+        m = re.match(r'^- (block_task/single/(\w+)): ([\d.]+) µs', l)
+        if m:
+            rows[m.group(2)] = float(m.group(3))
+    when = re.search(r'_Recorded ([\d-]+ [\d:]+)', text[h + 2])
+    print('   %s (%s)' % (text[h][3:], when.group(1)))
+    for twin in ('sphere_16_halo', 'fjord_16_halo', 'sphere_r12_halo'):
+        print('     %-18s %8.3f   %-22s %8.3f   the hint: %+.3f us' % (twin, rows[twin], twin + '_lod_hint', rows[twin + '_lod_hint'], rows[twin + '_lod_hint'] - rows[twin]))
+PY
+```
+
+What it printed:
+
+```
+1. runs (number, exit): base [(1, 0), (2, 0), (3, 0)] | counters [(1, 0), (2, 0), (3, 0)]
+2. the base of round 3 on K, medians of three runs — phase | calm_ms | worst_ms | over25 | blocks_loaded | meshes_built | load_usec | mesh_usec
+   arrival  100.4 | 17.2 | 0 | 1104 | 432 | 30977 | 12930
+   teleport 83.2 | 17.3 | 0 | 792 | 256 | 22608 | 8264
+   flight   0 | 17.6 | 0 | 4992 | 2272 | 182350 | 98096
+   back     65.8 | 17.2 | 0 | 72 | 32 | 3194 | 1182
+3. the calm of the base, run by run (ms): arrival [84.2, 100.4, 100.4] | teleport [83.2, 99.3, 82.7] | back [65.6, 66.5, 65.8]
+   worst_ms 17.1..17.8 | frames over 25 ms in the twelve lines: 0
+4. the price of a block at the arrival, medians of three runs: base -> counters
+   load  28.059 -> 28.568 us (+1.81 %)
+   mesh  29.931 -> 30.065 us (+0.45 %)
+5. the counters, medians of three runs — phase | task, parked, dispatch in ms | inside the tasks | queue_max
+   arrival  44.7 | 534.9 | 1.1 | 8 % | 1104
+   teleport 31.2 | 567.1 | 0.8 | 5 % | 792
+   flight   281.9 | 5177.3 | 6.3 | 5 % | 240
+   back     4.4 | 577.3 | 0.1 | 1 % | 72
+6. the publication at the arrival, medians (us): colliders sum / worst | freeing sum / worst | meshes sum / worst
+   6543 / 6284 | 30 / 21 | 6721 / 5272
+7. the rows of the two bases under `halo`, as the file prints them: the median of each id, and the price of the hint — the row with the hint minus its twin
+   Base of round 3 — block_task_bench, filter `halo`, three runs (medians) (2026-12-25 19:04:56)
+     sphere_16_halo       29.607   sphere_16_halo_lod_hint   33.710   the hint: +4.103 us
+     fjord_16_halo        20.090   fjord_16_halo_lod_hint   26.634   the hint: +6.544 us
+     sphere_r12_halo      20.420   sphere_r12_halo_lod_hint   31.754   the hint: +11.334 us
+   Base of round 3 — block_task_bench, filter `halo`, three runs (medians) (2026-12-25 19:51:21)
+     sphere_16_halo       29.594   sphere_16_halo_lod_hint   33.456   the hint: +3.862 us
+     fjord_16_halo        19.838   fjord_16_halo_lod_hint   26.357   the hint: +6.519 us
+     sphere_r12_halo      20.178   sphere_r12_halo_lod_hint   31.450   the hint: +11.272 us
+```
+
+**The second reading** — 2026-12-25 after 23:40 and 2026-12-26 to 00:10,
+read-only, from the same root; nothing of the repository was run. The
+checks of [5.4](5.4-counters.md#commands) are written there — the bound
+before the calm, the five tests, the lines of the probe, the model IO logs
+of the client; these are the ones of this note.
+
+*The lines of the draft, then and now.* The rule's section and the
+introduction of the file of facts cite the draft as it stood at 19:01,
+when the rule was committed. The file of the draft was written again at
+19:08:41, and the lowered code of the run that executed differs from that
+of the run of 19:07:24 by five lines alone: the marking and the committing
+of the file of facts before the second merge of master, in the section
+*2b*, which stands between the rule's push and the base of the round —
+`:2423-2508` of the draft, 86 lines with the blank line after it. So the
+lines up to the rule's push did not move, and from the base of the round
+on every line is 86 lower.
+
+```sh
+ls -la --time-style=full-iso .zcode/workflow-drafts/poc-new-math-seed.dwf.ts .zcode/workflow-runs/dwfrun-*.mjs | awk '{print $6, substr($7,1,8), $5, $9}'
+# 2026-12-25 17:32:58 182663 …dwfrun-a178b7be….mjs — lowered before the round began; no `R3_` constant in it
+# 2026-12-25 19:07:24 282783 …dwfrun-bac34e4e….mjs
+# 2026-12-25 19:08:41 249497 poc-new-math-seed.dwf.ts
+# 2026-12-25 19:08:52 283659 …dwfrun-88984c40….mjs — the run that executed
+python3 -I - <<'PY'
+import difflib, json, re
+from pathlib import Path
+def lowered(run):
+    text = Path('.zcode/workflow-runs/dwfrun-%s.mjs' % run).read_text(encoding='utf-8')
+    i = text.index('export const payload = ')
+    return json.JSONDecoder().raw_decode(text, i + len('export const payload = '))[0]['lowered'].split('\n')
+a, b = lowered('bac34e4e-181d-4ef8-89f9-b0714ef03d83'), lowered('88984c40-6e2b-4f65-939e-efe293a76ffb')
+norm = lambda ls: [re.sub(r'world-read#\d+', 'world-read#N', l) for l in ls]
+raw = [l for l in difflib.unified_diff(a, b, lineterm='', n=0) if l[:1] in '+-' and l[:3] not in ('+++', '---')]
+d = [l for l in difflib.unified_diff(norm(a), norm(b), lineterm='', n=0) if l[:1] in '+-' and l[:3] not in ('+++', '---')]
+print('lines of the lowered code: %d in the run of 19:07:24, %d in the run that executed' % (len(a), len(b)))
+print('as the files stand: %d lines differ; with the counter of every world-read set equal: %d taken out, %d put in' % (len(raw), sum(l[0] == '-' for l in d), sum(l[0] == '+' for l in d)))
+for l in d:
+    print('  ', re.sub(r'\s+', ' ', l.strip())[:110])
+draft = Path('.zcode/workflow-drafts/poc-new-math-seed.dwf.ts').read_text(encoding='utf-8').split('\n')
+print('the draft: %d lines' % len(draft))
+for old, new in ((2423, 2509), (2426, 2512), (2487, 2572), (2569, 2655), (2573, 2659), (2580, 2666), (2601, 2687), (2693, 2779), (2742, 2828), (2777, 2863), (2786, 2872), (2843, 2929), (2861, 2947)):
+    print('   %d -> %d: %s' % (old, new, draft[new - 1].strip()[:84]))
+PY
+```
+
+What the python printed — the `ls` prints the runs of the day in no order,
+and its four lines are given as comments in the block:
+
+```
+lines of the lowered code: 2538 in the run of 19:07:24, 2543 in the run that executed
+as the files stand: 57 lines differ; with the counter of every world-read set equal: 0 taken out, 5 put in
+   + // Строки, которые предыдущий запуск успел дописать в файл фактов, — измерены на дереве до этого слияния:
+   + // пометить, откуда они, и зафиксировать, иначе слияние не найдёт чистого дерева.
+   + await appendFacts("Where the rows above come from", "The sections before this note, when there are any, were
+   + await commitPaths("R&D 5: keep the rows measured before master came the second time", [FACTS]);
+   + await __host.worldRead("hole#dd6b3303/world-read#N", "run", ["git", ["push", "origin", BRANCH]]);
+the draft: 3041 lines
+   2423 -> 2509: // ---------- 3. База круга ----------
+   2426 -> 2512: const r3TaskBase = await benchSeriesFixed("block_task_bench", "halo", 3);
+   2487 -> 2572: r3DepthAb = [...(await benchSeriesFixed("generator_bench", "fjord_16", 3)), ...(awai
+   2569 -> 2655: if (r3CountersGreen) {
+   2573 -> 2659: const r3LoadBase = perBlock(r3ProbeBase, "arrival", "load_usec", "blocks_loaded");
+   2580 -> 2666: if (!r3CountersProbe.built || r3ProbeCounters.filter((run) => run.passed).length < 3
+   2601 -> 2687: } else if (r3CountersGreen) {
+   2693 -> 2779: if (r3CountersGreen && Number.isFinite(r3UniformShare) && r3UniformShare >= R3_UNIFO
+   2742 -> 2828: if (r3UniformGreen) {
+   2777 -> 2863: if (r3UniformConfirm.verdict === "rework" && r3UniformConfirm.objections.length > 0)
+   2786 -> 2872: if (r3UniformAdopted) {
+   2843 -> 2929: const r3Verify = await world.run("rust/scripts/verify.sh", ["--with-godot"], { timeo
+   2861 -> 2947: `4. ${STUDY_DIR}/README.md — Method: правило круга 3 записано до измерений (раздел у
+```
+
+For a reader following a citation of the draft made before 19:08:41:
+
+| Cited as, in the rule's section or in the file of facts | In the draft of 19:08:41 | What stands there |
+| --- | --- | --- |
+| `:2423-2425` | `:2509-2511` | the base of the round: its comment and its phase |
+| `:2426-2432` | `:2512-2518` | the base: two bench sessions and the probe on K, written to the file of facts |
+| `:2487` | `:2572-2574` | the Fjord column at two depths |
+| `:2569-2576` | `:2655-2662` | the counters on K, three runs, and the two prices against the base |
+| `:2580` | `:2666` | the test that fewer than three runs of K passed |
+| `:2601-2609` | `:2687-2695` | the change is taken out when they did |
+| `:2742-2756` | `:2828-2842` | the uniform mesh block: before and after on the bench, after on K |
+| `:2777-2791` | `:2863-2877` | the confirmer's *rework* sends the engineer back; *drop* goes on |
+| `:2842-2847` | `:2928-2933` | the whole check, and its entry in the file of facts |
+| `:2861` | `:2947` | the closing task's *do not rewrite the rule's section* |
+
+**What is not verified:** that nothing else changed in the draft between
+19:01 and 19:07:24. The draft as it stood at 19:01 is on no file of the
+machine — the run file before those two is of 17:32:58 and holds no round
+3 — so the table rests on this: the shift is 86 for every one of thirteen
+citations spread over `:2423-2861`, and each new line holds what its
+citation says. The lines the rule's section cites up to the rule's push
+did not move: `:991-996`, `:1591-1614`, `:2112-2115`, `:2146`,
+`:2210-2211`, `:2222-2224`, `:2292-2301`, `:2419-2421`.
+
+*The price of a loaded block, run by run* — the base's own spread, for the
+first question under [the owner's questions after the second
+reading](#the-owners-questions-after-the-second-reading-of-round-3):
+
+```sh
+python3 -I - <<'PY'
+import re
+from pathlib import Path
+text = Path('research/rd05-new-math/facts/round-3.md').read_text(encoding='utf-8').split('\n')
+def runs(label):
+    out = []
+    for line in text:
+        m = re.match(r'^### %s, K, прогон (\d) — exit (\d+),' % re.escape(label), line)
+        if m:
+            phases = {part.split()[0]: dict(re.findall(r'(\w+)=(\S+)', part)) for part in line.split(',PROBE ')[1:]}
+            out.append((int(m.group(1)), phases))
+    return sorted(out)
+for name, label in (('base', 'база круга 3'), ('counters', 'счётчики круга 3')):
+    for n, p in runs(label):
+        a = p['arrival']
+        print('%-8s run %d  %s/%s = %.3f us a loaded block' % (name, n, a['load_usec'], a['blocks_loaded'], int(a['load_usec']) / int(a['blocks_loaded'])))
+PY
+```
+
+```
+base     run 1  23046/1104 = 20.875 us a loaded block
+base     run 2  30977/1104 = 28.059 us a loaded block
+base     run 3  31279/1104 = 28.332 us a loaded block
+counters run 1  23842/1104 = 21.596 us a loaded block
+counters run 2  31539/1104 = 28.568 us a loaded block
+counters run 3  31712/1104 = 28.725 us a loaded block
 ```
 
 ### The synchronisation after the history rewrite
