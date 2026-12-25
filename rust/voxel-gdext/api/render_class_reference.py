@@ -35,6 +35,7 @@ VOID = upstream_api.VOID
 GLOSSES = {
     "RivenCrowdGrid": "Routes pedestrians to shared exits and reserves their next steps on an editable grid.",
     "RivenHybridRoom": "Compares authored seams, dense cells and local cuts on a cell-aligned room.",
+    "RivenMineLevels": "Transfers water between stacked galleries through holes cut in two-layer rock floors.",
     "RivenMineStream": "Streams mine chunks and restores cuts, roof motion and water from a common checkpoint.",
     "RivenWetDeck": "Runs the coupled timber, sediment and water experiment.",
     "RivenGrains": "Simulates a dry granular column on a removable deck with dense or active-cell updates.",
@@ -130,7 +131,7 @@ GLOSSES = {
 # The classes by subject, in the order of the page.
 GROUPS = [
     ("Voxels and data", [
-        "RivenVolume", "RivenMineStream", "RivenWetDeck", "RivenHybridRoom", "RivenGrains", "RivenTimberBeam", "RivenEditJournal", "RivenCrowdGrid", "RivenDebrisBudget", "RivenSurfaceScheduler",
+        "RivenVolume", "RivenMineLevels", "RivenMineStream", "RivenWetDeck", "RivenHybridRoom", "RivenGrains", "RivenTimberBeam", "RivenEditJournal", "RivenCrowdGrid", "RivenDebrisBudget", "RivenSurfaceScheduler",
         "VoxelBuffer", "VoxelFormat", "VoxelColorPalette", "VoxelCompressedData",
         "VoxelBlockSerializer", "VoxelRaycastResult", "VoxelBlockRaycastResult",
         "VoxelDataBlockEnterInfo", "VoxelSaveCompletionTracker", "VoxelTaskIndicator",

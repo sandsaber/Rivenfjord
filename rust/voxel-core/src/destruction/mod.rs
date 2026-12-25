@@ -22,6 +22,7 @@ pub mod landing;
 pub mod load;
 pub mod mesh;
 pub mod mine;
+pub mod mine_levels;
 mod parallel;
 pub mod publication;
 pub mod rigid;

@@ -112,6 +112,23 @@ on a hardware renderer. The lab checks the actual GPU prefix against
 a dense reference before timing. Use `--film` in a fresh directory
 for the full, partial and adaptive captures.
 
+### Underflow
+
+Run `bash demo/start.sh res://mine/levels.tscn` from `rust/`.
+In the cutaway, click or tap the top floor twice at the same spot.
+One hit removes half a metre of rock. The second cuts through.
+Open the middle floor farther along the gallery and watch water
+travel to the next shaft. The bottom slab stays intact.
+
+Press 1, 2 or 3 to enter a gallery. Use WASD, the mouse and left click
+to move, look and strike. Tab returns to the cutaway. F5 saves the
+world and Escape saves before leaving. The scene also saves every
+five simulation seconds to `user://underflow`. It keeps its own save
+separate from Deep Shift.
+
+The [comparison](../../research/mine-levels/README.md) uses a disposable
+profile and checks a process restart before the first water lands.
+
 ### Deep Shift
 
 Run `bash demo/start.sh res://mine/shift.tscn` from `rust/`. This separate

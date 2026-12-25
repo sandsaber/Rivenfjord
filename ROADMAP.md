@@ -351,8 +351,12 @@ outside the playable world and reuses stationary scenery. On Galaxy A16,
 crossing work fell by 41% while the interval p95 stayed near 33.5 ms.
 The [presentation study](research/mine-pacing/README.md) measured
 43.00 fps during a walk on the 90 Hz A16. Half-scale 3D reached
-59.70 fps. Keep Swappy and the current quality settings. Test intermediate
-scales and visual quality before choosing a mobile rendering policy.
+59.70 fps. Keep Swappy and the current quality settings. Leave mobile
+rendering policy to the Godot integration.
+
+[Underflow](research/mine-levels/README.md) connects three stacked
+galleries through two cuttable floors. Each gallery advances its own
+water grid. Recovery includes water falling between floors.
 
 **Next mine tests.**
 Use [Ghost Ship Games' cave design notes](https://steamcommunity.com/games/DeepRockGalactic/announcements/detail/4593196713081471259)
@@ -362,9 +366,9 @@ Keep the castle entrance and rail junctions fixed across test runs.
 
 The [Fjord generator](rust/voxel-core/src/generators/fjord.rs) now
 carves multiple passages per column in streamed terrain. Extend the
-single-surface water test to stacked passages that may flood independently.
-Preserve the dry gallery above a flooded crossing until a vertical cut
-connects them.
+fixed three-floor experiment to derive water regions and vertical
+connections from the actual cave geometry. Check that edits survive
+unloading and reloading sections at different elevations.
 
 Test two ways to mine the same vein. Leave a rock pillar in place on
 the first pass, then remove it on the second and check which sections

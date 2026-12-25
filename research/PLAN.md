@@ -34,7 +34,8 @@ to run. The order below is a proposal. Public release remains on hold.
 | [Deep Shift](streamed-mine/README.md) | Local process recovery reproduced the resident world with four to six live chunks and two falling spans. | See the [prefetch timings](mine-prefetch/README.md). |
 | [Mine prefetch](mine-prefetch/README.md) | Preparing the next band cut main-thread work at crossings. A16 interval p95 stayed near 33.5 ms. | See [chunk activation](mine-activation/README.md). |
 | [Mine activation](mine-activation/README.md) | Warming Jolt shapes and reusing scenery cut main-thread crossing work on all three devices. | See [frame pacing](mine-pacing/README.md). |
-| [Mine frame pacing](mine-pacing/README.md) | A16 presented 43.00 fps at full 3D scale and 59.70 at half scale. Disabling Swappy increased queue delay. | Keep pacing enabled and test intermediate rendering scales. |
+| [Mine frame pacing](mine-pacing/README.md) | A16 presented 43.00 fps at full 3D scale and 59.70 at half scale. Disabling Swappy increased queue delay. | Keep pacing enabled. Rendering policy belongs to the Godot integration. |
+| [Underflow](mine-levels/README.md) | Three independent volumes and two waterfalls preserved all 100,800 L across a process restart. | Extend the bounded map to streamed cave geometry. |
 | Paper | The [hypothesis and rejection criteria](adaptive-grouping.md) are written down. | Broader prior-art review, longer workloads and independent reproduction remain outstanding. |
 
 ## Proposed sequence
@@ -78,16 +79,19 @@ view and an eight-second walk, including five loading steps. At 90 Hz
 the typical full-scale A16 frame lasted two refreshes. The 33 ms tail
 corresponded to three. Leave the default 3D scale unchanged.
 
-1. Test intermediate A16 render scales, shadow cost and image quality.
-   Compare stable 45 fps with the higher but uneven cadence near 60 fps.
-   Repeat under sustained load, isolate motion within one band and
-   measure retained memory before increasing the caches.
-2. Connect stacked galleries only after breaking the floor. Keep the
-   upper level dry until the opening warrants flow between levels.
-3. Restart during rigid contact and rejoin from another client. Check
+[Underflow](mine-levels/README.md) tested separate water grids, a dry
+middle gallery and two perforated slabs. The saved world includes
+water in transit. Pressure and arbitrary streamed elevations remain open.
+
+1. Restart during rigid contact and rejoin from another client. Check
    ownership, routes, damage and water after unloading the region.
-4. Add a moving miner, loaded cart, lamp shadows and machinery one at
-   a time. Compare setup and frame tails on all three devices.
+2. Derive stacked water regions from streamed cave geometry. Exercise
+   interrupted spill paths and the receiving gallery filling to its roof.
+3. Add a moving miner, loaded cart and machinery one at a time. Compare
+   setup and frame tails on all three devices.
+
+Keep intermediate A16 render scales, shadows and frame pacing in the
+Godot integration backlog. They are separate from the core water work.
 
 ### 3. Combined evaluation of shared change tracking
 

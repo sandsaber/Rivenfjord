@@ -6,12 +6,12 @@ which enables `VoxelGeneratorScript` and `VoxelStreamScript`.
 
 Of 73 classes in [the reference revision](https://github.com/Zylann/godot_voxel/tree/44ef4bf1e9914fed7c02b5577c494ff11342d2d2),
 the [compatibility report](../status.md#api-compatibility) lists 61 complete,
-5 partial and 7 deferred. This build registers 92 classes,
-including 25 Rivenfjord extensions.
+5 partial and 7 deferred. This build registers 93 classes,
+including 26 Rivenfjord extensions.
 
 ## Find a class
 
-- **Voxels and data** [`RivenVolume`](#rivenvolume), [`RivenMineStream`](#rivenminestream), [`RivenWetDeck`](#rivenwetdeck), [`RivenHybridRoom`](#rivenhybridroom), [`RivenGrains`](#rivengrains), [`RivenTimberBeam`](#riventimberbeam), [`RivenEditJournal`](#riveneditjournal), [`RivenCrowdGrid`](#rivencrowdgrid), [`RivenDebrisBudget`](#rivendebrisbudget), [`RivenSurfaceScheduler`](#rivensurfacescheduler), [`VoxelBuffer`](#voxelbuffer), [`VoxelFormat`](#voxelformat), [`VoxelColorPalette`](#voxelcolorpalette), [`VoxelCompressedData`](#voxelcompresseddata), [`VoxelBlockSerializer`](#voxelblockserializer), [`VoxelRaycastResult`](#voxelraycastresult), [`VoxelBlockRaycastResult`](#voxelblockraycastresult), [`VoxelDataBlockEnterInfo`](#voxeldatablockenterinfo), [`VoxelSaveCompletionTracker`](#voxelsavecompletiontracker), [`VoxelTaskIndicator`](#voxeltaskindicator)
+- **Voxels and data** [`RivenVolume`](#rivenvolume), [`RivenMineLevels`](#rivenminelevels), [`RivenMineStream`](#rivenminestream), [`RivenWetDeck`](#rivenwetdeck), [`RivenHybridRoom`](#rivenhybridroom), [`RivenGrains`](#rivengrains), [`RivenTimberBeam`](#riventimberbeam), [`RivenEditJournal`](#riveneditjournal), [`RivenCrowdGrid`](#rivencrowdgrid), [`RivenDebrisBudget`](#rivendebrisbudget), [`RivenSurfaceScheduler`](#rivensurfacescheduler), [`VoxelBuffer`](#voxelbuffer), [`VoxelFormat`](#voxelformat), [`VoxelColorPalette`](#voxelcolorpalette), [`VoxelCompressedData`](#voxelcompresseddata), [`VoxelBlockSerializer`](#voxelblockserializer), [`VoxelRaycastResult`](#voxelraycastresult), [`VoxelBlockRaycastResult`](#voxelblockraycastresult), [`VoxelDataBlockEnterInfo`](#voxeldatablockenterinfo), [`VoxelSaveCompletionTracker`](#voxelsavecompletiontracker), [`VoxelTaskIndicator`](#voxeltaskindicator)
 - **Terrains** [`VoxelTerrain`](#voxelterrain), [`VoxelLodTerrain`](#voxellodterrain), [`VoxelViewer`](#voxelviewer), [`VoxelNode`](#voxelnode), [`VoxelEngine`](#voxelengine), [`VoxelTerrainReplicator`](#voxelterrainreplicator)
 - **Generators** [`VoxelGenerator`](#voxelgenerator), [`VoxelGeneratorFlat`](#voxelgeneratorflat), [`VoxelGeneratorFjord`](#voxelgeneratorfjord), [`VoxelGeneratorWaves`](#voxelgeneratorwaves), [`VoxelGeneratorNoise2D`](#voxelgeneratornoise2d), [`VoxelGeneratorNoise`](#voxelgeneratornoise), [`VoxelGeneratorImage`](#voxelgeneratorimage), [`VoxelGeneratorHeightmap`](#voxelgeneratorheightmap), [`VoxelGeneratorGraph`](#voxelgeneratorgraph), [`VoxelGraphFunction`](#voxelgraphfunction), [`VoxelGeneratorMultipass`](#voxelgeneratormultipass), [`FastNoise2`](#fastnoise2), [`ZN_FastNoiseLite`](#zn_fastnoiselite), [`ZN_FastNoiseLiteGradient`](#zn_fastnoiselitegradient), [`ZN_SpotNoise`](#zn_spotnoise), [`NoisePattern2D`](#noisepattern2d)
 - **Meshers** [`VoxelMesher`](#voxelmesher), [`VoxelMesherTransvoxel`](#voxelmeshertransvoxel), [`VoxelMesherCubes`](#voxelmeshercubes), [`VoxelMesherBlocky`](#voxelmesherblocky)
@@ -120,6 +120,23 @@ Prepares an editable mesh field. Use `rebuild_impact()` to transfer struck mater
 - `water_grid_step(width: int, pitch: float, water: PackedInt64Array, field: PackedFloat32Array, seconds: float) -> Dictionary`
 - `water_transfer_ml(rows: PackedVector3Array, areas: Vector2, water: PackedInt64Array, seconds: float) -> PackedInt64Array`
 - `worker_stats() -> Dictionary`
+
+
+### RivenMineLevels
+
+Inherits `RefCounted`. **Rivenfjord extension**.
+
+Transfers water between stacked galleries through holes cut in two-layer rock floors.
+
+**Methods**
+
+- `advance(expected: int) -> PackedInt64Array`
+- `parcels() -> PackedInt64Array`
+- `restore(bytes: PackedByteArray) -> int`
+- `slab(level: int) -> PackedByteArray`
+- `snapshot() -> PackedByteArray`
+- `strike(level: int, cell: Vector2i, size: Vector2i) -> int`
+- `water_surface(level: int) -> PackedFloat32Array`
 
 
 ### RivenMineStream

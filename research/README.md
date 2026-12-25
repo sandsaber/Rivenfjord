@@ -17,6 +17,8 @@ The [activation study](mine-activation/README.md) separates the cost of
 terrain shapes, static fixtures and lights as each chunk enters the scene.
 The [frame pacing study](mine-pacing/README.md) compares actual presentation
 times, GPU waits and VSync readback on the first-person route.
+[Underflow](mine-levels/README.md) checks two cuttable rock floors and
+tracks water through three galleries, including a restart during a fall.
 
 See the [research plan](PLAN.md) for what remains open after each
 series and the proposed sequence beyond the water tests.
