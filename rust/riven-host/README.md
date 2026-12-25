@@ -32,6 +32,27 @@ mine. The [D4 report](../../research/d4-aim/README.md) covers rock
 records and streaming. The [D5 comparison](../../research/d5-saves/README.md)
 measures main-thread cost and background completion separately.
 
+## Broken supports
+
+From `rust/riven-host/`, start with the sight on the left post.
+
+```bash
+WORLD="$(mktemp -d)"
+cargo run --locked --release -- drift "$WORLD"
+```
+
+Press **Space** once, then aim at the other post at the same height
+and strike again. The two beams drop onto the rails. Open the lower
+part of the lake wall behind them, a little left of centre. Widen
+the breach towards the centre and step back through the narrow gap.
+Watch the beams float up and turn against the walls. Cut both sides
+of the gap at track level to free them.
+
+Use **R** to reload. This scene keeps its own `drift-play` folder.
+Use the same `WORLD` to continue after exit. The [D9 comparison](../../research/d9-drift/README.md)
+restarts the process during contact and follows the same beams
+through a wider opening in a separate run.
+
 ## Timber jam
 
 Start in a prepared rail chute with a grille and four loose beams.
@@ -164,7 +185,7 @@ adb -s "$DEVICE" shell am start -n org.rivenfjord.host/android.app.NativeActivit
 ```
 
 Use `roof` in place of `dig` to start near the timber posts or `flood`
-to face the reservoir. Select `jam` to start at the grille.
+to face the reservoir. Select `jam` for the grille or `drift` for the frame.
 In Free Dig, drag to aim. Tap the middle to dig and the upper quarter
 of the middle area for a single cell. Tap the outer 18% on the left
 to step back or on the right to move forward.
@@ -184,7 +205,8 @@ absent. `bash capture_android.sh "$OUT" "$DEVICE"` installs the test APK,
 runs timing and recording in separate processes, restarts for the
 last checkpoint, copies the results and uninstalls its own package.
 
-Append `mine` to the capture command for D2, `dig` for D4 or `jam` for D8.
+Append `mine` to the capture command for D2, `dig` for D4, `jam` for D8
+or `drift` for D9.
 
 ## Haulage 04 code map
 

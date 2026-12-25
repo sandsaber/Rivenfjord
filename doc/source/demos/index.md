@@ -54,7 +54,7 @@ a way to check the result. The screenshots come from Rivenfjord runs.
 - [![A cart enters the crystal gallery in the Rust renderer](../images/demos/standalone.jpg)](standalone.md)
   *Rust*
   **[Dig and explore in Rust](standalone.md)**
-  Breach the lake, drop a roof or watch a timber jam break.
+  Cut the posts, flood the track and free the trapped beams.
 - [![Example terminal output from the headless server](../images/demos/server.svg)](server.md)
   *Rust*
   **[Headless server](server.md)**

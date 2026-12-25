@@ -5,6 +5,7 @@ struct View {
     selected: vec4f,
     roofs: vec4f,
     ties: array<vec4f,4>,
+    pieces: array<mat3x4f,28>,
 }
 @group(0) @binding(0) var<uniform> view: View;
 struct Varying {
@@ -19,6 +20,15 @@ struct Varying {
 fn vs(@location(0) p:vec3f,@location(1) n:vec3f,@location(2) c:vec3f,@location(3) kind:f32)->Varying{
     if kind==5.0 {return Varying(vec4f(p,1.0),p,n,c,kind);}
     var at = p;
+    var normal=n;
+    if kind>=20.0 {
+        let beam=view.pieces[u32(kind)-20u];
+        let axis=beam[1].xyz;
+        let up=beam[2].xyz;
+        let basis=mat3x3f(axis,up,cross(axis,up));
+        at=beam[0].xyz+basis*vec3f(p.x*beam[0].w,p.yz);
+        normal=basis*n;
+    }
     if kind>=10.0 && kind<14.0 {
         let tie=view.ties[u32(kind)-10u];
         at+=vec3f(0.0,tie.y,tie.x);
@@ -37,7 +47,7 @@ fn vs(@location(0) p:vec3f,@location(1) n:vec3f,@location(2) c:vec3f,@location(3
         at.y-=32.0;
     }
     if kind==4.0 { at = p*1.86+vec3f(3.2,0.08,view.motion.w); }
-    return Varying(view.projection*vec4f(at,1.0),at,n,c,kind);
+    return Varying(view.projection*vec4f(at,1.0),at,normal,c,kind);
 }
 
 @fragment
@@ -85,7 +95,7 @@ fn fs(input:Varying)->@location(0) vec4f {
     }
     if input.kind>=10.0 {
         c*=0.86;
-        if input.tint.r>0.6 && input.kind<14.0 {
+        if input.tint.r>0.6 && input.kind!=14.0 {
             c*=0.9+0.12*sin(117.0*p.y+103.0*p.z+2.7*sin(p.x*7.0));
         }
     } else if input.kind>=8.0 {

@@ -2,6 +2,7 @@
 //! The sparse cut list, roof owners and hydraulic grid stay authoritative
 //! across eviction. A missing render page never opens a water route.
 use super::{archive, flood};
+pub mod drift;
 pub mod timber;
 use crate::math::Vector3i;
 use crate::meshers::{CubesMesher, MesherInput, MesherOutput, VoxelMesher};
@@ -70,6 +71,8 @@ struct Header {
     pages: Vec<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     rack: Option<Rack>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    drift: Option<drift::Drift>,
 }
 
 /// Update policy for one accepted brush. Mesh and collision share a padded page.
@@ -112,7 +115,9 @@ impl MineSnapshot {
         }
         header.pages = parts.iter().map(|p| fingerprint(p)).collect();
         parts.push(archive::pack(
-            if header.rack.is_some() {
+            if header.drift.is_some() {
+                b"RMH3"
+            } else if header.rack.is_some() {
                 b"RMH2"
             } else {
                 b"RMH1"
@@ -137,6 +142,7 @@ impl RoofState {
 }
 
 pub struct Mine {
+    drift: Option<drift::Drift>,
     rack: Option<Rack>,
     tick: u32,
     cuts: Cuts,
@@ -155,6 +161,7 @@ impl Default for Mine {
     fn default() -> Self {
         let mut mine = Self {
             rack: None,
+            drift: None,
             tick: 0,
             cuts: Default::default(),
             tickets: [0; PAGES],
@@ -195,7 +202,8 @@ impl Mine {
     /// Install the four guided ties in an empty, dry channel.
     /// Fixed pins give a control with the same moving timber and water.
     pub fn install_rack(&mut self, fixed: bool) -> bool {
-        if self.rack.is_some() || self.has_outflow() || !self.clear_chute() {
+        if self.rack.is_some() || self.drift.is_some() || self.has_outflow() || !self.clear_chute()
+        {
             return false;
         }
         self.rack = Some(Rack::new(fixed));
@@ -476,6 +484,9 @@ impl Mine {
             None => (),
         }
         self.dirty &= self.resident;
+        if self.drift.is_some() && lo[2] < 24 && hi[2] > 22 {
+            self.detach()?;
+        }
         Some(removed)
     }
 
@@ -640,6 +651,12 @@ impl Mine {
         self.tick = self.tick.checked_add(1)?;
         // Edits can change support only once, but motion and flow continue
         // through quiet ticks. A restored checkpoint already validated both spans.
+        if self.drift.is_some() {
+            let roof = self.roofs().map(|r| r.bottom_mm as f32 * 0.001);
+            self.drift
+                .as_mut()?
+                .step(&self.cuts, roof, &self.water, &mut self.field)?;
+        }
         let pending = std::mem::take(&mut self.pending_support);
         for (id, z) in ROOFS.into_iter().enumerate() {
             if pending & (1 << id) != 0 && self.released[id] == 0 && !self.supported(z) {
@@ -686,6 +703,7 @@ impl Mine {
             field: self.field.iter().map(|v| v.to_bits()).collect(),
             pages: Vec::new(),
             rack: self.rack,
+            drift: self.drift.clone(),
         }
     }
 
@@ -706,15 +724,23 @@ impl Mine {
         if parts.len() != PAGES + 1 {
             return None;
         }
+        let drift = parts[PAGES].starts_with(b"RMH3");
         let timber = parts[PAGES].starts_with(b"RMH2");
         let data = archive::unpack(
-            if timber { b"RMH2" } else { b"RMH1" },
+            if drift {
+                b"RMH3"
+            } else if timber {
+                b"RMH2"
+            } else {
+                b"RMH1"
+            },
             &parts[PAGES],
             512 * 1024,
         )
         .ok()?;
         let header: Header = serde_json::from_slice(&data).ok()?;
-        if header.rack.is_some() != timber
+        if header.drift.is_some() != drift
+            || header.rack.is_some() != timber
             || header.rack.is_some_and(|r| !r.valid(header.tick))
             || header.pages.len() != PAGES
             || header.tick == u32::MAX
@@ -728,6 +754,7 @@ impl Mine {
         }
         let mut mine = Self::default();
         mine.rack = header.rack;
+        mine.drift = header.drift;
         mine.tick = header.tick;
         mine.released = header.released;
         mine.water = header.water;
@@ -770,6 +797,9 @@ impl Mine {
             if (mine.released[id] == 0) != mine.supported(z) {
                 return None;
             }
+        }
+        if mine.drift.as_ref().is_some_and(|d| !d.valid(&mine)) {
+            return None;
         }
         if let Some(rack) = mine.rack {
             if !mine.clear_chute()

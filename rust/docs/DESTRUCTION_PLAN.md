@@ -29,8 +29,10 @@ moves saves off the render thread. [D6](../../research/d6-roofs/README.md)
 checks roof motion during travel and reload. [D7](../../research/d7-flood/README.md)
 checks flooding and simultaneous roof recovery. [D8](../../research/d8-timber/README.md)
 restores a jam and checks pressure release against a fixed grille.
-The [next proposed check](../../research/PLAN.md#next-goal) covers
-turning debris from broken supports.
+[D9](../../research/d9-drift/README.md) releases rotating timber from
+a cut frame and measures the flow lost to a jam. The [next proposed
+check](../../research/PLAN.md#next-goal) follows released pieces to
+a second constriction.
 
 ### Completed work and open questions
 

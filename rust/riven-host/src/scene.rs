@@ -256,6 +256,7 @@ pub struct View {
     target: [f32; 4],
     roofs: [f32; 4],
     ties: [[f32; 4]; 4],
+    pieces: [[[f32; 4]; 3]; 28],
 }
 
 pub fn view(t: f32, cart: f32, step: u8) -> View {
@@ -269,6 +270,7 @@ pub fn view(t: f32, cart: f32, step: u8) -> View {
     let projection = Mat4::perspective_rh(56f32.to_radians(), 16. / 9., 0.035, 30.);
     View {
         ties: [[0.; 4]; 4],
+        pieces: [[[0.; 4]; 3]; 28],
         matrix: (projection * Mat4::look_at_rh(eye, focus, Vec3::Y)).to_cols_array(),
         eye: eye.extend(1.).to_array(),
         roofs: [0.; 4],
@@ -427,7 +429,38 @@ pub fn spans() -> Vec<Vertex> {
     m.vertices
 }
 
+pub fn fragments() -> Vec<Vertex> {
+    let mut m = Model::default();
+    for i in 0..voxel_core::destruction::mine::drift::MAX_PIECES {
+        m.kind = 20. + i as f32;
+        m.block(Vec3::ZERO, v(1., 0.38, 0.38), [0xe89642, 0xba602b][i % 2]);
+        for x in [-0.39, 0.39] {
+            m.block(v(x, 0., 0.), v(0.06, 0.397, 0.397), 0x433846);
+            m.block(v(x, 0.2, 0.), v(0.03, 0.01, 0.06), 0xfaba56);
+        }
+    }
+    m.vertices
+}
+
 impl View {
+    pub fn fragments(
+        &mut self,
+        drift: &voxel_core::destruction::mine::drift::Drift,
+        resident: u16,
+    ) {
+        for (slot, b) in self.pieces.iter_mut().zip(&drift.beams) {
+            let p = b.centre;
+            let page = (p.z / 6.4) as u32 * 2 + (p.x / 6.4) as u32;
+            if resident & (1 << page) != 0 {
+                *slot = [
+                    [p.x, p.y, p.z, b.len_m()],
+                    [b.axis.x, b.axis.y, b.axis.z, 0.],
+                    [b.up.x, b.up.y, b.up.z, 0.],
+                ];
+            }
+        }
+    }
+
     pub fn timber(
         &mut self,
         rack: &voxel_core::destruction::mine::timber::Rack,
@@ -496,6 +529,7 @@ pub fn player_view(
     let at = target.map_or([-1.; 3], |xyz| xyz.map(|i| i as f32));
     View {
         ties: [[0.; 4]; 4],
+        pieces: [[[0.; 4]; 3]; 28],
         matrix: matrix.to_cols_array(),
         eye: eye.extend(1.).to_array(),
         motion: [status, flash, 0., -20.],
@@ -539,6 +573,7 @@ pub fn deep_view(world: &Gallery, frame: u32, manual: bool) -> View {
         * Mat4::look_at_rh(eye, aim, Vec3::Y);
     View {
         ties: [[0.; 4]; 4],
+        pieces: [[[0.; 4]; 3]; 28],
         matrix: matrix.to_cols_array(),
         eye: eye.extend(1.).to_array(),
         target: [0.; 4],

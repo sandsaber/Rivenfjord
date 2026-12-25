@@ -36,8 +36,10 @@ saves in the background and checks recovery during a write. [D6](research/d6-roo
 restores a falling span and checks passage after the roof lands.
 [D7](research/d7-flood/README.md) restores a moving flood and the
 roof together. [D8](research/d8-timber/README.md) restores a timber jam
-before pressure breaks the pins. **D9 is proposed** for rotating debris
-from cut supports. Bindings come later.
+before pressure breaks the pins. [D9](research/d9-drift/README.md)
+checks freely rotating timber and a blockage caused by the opening
+itself. **D10 is proposed** for repeated blockages at two constrictions.
+Bindings come later.
 Public release remains on hold.
 
 ## Research status

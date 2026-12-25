@@ -10,6 +10,7 @@ and [engine status](../../doc/source/status.md) for compatibility.
 
 | Goal | Start here | What to verify |
 | --- | --- | --- |
+| Release beams from cut supports | [Broken supports](../riven-host/README.md#broken-supports) | [Rotation, contact and flow](../../research/d9-drift/README.md) |
 | Restore a jam before it breaks | [Timber jam](../riven-host/README.md#timber-jam) | [Pressure, release and recovery](../../research/d8-timber/README.md) |
 | Breach the reservoir in Rust | [Free Dig flood](../riven-host/README.md#flood-the-mine) | [Volume, diversion and recovery](../../research/d7-flood/README.md) |
 | Drop a roof and restore it mid-fall | [Free Dig roofs](../riven-host/README.md#falling-roofs) | [Motion, clearance and reentry](../../research/d6-roofs/README.md) |

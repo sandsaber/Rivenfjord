@@ -72,6 +72,12 @@ the local crest. The pins fail when both instantaneous and filtered
 loads exceed the limit with at least two beams caught. The checkpoint
 stores the filter alongside beam poses, velocities and the release tick.
 
+[Broken supports](../demos/standalone.md#broken-supports) tracks which
+cells in each timber frame still connect to a foot. Unsupported runs
+leave the voxel mesh and enter the water simulation as rotating bodies.
+Their submerged sections restrict flow. The contact counter observes
+whether wood spans the gap without forcing it to stay there.
+
 ## Match an edit to its consumers
 
 One edit can affect different things at different distances. A changed

@@ -30,6 +30,22 @@ and returns to the start. **Esc** waits before closing. The
 [D4 comparison](https://github.com/sandsaber/Rivenfjord/blob/master/research/d4-aim/README.md)
 follows the same rays on three devices.
 
+## Broken supports
+
+![Beams turning in the current after the gap opens](../images/demos/drift.jpg)
+
+```sh
+cd rust/riven-host
+cargo run --locked --release -- drift "$(mktemp -d)"
+```
+
+Press **Space** to cut the left post. Aim at the right post and cut
+it too. Open the lake wall near the floor behind the fallen beams.
+Back through the narrow opening to watch the timber turn and lodge
+against the sides. Widen the gap at track level to clear the jam.
+The [D9 comparison](https://github.com/sandsaber/Rivenfjord/blob/master/research/d9-drift/README.md)
+checks how much water the wood holds back.
+
 ## Timber jam
 
 ![Four beams moving down the flooded track](../images/demos/timber.jpg)

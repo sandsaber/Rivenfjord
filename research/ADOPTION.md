@@ -114,6 +114,7 @@ transfers. The [plan](PLAN.md) tracks experiments still worth running.
 | [D6](d6-roofs/README.md) | Scene | [Rust mine](../rust/riven-host/src/stream.rs) uses the saved release tick for roof motion, picking and passage after reentry. |
 | [D7](d7-flood/README.md) | Scene | [Rust flood renderer](../rust/riven-host/src/water.wgsl) draws the shared hydraulic field over resident chunks. Free Dig restores the surface before advancing. |
 | [D8](d8-timber/README.md) | Scene | [Guided timber](../rust/voxel-core/src/destruction/mine/timber.rs) exchanges momentum with mine water in `jam`. Fixed pins keep the obstruction in the control. |
+| [D9](d9-drift/README.md) | Scene | [Support fragments](../rust/voxel-core/src/destruction/mine/drift.rs) rotate and obstruct the flow in `drift`. The control removes only timber from the same checkpoint. |
 
 ## Keeping the register current
 

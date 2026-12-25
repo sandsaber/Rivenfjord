@@ -204,8 +204,11 @@ impl Renderer {
             buffers.insert(0, upload(&device, &scene::gallery()));
             buffers.insert(1, upload(&device, &scene::masonry(w)));
         }
-        let timber = matches!(world,World::Mine(m) if m.rack().is_some())
-            .then(|| upload(&device, &scene::timber()));
+        let timber = match world {
+            World::Mine(m) if m.rack().is_some() => Some(upload(&device, &scene::timber())),
+            World::Mine(m) if m.drift().is_some() => Some(upload(&device, &scene::fragments())),
+            _ => None,
+        };
         let readback = record.then(|| {
             device.create_buffer(&BufferDescriptor {
                 label: None,

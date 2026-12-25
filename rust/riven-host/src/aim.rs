@@ -42,6 +42,14 @@ impl Player {
         self.eye.z as usize
     }
 
+    pub fn at_frame() -> Self {
+        Self {
+            eye: vec3(8., 3.4, 29.5),
+            look: vec3(-3.5, -0.9, -6.).normalize(),
+            ..Self::default()
+        }
+    }
+
     pub fn at_rack() -> Self {
         Self {
             eye: vec3(8.25, 4.8, 27.5),
@@ -98,6 +106,9 @@ impl Player {
         );
         if let Some(rack) = gallery.rack() {
             view.timber(rack, gallery.tick(), gallery.resident);
+        }
+        if let Some(d) = gallery.drift() {
+            view.fragments(d, gallery.resident);
         }
         self.flash = (self.flash - 0.15).max(0.);
         view
@@ -227,6 +238,58 @@ impl Player {
             _ => return Ok(false),
         }
         Ok(true)
+    }
+
+    /// Both widths use the same cuts until the observer opens the shoulders.
+    pub fn drift_replay(
+        &mut self,
+        gallery: &mut Gallery,
+        i: u32,
+        dir: &Path,
+        wide: bool,
+    ) -> io::Result<Stroke> {
+        let f = (i - u32::from(i >= 173)) as f32;
+        let ramp = |a: f32, b: f32| {
+            let v = ((f - a) / (b - a)).clamp(0., 1.);
+            v * v * (3. - 2. * v)
+        };
+        self.eye = vec3(
+            8.,
+            3.4 + 1.4 * ramp(24., 38.) + 2.6 * ramp(64., 100.) - 1.6 * ramp(175., 190.),
+            29.5 + 9.5 * ramp(80., 128.) + 5.5 * ramp(205., 260.),
+        );
+        let target = vec3(4.5 + 7. * ramp(12., 24.), 2.5, 23.5)
+            .lerp(vec3(8., 1.5, 23.), ramp(24., 34.))
+            .lerp(vec3(5.5 + 3. * ramp(50., 60.), 2.5, 16.5), ramp(38., 50.))
+            .lerp(vec3(8.7, 2., 23. + 7.5 * ramp(85., 135.)), ramp(60., 80.))
+            .lerp(
+                vec3(4.5 + 7. * ramp(192., 200.), 2.5, 32.5),
+                ramp(175., 192.),
+            )
+            .lerp(vec3(8.6, 2., 33. + 5. * ramp(210., 270.)), ramp(200., 216.));
+        // The wide route follows the beams under the first roof.
+        let target = if wide && f >= 114. {
+            let blend = ramp(114., 148.);
+            let elapsed = f - 114.;
+            let z = 26. + 0.262 * elapsed - 0.00068 * elapsed * elapsed;
+            self.eye.z += (z + 7.5 - self.eye.z) * blend;
+            self.eye.y -= 0.5 * blend;
+            target.lerp(vec3(8.7, 2.4, z), blend)
+        } else {
+            target
+        };
+        self.look = (target - self.eye).normalize();
+        gallery.focus(self.centre())?;
+        let hit = matches!(i, 12 | 24 | 50 | 60) || (!wide && matches!(i, 193 | 201));
+        let stroke = if hit {
+            self.strike(gallery, false, dir)?
+        } else {
+            Stroke::default()
+        };
+        if i > 24 && i != 173 {
+            gallery.physics_step(dir)?;
+        }
+        Ok(stroke)
     }
 
     /// The release is driven by the solver. Only the two aim inputs,

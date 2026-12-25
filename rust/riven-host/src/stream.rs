@@ -132,6 +132,19 @@ impl Gallery {
         Self::load(dir, full, resume, false)
     }
 
+    pub fn seed_frame(dir: &Path, wide: bool) -> io::Result<()> {
+        if !dir.join("shift.0").try_exists()? && !dir.join("shift.1").try_exists()? {
+            checkpoint::save(dir, &Mine::timber_gallery(wide).ok_or_else(invalid)?, 0)?;
+        }
+        Ok(())
+    }
+    pub fn drift(&self) -> Option<&voxel_core::destruction::mine::drift::Drift> {
+        self.mine.drift()
+    }
+    pub fn beyond_throat(&self) -> i64 {
+        self.mine.water_ml()[33 * 32..].iter().sum()
+    }
+
     pub fn seed_channel(dir: &Path, fixed: bool) -> io::Result<()> {
         if dir.join("shift.0").try_exists()? || dir.join("shift.1").try_exists()? {
             return Ok(());
@@ -174,7 +187,7 @@ impl Gallery {
             saved
         }
         .ok_or_else(invalid)?;
-        if mine.tick() < 27 || (!free && mine.tick() > 46) {
+        if (mine.tick() < 27 && mine.drift().is_none()) || (!free && mine.tick() > 46) {
             return Err(invalid());
         }
         let mut world = Self {
@@ -314,7 +327,7 @@ impl Gallery {
     }
 
     fn active(&self) -> bool {
-        self.flooding || self.falling()
+        self.flooding || self.falling() || self.drift().is_some_and(|d| !d.beams.is_empty())
     }
 
     pub fn physics_step(&mut self, dir: &Path) -> io::Result<()> {
@@ -403,11 +416,12 @@ impl Gallery {
         precision: bool,
         dir: &Path,
     ) -> io::Result<(usize, u128)> {
+        let active = self.active();
         let Some(count) = self.mine.excavate(at, precision) else {
             return Ok((0, 0));
         };
         if count > 0 {
-            if self.active() {
+            if active {
                 self.pending_cut = true;
                 return Ok((count, 0));
             }
@@ -421,6 +435,18 @@ impl Gallery {
     pub fn walkable(&self, p: Vec3) -> bool {
         if p.x < 0. || p.z < 0. || p.x >= 32. || p.z >= 128. {
             return false;
+        }
+        if let Some(d) = self.drift() {
+            let at = p * STEP;
+            for b in &d.beams {
+                let c = vec3(b.centre.x, b.centre.y, b.centre.z);
+                let a = vec3(b.axis.x, b.axis.y, b.axis.z);
+                let reach = (b.len_m() - STEP) * 0.5;
+                let near = c + a * (at - c).dot(a).clamp(-reach, reach);
+                if near.y < 2.1 && (at - near).with_y(0.).length() < 0.21 {
+                    return false;
+                }
+            }
         }
         if let Some(rack) = self.rack() {
             let at = p * STEP;
