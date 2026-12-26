@@ -4,6 +4,8 @@
 
 [English](README.md) · [Русский](README.ru.md) · [Français](README.fr.md) · [Deutsch](README.de.md) · [日本語](README.ja.md) · [简体中文](README.zh-CN.md)
 
+この翻訳は 2026-12-20 の [README.md](README.md)（`1d442df`）に基づきます。新しい内容は英語版に先に載ります。
+
 [ドキュメント](doc/source/index.md) · [プレイ可能なデモ](doc/source/demo.md) · [クラスリファレンス](doc/source/api/class_reference.md) · [ロードマップ](ROADMAP.md) · [開発への参加](CONTRIBUTING.md) · [MIT ライセンス](LICENSE.md)
 
 ![Shattered Coast：Godot で描画された、森林に囲まれたフィヨルドを見下ろす石造りの要塞](doc/source/images/shattered/panorama.webp)

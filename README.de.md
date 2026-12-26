@@ -4,6 +4,8 @@
 
 [English](README.md) · [Русский](README.ru.md) · [Français](README.fr.md) · [Deutsch](README.de.md) · [日本語](README.ja.md) · [简体中文](README.zh-CN.md)
 
+Übersetzt aus [README.md](README.md) vom 20.12.2026 (`1d442df`). Neues steht zuerst in der englischen Fassung.
+
 [Dokumentation](doc/source/index.md) · [Spielbare Demo](doc/source/demo.md) · [Klassenreferenz](doc/source/api/class_reference.md) · [Roadmap](ROADMAP.md) · [Mitwirken](CONTRIBUTING.md) · [MIT-Lizenz](LICENSE.md)
 
 ![Shattered Coast, eine steinerne Festung oberhalb des bewaldeten Fjords in Godot](doc/source/images/shattered/panorama.webp)

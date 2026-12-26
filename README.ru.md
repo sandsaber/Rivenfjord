@@ -4,6 +4,8 @@
 
 [English](README.md) · [Русский](README.ru.md) · [Français](README.fr.md) · [Deutsch](README.de.md) · [日本語](README.ja.md) · [简体中文](README.zh-CN.md)
 
+Перевод сделан с [README.md](README.md) от 20.12.2026 (`1d442df`). Новое сначала появляется в английской версии.
+
 [Документация](doc/source/index.md) · [Игровая демоверсия](doc/source/demo.md) · [Справочник классов](doc/source/api/class_reference.md) · [План развития](ROADMAP.md) · [Участие в разработке](CONTRIBUTING.md) · [Лицензия MIT](LICENSE.md)
 
 ![Shattered Coast, каменная крепость над лесистым фьордом в Godot](doc/source/images/shattered/panorama.webp)

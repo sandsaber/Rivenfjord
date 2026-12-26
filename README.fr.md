@@ -4,6 +4,8 @@
 
 [English](README.md) · [Русский](README.ru.md) · [Français](README.fr.md) · [Deutsch](README.de.md) · [日本語](README.ja.md) · [简体中文](README.zh-CN.md)
 
+Traduit de [README.md](README.md) du 20/12/2026 (`1d442df`). Les nouveautés paraissent d’abord dans la version anglaise.
+
 [Documentation](doc/source/index.md) · [Démo jouable](doc/source/demo.md) · [Référence des classes](doc/source/api/class_reference.md) · [Feuille de route](ROADMAP.md) · [Contribuer](CONTRIBUTING.md) · [Licence MIT](LICENSE.md)
 
 ![Shattered Coast, une forteresse de pierre surplombant un fjord boisé dans Godot](doc/source/images/shattered/panorama.webp)

@@ -27,9 +27,11 @@ The main Cargo workspace and independent packages under `rust/` include the foll
 | [`voxel-core`](rust/voxel-core/) | The engine: math, storage, meshing, generation, terrain, streams, format. All hot paths. | **No** — pure Rust, `cargo test` without Godot. |
 | [`voxel-gdext`](rust/voxel-gdext/) | Thin Godot 4 GDExtension binding. `#[func]`/`#[var]` wrappers delegate to `voxel-core`; canonical compatibility is partial. | Yes — only crate depending on the `godot` crate. |
 | [`voxel-rapier`](rust/voxel-rapier/) | Opt-in 60 Hz rigid server and fixed-LOD terrain adapter. | No. |
+| [`riven-crowd`](rust/riven-crowd/) | Grid-based pedestrian routing with shared reservations and congestion forecasts. | No. |
 | [`tsan`](rust/tsan/) | ThreadSanitizer tests (concurrency / paging / locks). | No. |
 | [`voxel-jolt`](rust/voxel-jolt/) | Opt-in Jolt server using Oxijolt. Separate workspace with a native C++ build. | No. |
-| [`fuzz`](rust/fuzz/) | `cargo-fuzz` / libFuzzer targets for byte-level parsers (vox_parser, block_serializer, region_file, fastnoise2_tree, destruction_archive, replication, instance_data, expression_parser, forest_meta, blocky_id); the three original parser targets also write what they read and read it back, on real temporary files. Separate workspace. | No. |
+| [`riven-host`](rust/riven-host/) | Standalone wgpu application that digs in a saved world through `voxel-core`. Separate workspace. | No. |
+| [`fuzz`](rust/fuzz/) | `cargo-fuzz` / libFuzzer targets for byte-level parsers (vox_parser, block_serializer, region_file, fastnoise2_tree, destruction_archive, replication, instance_data, expression_parser, forest_meta, blocky_id, variant_wire); the three original parser targets also write what they read and read it back, on real temporary files. Separate workspace. | No. |
 | [`cpp-baseline`](rust/cpp-baseline/) | C++ reference harnesses that regenerate parity golden data from the pinned upstream sources: the transvoxel tables, the transvoxel mesher and the FastNoiseLite engine. Not part of the runtime. | — |
 | [`standalone-world`](rust/standalone-world/) | Independent Cargo workspace that edits and reopens a terrain through the public core API. | No. |
 | [`vendor/`](rust/vendor/) | Local dependencies kept as published except for documented patches. | — |
@@ -107,7 +109,7 @@ lists differ. A step left out prints `[skip]` with the reason.
 ```sh
 scripts/verify.sh                # the job's Cargo commands and the Python tests
 scripts/verify.sh --with-godot   # and the smoke driver, with the two script classes
-scripts/verify.sh --with-api     # and the API dumps, compared with the pinned upstream
+scripts/verify.sh --with-api     # and the API dumps, compared with the pinned upstream and the class reference
 scripts/verify.sh --with-tsan    # and the TSan tests, on nightly
 scripts/verify.sh --with-audit   # and cargo audit of all five lockfiles
 scripts/verify.sh --skip-build   # without the two `cargo build` steps

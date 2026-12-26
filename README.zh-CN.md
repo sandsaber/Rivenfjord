@@ -4,6 +4,8 @@
 
 [English](README.md) · [Русский](README.ru.md) · [Français](README.fr.md) · [Deutsch](README.de.md) · [日本語](README.ja.md) · [简体中文](README.zh-CN.md)
 
+本译文基于 2026-12-20 的 [README.md](README.md)（`1d442df`）。新内容先出现在英文版。
+
 [文档](doc/source/index.md) · [可玩演示](doc/source/demo.md) · [类参考](doc/source/api/class_reference.md) · [路线图](ROADMAP.md) · [参与贡献](CONTRIBUTING.md) · [MIT 许可证](LICENSE.md)
 
 ![Shattered Coast：Godot 场景中，一座石砌要塞俯瞰林木环绕的峡湾](doc/source/images/shattered/panorama.webp)
