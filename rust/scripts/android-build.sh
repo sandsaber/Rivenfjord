@@ -172,6 +172,7 @@ fi
 # device either; `noise_lanes_parity` takes it from RV_GOLDEN_FILE there.
 if [[ -n "$BINARY" ]]; then
     echo "→ $TARGET $PROFILE voxel-core $BINARY $NAME (a binary for a device)"
+    # Bash 3.2 of macOS calls an empty array unbound, hence the guard below.
     PROFILE_FLAG=()
     if [[ "$BINARY" == "test" && "$PROFILE" == release ]]; then
         PROFILE_FLAG=(--release)
@@ -179,12 +180,12 @@ if [[ -n "$BINARY" ]]; then
         PROFILE_FLAG=(--profile dev)
     fi
     BUILD_LOG="$(mktemp)"
-    if ! cargo "$BINARY" "${PROFILE_FLAG[@]}" --target "$TARGET" -p voxel-core "--$BINARY" "$NAME" --no-run 2>&1 | tee "$BUILD_LOG"; then
+    if ! cargo "$BINARY" ${PROFILE_FLAG[@]+"${PROFILE_FLAG[@]}"} --target "$TARGET" -p voxel-core "--$BINARY" "$NAME" --no-run 2>&1 | tee "$BUILD_LOG"; then
         rm -f "$BUILD_LOG"
         exit 1
     fi
     # Cargo ends with a line per executable: its source, and the binary in brackets.
-    BIN="$(sed -n "s|^ *Executable .*[(]\(.*/deps/${NAME}-[^()/]*\))[)]*\$|\1|p" "$BUILD_LOG" | head -1)"
+    BIN="$(sed -n "s|^ *Executable .*[(]\(.*/${NAME}-[^()/]*\))[)]*\$|\1|p" "$BUILD_LOG" | head -1)"
     rm -f "$BUILD_LOG"
     if [[ -z "$BIN" || ! -x "$BIN" ]]; then
         echo "no executable of $BINARY $NAME among the ones Cargo built" >&2
