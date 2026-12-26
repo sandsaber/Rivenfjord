@@ -7,6 +7,9 @@ authors.workspace = true
 repository.workspace = true
 description = "Engine-agnostic voxel engine core (math, storage, meshing, generation)"
 
+[lints]
+workspace = true
+
 [lib]
 name = "voxel_core"
 path = "src/lib.rs"

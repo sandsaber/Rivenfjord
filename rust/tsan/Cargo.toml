@@ -15,5 +15,8 @@ publish = false
 # `undefined symbol: __tsan_func_entry` errors when the test binary is linked
 # against the TSan runtime. By keeping this crate's dependency graph to just
 # `voxel-core`, `cargo +nightly test -p tsan` stays sanitizer-clean.
-[dependencies]
+[lints]
+workspace = true
+
+[dev-dependencies]
 voxel-core = { path = "../voxel-core" }

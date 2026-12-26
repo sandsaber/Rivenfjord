@@ -15,7 +15,7 @@ explains the binding change. The same build still targets the 4.7 API.
 ## Prerequisites
 
 - Install Git, Python 3 and [rustup](https://rustup.rs/). Run Cargo from
-  `rust/` so rustup reads `rust-toolchain.toml` and selects Rust 1.96.1.
+  `rust/` so rustup reads `rust-toolchain.toml` and selects Rust 1.101.0.
 - Install a native linker. Use GCC or Clang on Linux, MSVC Build Tools on
   Windows with the MSVC Rust toolchain, or Xcode Command Line Tools on macOS.
 - Put `godot` on your `PATH` or set the `GODOT` environment variable to the

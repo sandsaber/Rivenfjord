@@ -2,13 +2,13 @@
 # Cross-build the Rust voxel workspace for Android, working around the
 # rustc↔NDK LLVM skew.
 #
-# Context (Phase 0 finding, see REPORT.md): rustc 1.96.1 ships LLVM 22; NDK r29
+# Context (Phase 0 finding, see REPORT.md): rustc 1.96.1 shipped LLVM 22; NDK r29
 # and r30 ship LLVM 21. The NDK's bundled lld cannot read objects emitted by the newer
 # rustc ("Unknown attribute kind (103)"), so linking a final .so fails. The .a
 # (static archive) is unaffected because archiving doesn't parse object attrs.
 #
 # Fix: keep the NDK clang as the linker DRIVER (it provides the Android sysroot
-# and libc), but force it to link with rust's bundled lld (LLVM 22) via
+# and libc), but force it to link with rust's bundled lld via
 # `-fuse-ld=lld` plus a search-path symlink named `ld.lld` → rust-lld.
 #
 # The same clang is also exported as CC/CXX, so that any C a dependency

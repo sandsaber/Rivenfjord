@@ -6,6 +6,10 @@ license = "MIT"
 publish = false
 
 # Keep the C++ toolchain out of the default workspace and its test gate.
+# As in the workspace of the engine.
+[lints.clippy]
+chunks_exact_to_as_chunks = "allow"
+
 [workspace]
 
 [dependencies]

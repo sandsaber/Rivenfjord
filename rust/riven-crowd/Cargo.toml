@@ -6,3 +6,6 @@ license.workspace = true
 authors.workspace = true
 repository.workspace = true
 description = "Grid-based pedestrian routing with shared reservations and congestion forecasts"
+
+[lints]
+workspace = true

@@ -4726,14 +4726,13 @@ pub(crate) fn is_generator_resource(resource: &Gd<Resource>) -> bool {
         || resource.clone().try_cast::<VoxelGeneratorNoise2D>().is_ok()
         || {
             #[cfg(feature = "script-callbacks")]
-            if resource
+            let scripted = resource
                 .clone()
                 .try_cast::<crate::script_callbacks::VoxelGeneratorScript>()
-                .is_ok()
-            {
-                return true;
-            }
-            false
+                .is_ok();
+            #[cfg(not(feature = "script-callbacks"))]
+            let scripted = false;
+            scripted
         }
 }
 
@@ -5877,7 +5876,7 @@ impl INode3D for VoxelViewer {
         // a paging identity after a viewer has been removed.
         static NEXT_VIEWER_ID: AtomicU32 = AtomicU32::new(1);
         let viewer_id = NEXT_VIEWER_ID
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1))
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1))
             .unwrap_or_else(|_| panic!("VoxelViewer identity space exhausted"));
         Self {
             base,

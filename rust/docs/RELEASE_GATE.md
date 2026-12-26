@@ -31,7 +31,7 @@ delete the
 `target/release/build/voxel-gdext-*/` whose `output` holds an empty
 `VOXEL_GIT_HASH` and build again.
 
-Toolchain 1.96.1, Godot 4.8.stable. Commands run from `rust/`, the Godot
+Toolchain 1.101.0, Godot 4.8.stable. Commands run from `rust/`, the Godot
 ones from the root of the repository.
 
 ## The criteria

@@ -173,7 +173,7 @@ can create discontinuities beside saved blocks.
 The default build is pure Rust, and so is the lock of a world, which goes
 through the `fs4` crate. The feature `zstd` adds reading and
 writing Zstandard-compressed worlds and needs a C compiler. The crate
-declares no minimum Rust version; the repository pins 1.96.1 in
+declares no minimum Rust version; the repository pins 1.101.0 in
 `rust/rust-toolchain.toml`, and that is the toolchain its checks run on.
 
 ## The pieces, by the names Godot gives them

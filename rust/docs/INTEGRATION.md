@@ -311,7 +311,7 @@ rustup target add aarch64-linux-android x86_64-linux-android
 
 The helper builds the default extension features. It uses NDK Clang for
 the Android sysroot and Rust's bundled `lld` for linking. This handles the
-LLVM version mismatch between Rust 1.96.1 and NDK r29/r30. Add `--strip`
+LLVM version mismatch between Rust 1.101.0 and NDK r29/r30. Add `--strip`
 to strip the output library in place.
 
 | ABI | Release artifact |

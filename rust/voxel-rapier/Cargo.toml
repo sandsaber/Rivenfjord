@@ -6,6 +6,9 @@ license.workspace = true
 repository.workspace = true
 description = "Optional standalone rigid-body server for Rivenfjord"
 
+[lints]
+workspace = true
+
 [dependencies]
 voxel-core = { path = "../voxel-core" }
 rapier3d = "0.36.1"

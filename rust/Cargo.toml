@@ -18,6 +18,13 @@ authors = ["Rivenfjord contributors"]
 repository = "https://github.com/sandsaber/Rivenfjord"
 description = "Rivenfjord — Voxel Godot Rust Engine"
 
+# Clippy 1.101 asks for `as_chunks` in place of a constant `chunks_exact`, and
+# for iterators where a loop indexes several arrays by the same number. Both
+# are style, in some hundred places of meshers and parsers that read well.
+[workspace.lints.clippy]
+chunks_exact_to_as_chunks = "allow"
+needless_range_loop = "allow"
+
 [profile.release]
 # Aggressive optimizations matching voxel engine hot-paths
 opt-level = 3

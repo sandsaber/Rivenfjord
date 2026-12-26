@@ -339,7 +339,7 @@ impl VoxelStream for FailThenMemoryStream {
     ) -> crate::streams::StreamResult<()> {
         if self
             .fails_remaining
-            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |v| v.checked_sub(1))
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |v| v.checked_sub(1))
             .is_ok()
         {
             return Err(crate::streams::VoxelStreamError::Io(

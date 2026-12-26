@@ -106,7 +106,7 @@ results. Do not extrapolate to arbitrary games or full multiplayer load.
 
 ## Reproduce from rust/
 
-Use Rust 1.96.1, a C++ compiler, CMake and Python 3.9+. The archived
+Use Rust 1.101.0, a C++ compiler, CMake and Python 3.9+. The archived
 fixtures need no Godot installation. The setup below uses release builds
 and separate directories to preserve both Rapier variants.
 

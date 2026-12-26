@@ -134,7 +134,7 @@ number on the build it ends with and its verdict, are in
 > debug vs release, the `.gdextension` setup), see
 > [`rust/docs/INTEGRATION.md`](rust/docs/INTEGRATION.md).
 
-Toolchain is pinned in `rust/rust-toolchain.toml` (Rust 1.96.1).
+Toolchain is pinned in `rust/rust-toolchain.toml` (Rust 1.101.0).
 
 ### Test categories
 

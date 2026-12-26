@@ -376,7 +376,7 @@ fn crossing(p: Vector3d, [a, b, c]: [Vector3d; 3]) -> Option<Crossing> {
             (weight > 0.0) == (area > 0.0)
         }
     };
-    (inside(u, b, c) && inside(v, c, a) && inside(w, a, b)).then(|| Crossing {
+    (inside(u, b, c) && inside(v, c, a) && inside(w, a, b)).then_some(Crossing {
         y: (u * a.y + v * b.y + w * c.y) / area,
         direction: if area > 0.0 { 1 } else { -1 },
     })

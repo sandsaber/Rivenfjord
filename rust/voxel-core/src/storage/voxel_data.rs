@@ -957,7 +957,7 @@ impl SharedVoxelData {
     #[cfg(test)]
     fn resident_payload_copy_should_fail(&self) -> bool {
         self.resident_payload_copy_failure_countdown
-            .fetch_update(
+            .try_update(
                 AtomicOrdering::SeqCst,
                 AtomicOrdering::SeqCst,
                 |remaining| (remaining != 0).then(|| remaining - 1),

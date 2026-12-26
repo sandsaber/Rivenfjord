@@ -216,7 +216,7 @@ impl Journal {
             .map(|&(key, mask)| (key, mask, self.stamp(key)))
             .collect();
         let token = NEXT_TOKEN
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1))
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1))
             .ok()?;
         self.requests.insert(slot, Request { token, reads });
         Some(token)
