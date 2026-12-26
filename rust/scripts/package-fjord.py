@@ -70,6 +70,7 @@ def verify(archive, jolt=False):
             (["--fixed-fps", "60", "--script", "res://tools/tower_interior_check.gd"], "TOWER INTERIORS PASS"),
             (["--script", "res://tools/checkpoint_check.gd"], "CHECKPOINT PASS"),
             (["--script", "res://tools/checkpoint_check.gd", "--", "--short-write"], "CHECKPOINT PASS"),
+            (["--script", "res://tools/world_commit_check.gd"], "WORLD COMMIT PASS"),
             (["--script", "res://tools/castle_replica_check.gd"], "REPLICA PASS"),
             (["--script", "res://tools/quality_check.gd"], "QUALITY PASS"),
             (["--max-fps", "60", "--script", "res://tools/world_interaction_check.gd", "--",

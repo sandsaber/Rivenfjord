@@ -2684,6 +2684,7 @@ A stream that keeps its blocks in region files on disk.
 
 **Methods**
 
+- `commit_save(number: int) -> bool`
 - `convert_files(new_settings: Dictionary)`
 - `flush()`
 - `get_block_checksums() -> bool`
@@ -2697,6 +2698,8 @@ A stream that keeps its blocks in region files on disk.
 - `get_sector_size() -> int`
 - `get_used_channels_mask() -> int`
 - `load_voxel_block(out_buffer: VoxelBuffer, block_position: Vector3i, lod_index: int) -> int`
+- `open_saves(number: int, blocks: int, keep_uncommitted: bool) -> int (Error)`
+- `prepare_save() -> int`
 - `save_voxel_block(buffer: VoxelBuffer, block_position: Vector3i, lod_index: int)`
 - `set_block_checksums(enabled: bool)`
 - `set_block_size_po2(po2: int)`
@@ -2722,7 +2725,7 @@ A stream that keeps its blocks in region files on disk.
 
 **Rivenfjord additions**
 
-`get_block_checksums() -> bool`, `set_block_checksums(enabled: bool)`, `block_checksums`
+`commit_save(number: int) -> bool`, `get_block_checksums() -> bool`, `open_saves(number: int, blocks: int, keep_uncommitted: bool) -> int (Error)`, `prepare_save() -> int`, `set_block_checksums(enabled: bool)`, `block_checksums`
 
 
 ### VoxelStreamSQLite

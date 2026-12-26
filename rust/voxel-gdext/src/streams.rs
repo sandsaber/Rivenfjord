@@ -10,11 +10,12 @@ pub(crate) const COMPRESSION_MODE_NONE: i32 = 0;
 pub(crate) const COMPRESSION_MODE_LZ4: i32 = 1;
 pub(crate) const COMPRESSION_MODE_ZSTD: i32 = 2;
 
+use crate::staged_saves::StagedSaves;
 use voxel_core::constants::voxel_constants::MAX_LOD;
 use voxel_core::streams::compressed_data::{Compression, ZSTD_AVAILABLE};
 use voxel_core::streams::{
-    LoadResult, MemoryStream, RegionFilesStream, SaveLatencyStream, VoxelLoadQuery, VoxelSaveQuery,
-    VoxelStream,
+    LoadResult, MemoryStream, OpenedSaves, RegionFilesStream, SaveLatencyStream, VoxelLoadQuery,
+    VoxelSaveQuery, VoxelStream, VoxelStreamError,
 };
 
 // ---------------------------------------------------------------------------
@@ -527,7 +528,7 @@ pub(crate) fn resolve_core_stream(resource: Gd<Resource>) -> Option<Arc<dyn Voxe
         if stream.is_none() {
             report_invalid_settings("VoxelStreamRegionFiles", &settings);
         }
-        return stream.map(|stream| stream as Arc<dyn VoxelStream>);
+        return stream.map(|stream| handle.saves.over(stream));
     }
     #[cfg(feature = "script-callbacks")]
     if let Ok(script) = resource
@@ -622,6 +623,7 @@ struct RegionFilesSettings {
 #[derive(Clone, Default)]
 pub(crate) struct RegionFilesHandle {
     cache: Arc<Mutex<RegionFilesCache>>,
+    saves: Arc<StagedSaves>,
 }
 
 /// The settings a stream was built for, and the stream once they are usable.
@@ -910,9 +912,15 @@ impl VoxelStreamRegionFiles {
         }
     }
 
-    /// The shared stream over the configured directory, or `None` (reported)
-    /// when the properties don't form a usable layout.
-    fn stream(&self, caller: &str) -> Option<Arc<RegionFilesStream>> {
+    /// The shared stream a terrain pages through, or `None` (reported) when
+    /// the properties don't form a usable layout.
+    fn stream(&self, caller: &str) -> Option<Arc<dyn VoxelStream>> {
+        self.files(caller)
+            .map(|files| self.handle.saves.over(files))
+    }
+
+    /// The region files under [`Self::stream`].
+    fn files(&self, caller: &str) -> Option<Arc<RegionFilesStream>> {
         let settings = self.settings();
         let stream = self.handle.stream(&settings);
         if stream.is_none() {
@@ -970,6 +978,91 @@ impl VoxelStreamRegionFiles {
         if let Some(stream) = self.stream("VoxelStreamRegionFiles.flush") {
             flush_stream(stream.as_ref(), "VoxelStreamRegionFiles.flush");
         }
+    }
+
+    /// Hold every block back until the game commits it with a save file of its
+    /// own, so that a killed game opens both from the same save. This port's
+    /// own; without it a block is in the region files as soon as it is saved.
+    ///
+    /// Call it with the properties set, before a terrain takes the stream.
+    /// `number` is that of the save file the game found and `blocks` the count
+    /// `prepare_save` gave it. Without a file `number` is 0. Without a count,
+    /// also in a file of an older game, `blocks` is -1.
+    ///
+    /// Blocks of later saves are dropped: the game ended before their commit.
+    /// When the game has a newer save file it cannot read, they may belong to
+    /// it. With `keep_uncommitted` their log stays in `directory`, as
+    /// `save-<number>.log.kept`.
+    ///
+    /// Returns `OK`, `ERR_DOES_NOT_EXIST` when the region files are already
+    /// past the save asked for, `ERR_FILE_CORRUPT` when blocks of it are
+    /// missing. Nothing is staged after `ERR_ALREADY_IN_USE`, when another
+    /// stream of this game has the world, and after `ERR_CANT_OPEN`.
+    #[func]
+    fn open_saves(&self, number: i64, blocks: i64, keep_uncommitted: bool) -> godot::global::Error {
+        use godot::global::Error;
+        const CALLER: &str = "VoxelStreamRegionFiles.open_saves";
+        let Ok(number) = u64::try_from(number) else {
+            godot_error!("{CALLER}: number must not be negative, got {number}");
+            return Error::ERR_CANT_OPEN;
+        };
+        let Some(files) = self.files(CALLER) else {
+            return Error::ERR_CANT_OPEN;
+        };
+        let blocks = u64::try_from(blocks).ok();
+        match self
+            .handle
+            .saves
+            .open(files, number, blocks, keep_uncommitted)
+        {
+            Ok(OpenedSaves::Exact) => Error::OK,
+            Ok(OpenedSaves::BlocksNewer(newer)) => {
+                godot_warn!("{CALLER}: the region files have save {newer}, after save {number}");
+                Error::ERR_DOES_NOT_EXIST
+            }
+            Ok(OpenedSaves::Damaged(reason)) => {
+                godot_error!("{CALLER}: {reason}");
+                Error::ERR_FILE_CORRUPT
+            }
+            Err(VoxelStreamError::UnsupportedOperation { .. }) => {
+                godot_warn!("{CALLER}: another stream of this game stages the saves of this world");
+                Error::ERR_ALREADY_IN_USE
+            }
+            Err(reason) => {
+                godot_error!("{CALLER}: {reason}");
+                Error::ERR_CANT_OPEN
+            }
+        }
+    }
+
+    /// Close the blocks of the next save and return their count, for the save
+    /// file of the game. Call it once the tracker of `save_modified_blocks` is
+    /// complete. Blocks saved from here on wait for the save after. When the
+    /// save file could not be written, call it again for the next try.
+    /// Returns -1 on failure.
+    #[func]
+    fn prepare_save(&self) -> i64 {
+        match self.handle.saves.prepare() {
+            Ok(blocks) => i64::try_from(blocks).unwrap_or(-1),
+            Err(reason) => {
+                godot_error!("VoxelStreamRegionFiles.prepare_save: {reason}");
+                -1
+            }
+        }
+    }
+
+    /// The save file `number` of the game is in place, one after the last. Its
+    /// blocks go into the region files on a thread. A game killed before that
+    /// ends gets them at the next `open_saves`. Returns `false` on failure.
+    #[func]
+    fn commit_save(&self, number: i64) -> bool {
+        let committed = u64::try_from(number)
+            .map_err(|_| format!("number must not be negative, got {number}"))
+            .and_then(|number| self.handle.saves.commit(number));
+        if let Err(reason) = &committed {
+            godot_error!("VoxelStreamRegionFiles.commit_save: {reason}");
+        }
+        committed.is_ok()
     }
 
     // -----------------------------------------------------------------

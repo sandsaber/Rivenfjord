@@ -1,8 +1,8 @@
 extends RefCounted
 ## Region files own the voxel payloads. The sidecar keeps the player, cabin
 ## cells, fortress deltas, debris and foliage clearings. Rotate two generations so a partial write
-## cannot destroy the last complete sidecar. The two files commit apart: a crash after the terrain
-## ticket completes and before the sidecar is renamed reloads the older sidecar over newer terrain.
+## cannot destroy the last complete sidecar. The stream holds saved voxels back until the rename of
+## the sidecar commits both, so a killed game opens the voxels and the sidecar of one save.
 const MAX_STATE_BYTES := 96 * 1024 * 1024
 ## The digest of a slot this version could not read. The next generation
 ## written to that slot replaces it: refusing would fail every later save.
@@ -26,6 +26,8 @@ var restored: Dictionary = {}
 var serial := 0
 var cuts: Array = []
 var error := ""
+## Whether the stream waits for the commits of this archive.
+var _staged := false
 
 
 func _numbers(values: Variant, n: int, limit: float) -> bool:
@@ -83,6 +85,8 @@ func _valid(state: Variant, seed_value: int) -> bool:
 	else:
 		state["fortress"] = {}
 	if not _numbers([state.get("serial")],1,1e15) or state.serial < 1 or state.serial != int(state.serial):
+		return false
+	if not _numbers([state.get("blocks", -1)], 1, 1e15):
 		return false
 	if not _numbers(state.get("pose"),5,8200) or not state.get("muted") is bool:
 		return false
@@ -142,6 +146,11 @@ func open(folder: String, seed_value: int) -> void:
 		if int(candidate.get("serial",0)) > serial:
 			restored = candidate
 			serial = int(candidate.serial)
+	# A sidecar that cannot be read may be the newest one. Its voxels stay then.
+	var found := stream.open_saves(serial, int(restored.get("blocks", -1)), not error.is_empty())
+	_staged = found not in [ERR_CANT_OPEN, ERR_ALREADY_IN_USE]
+	if _staged and found != OK and serial > 0:
+		error = "The ground is not from this save"
 	for row in restored.get("cuts", []):
 		if row is Array and row.size() == 4:
 			cuts.append(row)
@@ -182,6 +191,9 @@ func write_pending() -> bool:
 func start_commit(state: Dictionary) -> bool:
 	if _pending or (serial == 0 and not error.is_empty()):
 		return false
+	var blocks := stream.prepare_save() if _staged else -1
+	if _staged and blocks < 0:
+		return false
 	_pending = true
 	if not _thread:
 		_mail = Mailbox.new()
@@ -192,6 +204,7 @@ func start_commit(state: Dictionary) -> bool:
 			return false
 	# The two semaphores hand ownership of the mailbox to the other thread.
 	_mail.state = state.duplicate(true)
+	_mail.state["blocks"] = blocks
 	_mail.path = directory + "/state%d.json" % ((serial + 1) % 2)
 	_mail.generation = serial + 1
 	_mail.digest = _hashes[_mail.generation % 2]
@@ -211,6 +224,8 @@ func finish_commit(wait := false) -> int:
 		return -1
 	serial = _mail.generation
 	_hashes[serial % 2] = _mail.digest
+	if _staged:
+		stream.commit_save(serial)
 	return 1
 
 

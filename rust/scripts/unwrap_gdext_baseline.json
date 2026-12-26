@@ -33,6 +33,7 @@
     "queries.rs": 0,
     "script_callbacks.rs": 0,
     "serialization.rs": 0,
+    "staged_saves.rs": 0,
     "streams.rs": 0,
     "surface_scheduler.rs": 0,
     "terrain": 0,

@@ -37,7 +37,7 @@ root. A terrain stream alone cannot reconstruct a complete game save.
 
 | Scene | Back up together |
 | --- | --- |
-| [Fjord and fortress](demo.md#saves-and-repeatable-checks) | The entire `fjord-v1/` folder, or `fjord-interiors/` when launched with `--interiors`. This includes regions and alternating world metadata. |
+| [Fjord and fortress](demo.md#saves-and-repeatable-checks) | The entire `fjord-v1/` folder, or `fjord-interiors/` when launched with `--interiors`. This includes regions, save logs and alternating world metadata. |
 | [Deep Shift](demos/deep-shift.md) | Both `deep-shift-play.0` and `deep-shift-play.1` when present. Each generation binds the page records and hydraulic header to one tick. |
 | [Underflow](demos/underflow.md) | The `underflow` file, including transfers between floors. |
 | [Rift](demos/rift.md) | The `cave-water.bin` file. Water regions outlive their visible terrain pages. |
@@ -179,6 +179,62 @@ The stream keeps one writer process per world (see
 [One writer per world](#one-writer-per-world)). These checks cover rejected
 and partial writes. They do not guarantee durability after power loss or a
 single atomic transaction spanning terrain and game-specific files.
+
+### One commit with your own save file
+
+A game keeps more than voxels: the player, the inventory, the objects. A
+terrain writes a block at a save, and also when the block unloads. A game
+that is killed later opens its last save file over ground that is newer.
+
+`open_saves()` holds every block back until the game commits it. The commit
+is the rename of the game's own file, so both are from one save or neither.
+Number the saves from 1 and keep two files, so that a write cannot damage
+the last good one.
+
+```gdscript
+# At the start, before terrain.set_stream(stream). Without a file: 0, -1.
+var found := stream.open_saves(save.number, save.get("blocks", -1), false)
+
+# At a save.
+var tracker := terrain.save_modified_blocks()
+var state := collect_game_state()
+while not tracker.is_complete():
+	await get_tree().process_frame
+state.number = save.number + 1
+state.blocks = stream.prepare_save()
+if state.blocks >= 0 and write_and_rename(state):
+	save = state
+	stream.commit_save(state.number)
+```
+
+| Method | Use |
+|---|---|
+| `open_saves(number, blocks, keep_uncommitted)` | Starts to hold blocks back. Pass the number of the save file you found and the count in it. Pass -1 as the count for a file without one. |
+| `prepare_save()` | Closes the blocks of the next save. Returns their count for your file, or -1. If you could not write the file, call it again for the next try. |
+| `commit_save(number)` | Your file is in place. A thread moves the blocks into the region files. |
+
+`open_saves()` returns `OK` when the ground is from the save you asked for.
+`ERR_DOES_NOT_EXIST` means that the region files are already past it, for
+example because the newest save file is damaged and you fell back to the one
+before. `ERR_FILE_CORRUPT` means that blocks of the save are missing. After
+`ERR_CANT_OPEN` nothing is held back and the stream saves as it did before.
+The same goes for `ERR_ALREADY_IN_USE`: another stream of your game has
+this world.
+
+The blocks wait in `save-<number>.log` in the world folder. A game killed
+after its rename gets them into the region files at the next
+`open_saves()`. The log of a save without a commit is dropped there, and so
+is ground dug since the last save. If your newest save file cannot be read,
+pass `true` as `keep_uncommitted`: the log may belong to it and stays as
+`save-<number>.log.kept`.
+
+The region files keep their format. After a normal exit no log is left, and
+a build without this feature reads the world as any other. After a kill it
+does not know the log and shows the ground of the save before.
+
+Call `open_saves()` before the terrain takes the stream, and do not
+change the properties of the stream after it. Both give the terrain another
+stream, and its blocks do not wait.
 
 ### One writer per world
 

@@ -995,7 +995,8 @@
     "rust/voxel-gdext/smoke_test/runtime_correctness.gd#_run",
     "rust/voxel-gdext/smoke_test/script_classes.gd#streams_built_in",
     "rust/voxel-gdext/smoke_test/runtime_correctness.gd#_run_stream_block_checks",
-    "rust/voxel-gdext/smoke_test/runtime_correctness.gd#_run_block_checksum_checks"
+    "rust/voxel-gdext/smoke_test/runtime_correctness.gd#_run_block_checksum_checks",
+    "rust/voxel-gdext/smoke_test/runtime_correctness.gd#_run_staged_save_checks"
    ]
   },
   {

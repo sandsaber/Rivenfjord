@@ -728,6 +728,54 @@ func _file_version(path: String) -> int:
 ## v3, as earlier builds and the C++ module read it. On, a region file the
 ## stream makes is of v4, one of v3 becomes v4 at the first save into it, and
 ## a damaged block is refused instead of loaded.
+## A block waits for the commit of the game's own save file, across the
+## streams a killed and a restarted game make.
+func _run_staged_save_checks() -> void:
+	print("=== runtime correctness: staged saves ===")
+	var directory := "user://runtime_correctness_staged_%d_%d" % [OS.get_process_id(), Time.get_ticks_usec()]
+	var at := Vector3i(1, 2, 3)
+	var plain := VoxelStreamRegionFiles.new()
+	plain.directory = directory
+	var saved := VoxelBuffer.new()
+	saved.create(16, 16, 16)
+	var read := func(stream: VoxelStreamRegionFiles) -> int:
+		var loaded := VoxelBuffer.new()
+		return loaded.get_voxel(5, 6, 7, 0) if stream.load_voxel_block(loaded, at, 0) == VoxelStream.RESULT_BLOCK_FOUND else -1
+	var open := func(number: int, blocks: int) -> Array:
+		var stream := VoxelStreamRegionFiles.new()
+		stream.directory = directory
+		return [stream, stream.open_saves(number, blocks, false)]
+
+	var game: Array = open.call(0, -1)
+	_ok(game[1] == OK, "a new world stages its saves")
+	saved.set_voxel(1, 5, 6, 7, 0)
+	game[0].save_voxel_block(saved, at, 0)
+	_ok(read.call(game[0]) == 1 and read.call(plain) == -1, "a saved block is read back and not yet in the region files")
+	_ok(open.call(0, -1)[1] == ERR_ALREADY_IN_USE, "a world is staged once at a time")
+	_ok(game[0].prepare_save() == 1 and game[0].commit_save(1), "the first save is committed")
+	saved.set_voxel(2, 5, 6, 7, 0)
+	game[0].save_voxel_block(saved, at, 0)
+	_ok(read.call(game[0]) == 2, "a block saved after the commit is read back")
+
+	# The game ends before its second save file is in place.
+	game.clear()
+	game = open.call(1, 1)
+	_ok(game[1] == OK and read.call(game[0]) == 1, "without the second save file the block is that of the first")
+	saved.set_voxel(3, 5, 6, 7, 0)
+	game[0].save_voxel_block(saved, at, 0)
+	var blocks: int = game[0].prepare_save()
+
+	# The game ends after its file is in place, and before `commit_save`.
+	game.clear()
+	game = open.call(2, blocks)
+	_ok(game[1] == OK and read.call(game[0]) == 3, "with the second save file the block is that of the second")
+	game.clear()
+	plain = VoxelStreamRegionFiles.new()
+	plain.directory = directory
+	_ok(read.call(plain) == 3, "and a stream without staging reads it from the region files")
+	_ok(open.call(1, 1)[1] == ERR_DOES_NOT_EXIST, "an older save file over newer blocks is told")
+
+
 func _run_block_checksum_checks() -> void:
 	print("=== runtime correctness: block checksums ===")
 	var stamp := "%d_%d" % [OS.get_process_id(), Time.get_ticks_usec()]
@@ -3182,6 +3230,7 @@ func _run() -> void:
 	_run_stream_base_checks()
 	_run_stream_block_checks()
 	_run_block_checksum_checks()
+	_run_staged_save_checks()
 	_run_mesher_checks()
 	_run_format_checks()
 	_run_buffer_method_checks()

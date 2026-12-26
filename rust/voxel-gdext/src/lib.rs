@@ -45,6 +45,7 @@ mod queries;
 #[cfg(feature = "script-callbacks")]
 mod script_callbacks;
 mod serialization;
+mod staged_saves;
 mod streams;
 mod surface_scheduler;
 mod terrain;
