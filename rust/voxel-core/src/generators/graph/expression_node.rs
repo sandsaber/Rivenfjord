@@ -8,6 +8,7 @@
 //! ports. At evaluation time, each slice element's input values are bound to
 //! the variable names, and the parsed expression is evaluated.
 
+use crate::math::funcs;
 use crate::string::expression_parser::{self, Function, Node as AstNode};
 
 /// Whether Godot would accept `name` as an identifier: a letter or `_`
@@ -76,7 +77,43 @@ impl ExpressionNode {
                 name: "sqrt",
                 argument_count: 1,
                 id: 5,
-                func: Some(|args: &[f32]| args[0].sqrt()),
+                func: Some(|args: &[f32]| args[0].max(0.0).sqrt()),
+            },
+            Function {
+                name: "floor",
+                argument_count: 1,
+                id: 6,
+                func: Some(|args: &[f32]| args[0].floor()),
+            },
+            Function {
+                name: "fract",
+                argument_count: 1,
+                id: 7,
+                func: Some(|args: &[f32]| funcs::fract_f32(args[0])),
+            },
+            Function {
+                name: "stepify",
+                argument_count: 2,
+                id: 8,
+                func: Some(|args: &[f32]| funcs::snappedf(args[0], args[1])),
+            },
+            Function {
+                name: "wrap",
+                argument_count: 2,
+                id: 9,
+                func: Some(|args: &[f32]| funcs::wrapf_f32(args[0], args[1])),
+            },
+            Function {
+                name: "clamp",
+                argument_count: 3,
+                id: 10,
+                func: Some(|args: &[f32]| funcs::clampf(args[0], args[1], args[2])),
+            },
+            Function {
+                name: "lerp",
+                argument_count: 3,
+                id: 11,
+                func: Some(|args: &[f32]| funcs::lerp_f32(args[0], args[1], args[2])),
             },
         ];
 
@@ -187,7 +224,13 @@ fn eval_node(node: &AstNode, vars: &[(String, usize)], inputs: &[f32]) -> f32 {
                 2 => arg(0).abs(),
                 3 => arg(0).sin(),
                 4 => arg(0).cos(),
-                5 => arg(0).sqrt(),
+                5 => arg(0).max(0.0).sqrt(),
+                6 => arg(0).floor(),
+                7 => funcs::fract_f32(arg(0)),
+                8 => funcs::snappedf(arg(0), arg(1)),
+                9 => funcs::wrapf_f32(arg(0), arg(1)),
+                10 => funcs::clampf(arg(0), arg(1), arg(2)),
+                11 => funcs::lerp_f32(arg(0), arg(1), arg(2)),
                 _ => 0.0,
             }
         }
@@ -233,6 +276,38 @@ mod tests {
     fn abs_function() {
         let node = ExpressionNode::new("abs(0 - 5)", &[]).unwrap();
         assert!((node.evaluate(&[]) - 5.0).abs() < 1e-5);
+    }
+
+    #[test]
+    fn functions_give_what_upstream_gives() {
+        // Upstream's expression functions of `math_funcs.h`.
+        for (text, expected) in [
+            ("sqrt(0 - 4)", 0.0),
+            ("sqrt(9)", 3.0),
+            ("floor(0 - 1.5)", -2.0),
+            ("fract(0 - 1.25)", 0.75),
+            ("stepify(7.4, 2)", 8.0),
+            ("stepify(7.4, 0)", 7.4),
+            ("wrap(0 - 1, 3)", 2.0),
+            ("clamp(9, 1, 5)", 5.0),
+            ("clamp(0 - 9, 1, 5)", 1.0),
+            ("lerp(10, 20, 0.25)", 12.5),
+        ] {
+            let node = ExpressionNode::new(text, &[]).unwrap();
+            let folded = node.evaluate(&[]);
+            assert!((folded - expected).abs() < 1e-5, "{text} gives {folded}");
+        }
+        // The same functions over a variable, which nothing folds.
+        let node = ExpressionNode::new(
+            "lerp(clamp(x, 0, 4), wrap(x, 3), 0.5) + fract(x) + stepify(x, 2) + floor(x) + sqrt(0 - x)",
+            &[("x", 0)],
+        )
+        .unwrap();
+        assert!(
+            (node.evaluate(&[7.5]) - 18.25).abs() < 1e-5,
+            "{}",
+            node.evaluate(&[7.5])
+        );
     }
 
     #[test]

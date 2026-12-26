@@ -384,29 +384,13 @@ impl<'a> Tokenizer<'a> {
         }
         let bytes = &self.chars[start..float_end];
         let text = std::str::from_utf8(bytes).map_err(|_| ())?;
-        // Parse manually so the C++ behaviour (integer + decimal parts) is
-        // preserved exactly: an `int_end == start` slice is an error, while
-        // the standard parser would reject things like `12.` differently.
-        let int_part: f32 = std::str::from_utf8(&self.chars[start..int_end])
-            .ok()
-            .and_then(|s| s.parse::<f32>().ok())
-            .ok_or(())?;
-        let mut value = int_part;
-        if float_end != int_end {
-            // Decimal part after the `.`.
-            let decimal_text =
-                std::str::from_utf8(&self.chars[int_end + 1..float_end]).map_err(|_| ())?;
-            if !decimal_text.is_empty() {
-                let decimals: f32 = decimal_text.parse::<f32>().map_err(|_| ())?;
-                let scale = 10f32.powi(decimal_text.len() as i32);
-                value += decimals / scale;
-            }
-        }
+        // The integer and the decimals are one number: taken apart, the scale
+        // of 39 decimals is infinite and the number is none.
+        let value: f32 = text.parse().map_err(|_| ())?;
         // Reject identifiers glued to numbers (`12abc`).
         if self.position < self.chars.len() && is_name_starter(self.chars[self.position]) {
             return Err(());
         }
-        let _ = text;
         Ok(value)
     }
 }
@@ -953,6 +937,21 @@ mod tests {
         let c = parse("x * y", &[]).root.unwrap();
         assert!(is_tree_equal(&a, &b));
         assert!(!is_tree_equal(&a, &c));
+    }
+
+    #[test]
+    fn a_number_with_many_decimals_is_a_number() {
+        for (text, expected) in [
+            ("0.1000000000000000000000000000000000000000", 0.1f32),
+            ("3.1415926535897932384626433832795028841971", 3.141_592_7),
+            ("12.", 12.0),
+        ] {
+            let result = parse(text, &[]);
+            match result.root.as_deref() {
+                Some(Node::Number(value)) => assert_eq!(*value, expected, "{text}"),
+                other => panic!("{text}: {other:?}"),
+            }
+        }
     }
 
     #[test]
