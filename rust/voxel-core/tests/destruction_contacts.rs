@@ -258,3 +258,53 @@ fn mixed_exact_node_contact_and_empty_halo_work_in_both_roles() {
         Err("contact sample budget exceeded")
     );
 }
+
+/// A rail thinner than two cells on a floor whose top lies between two.
+fn rail() -> (Arc<Blueprint>, Arc<SourceMesh>) {
+    let source = Arc::new(SourceMesh::new(cube(V::new(2.0, 0.45, 0.17))).unwrap());
+    (
+        Arc::new(Blueprint::prepare(source.clone(), 0.25, 2, false, 1).unwrap()),
+        source,
+    )
+}
+
+fn on_floor(rail: ContactGeometry<'_>, floor: &SourceMesh) -> f32 {
+    contact_patches(
+        solid(ContactGeometry::Source(floor), V::new(0.0, -0.3, 0.0), 1),
+        solid(rail, V::new(0.0, 0.45, 0.0), 2),
+        V::new(-2.2, -0.28, -0.4),
+        V::new(2.2, 0.28, 0.4),
+        PITCH,
+    )
+    .unwrap()
+    .iter()
+    .map(|p| p.area)
+    .sum()
+}
+
+#[test]
+fn a_nick_away_from_the_joint_keeps_the_contact() {
+    let (base, source) = rail();
+    let floor = SourceMesh::new(cube(V::new(4.0, 0.3, 4.0))).unwrap();
+    let cold = on_floor(ContactGeometry::Source(&source), &floor);
+    assert!(cold > 1.0, "{cold}");
+    // Nothing was cut: another representation is not another contact.
+    let intact = base.instance(Mode::Smooth);
+    assert_eq!(on_floor(ContactGeometry::Voxels(&intact), &floor), cold);
+    // One corner of the top is gone.
+    let mut nicked = base.instance(Mode::Smooth);
+    cut(&mut nicked, V::new(2.0, 0.45, 0.0), V::splat(0.3));
+    assert!(nicked.solid_count() < intact.solid_count());
+    let left = on_floor(ContactGeometry::Voxels(&nicked), &floor);
+    assert!((left - cold).abs() < cold * 0.02, "{left} of {cold}");
+    // Half of the foot is gone, and half of the contact with it.
+    let mut halved = base.instance(Mode::Smooth);
+    cut(&mut halved, V::new(1.0, -0.45, 0.0), V::new(1.0, 0.3, 0.5));
+    let left = on_floor(ContactGeometry::Voxels(&halved), &floor);
+    assert!((left - cold * 0.5).abs() < cold * 0.1, "{left} of {cold}");
+    // The whole foot is gone.
+    let mut hung = base.instance(Mode::Smooth);
+    cut(&mut hung, V::new(0.0, -0.45, 0.0), V::new(3.0, 0.3, 0.5));
+    assert!(hung.solid_count() > 0);
+    assert_eq!(on_floor(ContactGeometry::Voxels(&hung), &floor), 0.0);
+}

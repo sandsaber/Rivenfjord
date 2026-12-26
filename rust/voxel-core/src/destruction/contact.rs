@@ -36,7 +36,8 @@ impl ContactPose {
 }
 
 /// Cold objects answer against their original triangle solid. Edited objects
-/// answer against their surviving field and construction material overrides.
+/// answer against the same solid moved by what the edits changed, and with
+/// construction material overrides. Fragments answer against their field.
 #[derive(Clone, Copy)]
 pub enum ContactGeometry<'a> {
     Source(&'a SourceMesh),
@@ -72,7 +73,7 @@ impl ContactSolid<'_> {
                 distance: source.signed_distance(point),
                 material: self.substrate,
             },
-            ContactGeometry::Voxels(volume) => sample_volume(volume, point, self.substrate),
+            ContactGeometry::Voxels(volume) => sample_edited(volume, point, self.substrate),
         }
     }
 }
@@ -85,6 +86,50 @@ fn finite(p: Vector3f) -> bool {
 /// contributing negative corner (paint on positive samples carries no load).
 pub(super) fn material_at(volume: &Volume, point: Vector3f, substrate: u8) -> u8 {
     sample_volume(volume, point, substrate).material
+}
+
+/// The field of a thin piece lies beside its triangles by more than a joint
+/// may be open, so measuring an edited piece by the field alone would break
+/// contacts nobody cut. Take the triangles and add the difference the edits
+/// made to the field: none where nothing changed.
+fn sample_edited(volume: &Volume, point: Vector3f, substrate: u8) -> Sample {
+    let now = sample_volume(volume, point, substrate);
+    if volume.is_fragment() {
+        return now;
+    }
+    let base = volume.blueprint();
+    let p = (point - volume.origin()) / base.pitch();
+    let corner = Vector3i::new(p.x.floor() as i32, p.y.floor() as i32, p.z.floor() as i32);
+    let mut before = 0.0;
+    let mut solid = [false; 2];
+    if (0..3).all(|axis| corner[axis] >= 0 && corner[axis] < volume.size()[axis] - 1) {
+        let f = p - Vector3f::new(corner.x as f32, corner.y as f32, corner.z as f32);
+        for n in 0..8 {
+            let d = Vector3i::new(n & 1, n >> 1 & 1, n >> 2);
+            let weight = (0..3)
+                .map(|axis| if d[axis] == 1 { f[axis] } else { 1.0 - f[axis] })
+                .product::<f32>();
+            let i = super::volume::index(corner + d, volume.size());
+            before += f32::from(base.samples[i]) * weight;
+            solid[0] |= base.samples[i] < 0;
+            solid[1] |= volume.field[i] < 0;
+        }
+        before *= base.pitch() / 256.0;
+        // A cell the edits emptied holds nothing, whatever the triangles say.
+        if solid == [true, false] {
+            return now;
+        }
+    } else {
+        before = now.distance;
+    }
+    let mut distance = base.source.signed_distance(point) + (now.distance - before);
+    // An edit that moved the surface past this point decides its side.
+    if before < 0.0 && now.distance >= 0.0 {
+        distance = distance.max(now.distance);
+    } else if before >= 0.0 && now.distance < 0.0 {
+        distance = distance.min(now.distance);
+    }
+    Sample { distance, ..now }
 }
 
 fn sample_volume(volume: &Volume, point: Vector3f, substrate: u8) -> Sample {
@@ -349,9 +394,8 @@ pub fn contact_patches(
         size,
         samples: Vec::new(),
     };
-    // In a mixed pair the field is inexpensive to query, whereas the cold
-    // source resolves the triangle solid. A cut that left no negative sample
-    // in the contact region needs neither that query nor a lattice allocation.
+    // In a mixed pair, a cut that left no negative sample in the contact
+    // region needs neither the queries of the cold source nor a lattice.
     let voxel_side = match (first.geometry, second.geometry) {
         (ContactGeometry::Voxels(_), ContactGeometry::Source(_)) => Some(first),
         (ContactGeometry::Source(_), ContactGeometry::Voxels(_)) => Some(second),
