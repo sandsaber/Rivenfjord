@@ -1334,6 +1334,34 @@ pub(crate) struct Told {
     pub entered: Vec<Gd<crate::engine::VoxelDataBlockEnterInfoGD>>,
 }
 
+impl Told {
+    fn of(events: &[VoxelTerrainEvent]) -> Self {
+        use VoxelTerrainEvent as E;
+        let mut told = Self::default();
+        for event in events {
+            match event {
+                E::DataBlockLoaded(loc) => {
+                    told.loaded.push(godot_vector3i_from_core(loc.position));
+                }
+                E::DataBlockUnloaded(loc) => {
+                    told.unloaded.push(godot_vector3i_from_core(loc.position));
+                }
+                E::MeshBlockEntered(upload) => told.mesh_entered.push(godot_vector3i_from_core(
+                    upload.key().location.position_in_blocks,
+                )),
+                E::MeshBlockExited(loc) => told
+                    .mesh_exited
+                    .push(godot_vector3i_from_core(loc.position_in_blocks)),
+                // The reducer advanced the stored topology revision and
+                // refreshed the transition masks. Nothing here shows a
+                // change of topology, so there is nothing to apply.
+                _ => {}
+            }
+        }
+        told
+    }
+}
+
 /// Reduces terrain lifecycle events to the exact renderer operations required
 /// for this frame. It never scans resident core maps: update events address a
 /// single `(position, LOD, revision)` and only that current output is copied.
@@ -1588,6 +1616,9 @@ pub struct VoxelTerrain {
     /// Invalidate outstanding callbacks and operations on tree exit or a
     /// successful grid rebuild, even if a handler restores the same size.
     scene_generation: u64,
+    /// What each flush of the saves saw happen since the last update, the
+    /// oldest first. The next update tells the scripts of it before its own.
+    untold: Vec<Told>,
     /// How long the last update took, while the statistics are read.
     update_timings: UpdateTimings,
     generator_resource: Option<Gd<Resource>>,
@@ -1767,6 +1798,7 @@ impl INode3D for VoxelTerrain {
             mesh_instances: HashMap::new(),
             mesh_revision: 0,
             scene_generation: 0,
+            untold: Vec::new(),
             update_timings: UpdateTimings::default(),
             render_state: RenderState::default(),
             generator_resource: None,
@@ -1931,62 +1963,32 @@ impl INode3D for VoxelTerrain {
                     // block is within its reach.
                     let tell_all = self.block_enter_notification_enabled_value;
                     let block_size = i32::try_from(core.data().block_size()).unwrap_or(16);
-                    let mut told = Told::default();
+                    let mut told = std::mem::take(&mut self.untold);
+                    told.push(Told::of(&events));
                     if tell_all || !viewer_scripts.is_empty() {
                         // Paging uses ID order. Keep scene order for overlapping
                         // requests and only consult it when there is a choice.
                         if viewer_scripts.len() > 1
-                            && events
-                                .iter()
-                                .any(|event| matches!(event, VoxelTerrainEvent::DataBlockLoaded(_)))
+                            && told.iter().any(|told| !told.loaded.is_empty())
                         {
                             viewer_scripts.sort_by_cached_key(|script| script.viewer.get_index());
                         }
-                        told.entered = events
-                            .iter()
-                            .filter_map(|event| match event {
-                                voxel_core::terrain::VoxelTerrainEvent::DataBlockLoaded(loc) => {
-                                    let asking = viewer_scripts.iter().find(|script| {
-                                        viewer_watches_block(
-                                            &script.update,
-                                            loc.position,
-                                            block_size,
-                                        )
-                                    });
-                                    if !tell_all && asking.is_none() {
-                                        return None;
-                                    }
-                                    let peer_id = asking.map_or(0, |script| script.network_peer_id);
-                                    Some(data_block_enter_info(core, loc.position, peer_id))
+                        for told in &mut told {
+                            let entered = told.loaded.iter().filter_map(|&position| {
+                                let block = core_vector3i_from_godot(position);
+                                let asking = viewer_scripts.iter().find(|script| {
+                                    viewer_watches_block(&script.update, block, block_size)
+                                });
+                                // A block a flush saw come can be gone by now.
+                                if (!tell_all && asking.is_none())
+                                    || core.data().block_snapshot(block, 0).is_none()
+                                {
+                                    return None;
                                 }
-                                _ => None,
-                            })
-                            .collect();
-                    }
-                    for event in &events {
-                        use voxel_core::terrain::VoxelTerrainEvent as E;
-                        match event {
-                            E::DataBlockLoaded(loc) => {
-                                told.loaded.push(godot_vector3i_from_core(loc.position));
-                            }
-                            E::DataBlockUnloaded(loc) => {
-                                told.unloaded.push(godot_vector3i_from_core(loc.position));
-                            }
-                            E::MeshBlockEntered(upload) => {
-                                let p = upload.key().location.position_in_blocks;
-                                told.mesh_entered
-                                    .push(godot::builtin::Vector3i::new(p.x, p.y, p.z));
-                            }
-                            E::MeshBlockExited(loc) => {
-                                let p = loc.position_in_blocks;
-                                told.mesh_exited
-                                    .push(godot::builtin::Vector3i::new(p.x, p.y, p.z));
-                            }
-                            // The reducer advanced the stored topology revision and
-                            // refreshed the transition masks. Nothing here shows a
-                            // change of topology, so there is nothing to apply.
-                            E::RenderTopologyChanged(_) => {}
-                            _ => {}
+                                let peer_id = asking.map_or(0, |script| script.network_peer_id);
+                                Some(data_block_enter_info(core, block, peer_id))
+                            });
+                            told.entered = entered.collect();
                         }
                     }
                     (events, told, report.timings)
@@ -2012,36 +2014,40 @@ impl INode3D for VoxelTerrain {
         // Release the borrow for each callback. Any one can replace the
         // grid or remove and immediately re-add the terrain.
         let mut gd = self.to_gd();
-        for p in told.loaded {
-            if self.scene_generation != generation {
-                return;
+        let mut entered = Vec::new();
+        for told in told {
+            for p in told.loaded {
+                if self.scene_generation != generation {
+                    return;
+                }
+                let _base = self.base_mut();
+                gd.signals().block_loaded().emit(p);
             }
-            let _base = self.base_mut();
-            gd.signals().block_loaded().emit(p);
-        }
-        for p in told.unloaded {
-            if self.scene_generation != generation {
-                return;
+            for p in told.unloaded {
+                if self.scene_generation != generation {
+                    return;
+                }
+                let _base = self.base_mut();
+                gd.signals().block_unloaded().emit(p);
             }
-            let _base = self.base_mut();
-            gd.signals().block_unloaded().emit(p);
-        }
-        for p in told.mesh_entered {
-            if self.scene_generation != generation {
-                return;
+            for p in told.mesh_entered {
+                if self.scene_generation != generation {
+                    return;
+                }
+                let _base = self.base_mut();
+                gd.signals().mesh_block_entered().emit(p);
             }
-            let _base = self.base_mut();
-            gd.signals().mesh_block_entered().emit(p);
-        }
-        for p in told.mesh_exited {
-            if self.scene_generation != generation {
-                return;
+            for p in told.mesh_exited {
+                if self.scene_generation != generation {
+                    return;
+                }
+                let _base = self.base_mut();
+                gd.signals().mesh_block_exited().emit(p);
             }
-            let _base = self.base_mut();
-            gd.signals().mesh_block_exited().emit(p);
+            entered.extend(told.entered);
         }
         if self.scene_generation == generation && gd.get_script().is_some() {
-            for info in told.entered {
+            for info in entered {
                 if self.scene_generation != generation {
                     return;
                 }
@@ -2083,6 +2089,8 @@ impl INode3D for VoxelTerrain {
         for (_, mut rendered) in self.mesh_instances.drain() {
             rendered.instance.queue_free();
         }
+        // Nothing of the scene the flushes saw is left to tell of.
+        self.untold.clear();
         // Every mesh block is gone, so the counter advances.
         self.mesh_revision = self.mesh_revision.wrapping_add(1);
         crate::debug_draw::refresh_debug_overlay(
@@ -3505,6 +3513,8 @@ impl VoxelTerrain {
     /// Persist dirty and retry-journaled terrain blocks without shutting down
     /// paging. Returns `false` before `_ready` or when any bounded save/stream
     /// flush attempt fails; failed payloads remain owned for a later retry.
+    /// The blocks that came and went meanwhile are told of by the signals of
+    /// the next update.
     #[func]
     fn flush_pending_saves(&mut self) -> bool {
         self.flush_saves_counted()
@@ -3562,6 +3572,7 @@ impl VoxelTerrain {
         let result: Result<bool, SaveFlushError> = {
             let core_slot = &mut self.core;
             let render_state = &mut self.render_state;
+            let untold = &mut self.untold;
             let total_tasks = &mut total_tasks;
             flush_core_if_ready(core_slot, |core| {
                 let flush_result = core.flush_pending_saves();
@@ -3569,6 +3580,9 @@ impl VoxelTerrain {
                 let events = combine_flush_and_event_drain(flush_result, || {
                     core.try_drain_completed_tasks()
                 })?;
+                if !events.is_empty() {
+                    untold.push(Told::of(&events));
+                }
                 pending_ops = reduce_render_events(render_state, events);
                 Ok(())
             })
@@ -4527,6 +4541,11 @@ impl VoxelTerrain {
                 }
             }
             clear_render_grid(&mut self.mesh_instances, &mut self.render_state, settings);
+            // The data blocks stay, the meshes were made for the grid that is gone.
+            for told in &mut self.untold {
+                told.mesh_entered.clear();
+                told.mesh_exited.clear();
+            }
             self.scene_generation = self.scene_generation.wrapping_add(1);
             self.mesh_revision = self.mesh_revision.wrapping_add(1);
         }

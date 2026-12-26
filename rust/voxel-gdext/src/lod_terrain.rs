@@ -212,6 +212,9 @@ pub struct VoxelLodTerrainGD {
     /// Invalidate outstanding callbacks and operations on tree exit or a
     /// successful grid rebuild, even if a handler restores the same size.
     scene_generation: u64,
+    /// The data blocks each flush of the saves saw come and go since the last
+    /// update, the oldest first. The next update tells the scripts of them.
+    untold: Vec<crate::terrain::Told>,
     /// How long an update may spend publishing mesh events, in microseconds.
     /// Zero is no limit.
     mesh_upload_time_budget_usec_value: i64,
@@ -548,6 +551,7 @@ impl INode3D for VoxelLodTerrainGD {
             mesh_upload_budget: 0,
             publication_gate: voxel_core::terrain::PublicationGate::new(),
             scene_generation: 0,
+            untold: Vec::new(),
             mesh_upload_time_budget_usec_value: 0,
             retain_mesh_geometry_value: true,
             use_gpu_generation_value: false,
@@ -801,6 +805,7 @@ impl INode3D for VoxelLodTerrainGD {
         self.render_state.reset();
         // Nothing of the scene the waiting events were made for is left.
         self.publication_gate.clear();
+        self.untold.clear();
     }
 }
 
@@ -924,8 +929,9 @@ impl VoxelLodTerrainGD {
         self.refresh_debug_draw();
     }
 
-    /// Deliver data notifications immediately. Queue topology with mesh
-    /// lifetimes, even for a flush called from inside a mesh handler.
+    /// Deliver data notifications at once, or with the next update when a
+    /// flush reports them. Queue topology with mesh lifetimes, even for a
+    /// flush called from inside a mesh handler.
     fn take_reported(
         &mut self,
         events: Vec<voxel_core::terrain::VoxelTerrainEvent>,
@@ -944,8 +950,14 @@ impl VoxelLodTerrainGD {
             let p = loc.position * data_block_size;
             notifications.push(godot::builtin::Vector3i::new(p.x, p.y, p.z));
         }
-        if told {
-            let gd = self.to_gd();
+        if !blocks.loaded.is_empty() || !blocks.unloaded.is_empty() {
+            self.untold.push(blocks);
+        }
+        if !told {
+            return;
+        }
+        let gd = self.to_gd();
+        for blocks in std::mem::take(&mut self.untold) {
             for p in blocks.loaded {
                 if self.scene_generation != generation {
                     return;

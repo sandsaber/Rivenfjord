@@ -10,6 +10,7 @@ extends Node3D
 ## once and for all, and once putting it back at once: the mesh events that
 ## waited were made for the scene that is gone, and none of them may reach
 ## the node after that.
+## A flush of the saves while blocks stream in takes no `block_loaded` away.
 ## Exits with code 0 on success, 1 on any failure.
 
 const SETTLE_FRAMES := 150
@@ -208,6 +209,43 @@ func check_grid_change(terrain: Node3D, event: String) -> void:
 	await settle(3)
 
 
+## A flush of the saves waits for the workers and takes what they finished.
+## The scripts still hear of every data block that came, as without it.
+func check_flush(make: Callable) -> void:
+	var held: Array[int] = []
+	var entered: Array[int] = []
+	var name := ""
+	for flushes in [0, 3]:
+		var terrain: Node3D = make.call()
+		var generator := ClassDB.instantiate("VoxelGeneratorFlat") as Resource
+		generator.set("height", 10)
+		terrain.set_generator(generator)
+		var viewer := ClassDB.instantiate("VoxelViewer") as Node3D
+		viewer.set_view_distance(64)
+		terrain.add_child(viewer)
+		if terrain is Reading:
+			terrain.set("block_enter_notification_enabled", true)
+		name = terrain.get_class()
+		var told := {}
+		terrain.connect("block_loaded", func(block: Vector3i) -> void: told[block] = true)
+		terrain.connect("block_unloaded", func(block: Vector3i) -> void: told.erase(block))
+		add_child(terrain)
+		for i in flushes:
+			await get_tree().process_frame
+			terrain.flush_pending_saves()
+		await settle(SETTLE_FRAMES)
+		held.append(told.size())
+		if terrain is Reading:
+			entered.append(terrain.entered)
+		terrain.queue_free()
+		await settle(3)
+	_ok(held[0] > 0 and held[1] == held[0],
+			"%s: a flush while blocks load takes no block_loaded away (%s)" % [name, held])
+	if not entered.is_empty():
+		_ok(entered[0] > 0 and entered[1] == entered[0],
+				"%s: nor a call of _on_data_block_entered (%s)" % [name, entered])
+
+
 func _ready() -> void:
 	print("=== voxel-gdext re-entrancy test ===")
 	await check(ClassDB.instantiate("VoxelLodTerrain"))
@@ -219,5 +257,7 @@ func _ready() -> void:
 	for event in ["block_loaded", "mesh_block_entered"]:
 		await check_grid_change(VoxelLodTerrain.new(), event)
 		await check_grid_change(Reading.new(), event)
+	await check_flush(func() -> Node3D: return Reading.new())
+	await check_flush(func() -> Node3D: return ClassDB.instantiate("VoxelLodTerrain"))
 	print("=== result: %d failure(s) ===" % failures)
 	get_tree().quit(1 if failures > 0 else 0)
