@@ -390,6 +390,7 @@ def materialize(args, work):
     if not (demo / "bin" / HOST_LIBRARY).is_file():
         run_to_end(["cargo", "build", "--locked", "--release", "-p", "voxel-gdext"], cwd=ROOT)
         built = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")) / "release" / HOST_LIBRARY
+        (demo / "bin").mkdir(exist_ok=True)
         shutil.copyfile(built, demo / "bin" / HOST_LIBRARY)
     target = demo / "bin" / "android" / "arm64-v8a" / LIBRARY
     target.parent.mkdir(parents=True)

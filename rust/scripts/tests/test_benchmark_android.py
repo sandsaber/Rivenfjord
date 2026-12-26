@@ -5,6 +5,7 @@ import importlib.util
 from contextlib import redirect_stderr, redirect_stdout
 import io
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -116,6 +117,28 @@ class Preset(unittest.TestCase):
             self.assertIn("script_export_mode=0", copied)
             self.assertEqual(metadata["package"], android.BENCH_PACKAGE)
             self.assertEqual((demo / "bin" / "android" / "arm64-v8a" / android.LIBRARY).read_bytes(), b"arm64")
+
+    def test_a_clean_checkout_gets_the_library_of_the_editor_built(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            source = root / "source"
+            source.mkdir()
+            (source / "start.sh").touch()
+            (source / "export_presets.cfg").write_text(PRESET)
+            library = root / "library.so"
+            library.write_bytes(b"arm64")
+            built = root / "target" / "release"
+            built.mkdir(parents=True)
+            (built / android.HOST_LIBRARY).write_bytes(b"host")
+            args = argparse.Namespace(demo=source, library=library, template=None, package=android.BENCH_PACKAGE,
+                                      keystore=root / "debug.keystore", keystore_alias="debug", password="debug")
+            work = root / "work"
+            work.mkdir()
+            with patch.object(android, "run_to_end") as build, \
+                    patch.dict(os.environ, CARGO_TARGET_DIR=str(root / "target")):
+                demo, _ = android.materialize(args, work)
+                build.assert_called_once()
+            self.assertEqual((demo / "bin" / android.HOST_LIBRARY).read_bytes(), b"host")
 
 
 class Arguments(unittest.TestCase):
