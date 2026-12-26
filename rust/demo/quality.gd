@@ -75,6 +75,10 @@ const MEMORY_MB := {"medium": 4096, "high": 8192}
 const SOFTWARE := ["llvmpipe", "lavapipe", "swiftshader", "softpipe", "basic render"]
 const ON_THE_DIE := ["intel", "mali", "adreno", "apple", "radeon(tm)", "radeon(r)", "powervr"]
 
+## Adapters on the die a frame of `high` was measured on: 6.3 to 7.6 ms of GPU
+## time in 1920x1080. They are `high` whatever the other two say.
+const MEASURED_HIGH := ["apple m4 pro"]
+
 const MIB := 1048576.0
 
 
@@ -95,6 +99,8 @@ static func describe() -> String:
 ## The profile of a machine with `threads` threads for the process,
 ## `memory_mb` MiB of memory and the video adapter `adapter_name`.
 static func classify(threads: int, memory_mb: float, adapter_name: String) -> String:
+	if adapter_name.to_lower() in MEASURED_HIGH:
+		return "high"
 	var rank := _met(threads, THREADS)
 	if memory_mb > 0:
 		rank = mini(rank, _met(memory_mb, MEMORY_MB))

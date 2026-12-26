@@ -12,6 +12,7 @@ func _probe() -> void:
 			break
 		await process_frame
 	if not mine.active:
+		printerr("FLIGHT CHECK the mine did not start: it needs a renderer, so run this without --headless")
 		quit(1)
 		return
 	mine.set_physics_process(false)
