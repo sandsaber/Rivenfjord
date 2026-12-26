@@ -71,32 +71,79 @@ impl Quadric {
     }
 }
 
+/// One list per vertex, all in one allocation.
+struct Lists {
+    starts: Vec<usize>,
+    items: Vec<usize>,
+}
+
+impl Lists {
+    /// `pairs` gives (vertex, item) twice, in the same order both times.
+    fn new(vertex_count: usize, pairs: impl Iterator<Item = (usize, usize)> + Clone) -> Self {
+        let mut starts = vec![0; vertex_count + 1];
+        for (vertex, _) in pairs.clone() {
+            starts[vertex + 1] += 1;
+        }
+        for i in 0..vertex_count {
+            starts[i + 1] += starts[i];
+        }
+        let mut next = starts.clone();
+        let mut items = vec![0; starts[vertex_count]];
+        for (vertex, item) in pairs {
+            items[next[vertex]] = item;
+            next[vertex] += 1;
+        }
+        Self { starts, items }
+    }
+}
+
+impl std::ops::Index<usize> for Lists {
+    type Output = [usize];
+    fn index(&self, vertex: usize) -> &[usize] {
+        &self.items[self.starts[vertex]..self.starts[vertex + 1]]
+    }
+}
+
 struct Topology {
-    edges: HashMap<[usize; 2], [usize; 2]>,
-    triangles_at_vertex: Vec<Vec<usize>>,
-    neighbors: Vec<Vec<usize>>,
+    /// Sorted by vertices, each with its count per direction.
+    edges: Vec<([usize; 2], [usize; 2])>,
+    triangles_at_vertex: Lists,
+    neighbors: Lists,
 }
 
 impl Topology {
     fn new(triangles: &[Triangle], vertex_count: usize) -> Self {
-        let mut edges = HashMap::<_, [usize; 2]>::new();
-        let mut triangles_at_vertex = vec![Vec::new(); vertex_count];
-        for (i, &[a, b, c]) in triangles.iter().enumerate() {
-            for (from, to) in [(a, b), (b, c), (c, a)] {
-                triangles_at_vertex[from].push(i);
-                let ascending = from < to;
-                let key = if ascending { [from, to] } else { [to, from] };
-                edges.entry(key).or_default()[usize::from(ascending)] += 1;
+        let mut half_edges: Vec<(usize, usize, bool)> = triangles
+            .iter()
+            .flat_map(|&[a, b, c]| [(a, b), (b, c), (c, a)])
+            .map(|(from, to)| (from.min(to), from.max(to), from < to))
+            .collect();
+        half_edges.sort_unstable();
+        let mut edges: Vec<([usize; 2], [usize; 2])> = Vec::with_capacity(half_edges.len() / 2 + 1);
+        for (low, high, ascending) in half_edges {
+            match edges.last_mut() {
+                Some((key, incidence)) if *key == [low, high] => {
+                    incidence[usize::from(ascending)] += 1;
+                }
+                _ => {
+                    let mut incidence = [0; 2];
+                    incidence[usize::from(ascending)] = 1;
+                    edges.push(([low, high], incidence));
+                }
             }
         }
-        let mut neighbors = vec![Vec::new(); vertex_count];
-        for &[a, b] in edges.keys() {
-            neighbors[a].push(b);
-            neighbors[b].push(a);
-        }
-        for ring in &mut neighbors {
-            ring.sort_unstable();
-        }
+        // The edges are sorted, so each vertex gets its neighbours sorted.
+        let neighbors = Lists::new(
+            vertex_count,
+            edges.iter().flat_map(|&([a, b], _)| [(a, b), (b, a)]),
+        );
+        let triangles_at_vertex = Lists::new(
+            vertex_count,
+            triangles
+                .iter()
+                .enumerate()
+                .flat_map(|(i, triangle)| triangle.map(|vertex| (vertex, i))),
+        );
         Self {
             edges,
             triangles_at_vertex,
@@ -206,7 +253,7 @@ pub(crate) fn simplify_regular_mesh(mesh: &mut MeshArrays, settings: MeshOptimiz
     let mut candidates = Vec::new();
     while triangles.len() * 3 > target_index_count {
         candidates.clear();
-        for (&[a, b], &incidence) in &topology.edges {
+        for &([a, b], incidence) in &topology.edges {
             if incidence != [1, 1] {
                 // Preserve both endpoints of open, inconsistent, and
                 // nonmanifold edges in this and later passes.
@@ -214,7 +261,7 @@ pub(crate) fn simplify_regular_mesh(mesh: &mut MeshArrays, settings: MeshOptimiz
                 locked[b] = true;
             }
         }
-        for &[a, b] in topology.edges.keys() {
+        for &([a, b], _) in &topology.edges {
             if locked[a] || locked[b] {
                 continue;
             }
