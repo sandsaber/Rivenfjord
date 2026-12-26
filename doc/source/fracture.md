@@ -1065,6 +1065,15 @@ them falls. Details that the field is too coarse to join to the wall stay
 with it. After a neighbour is gone, call `release_loose()` on the piece to
 look for such parts without another cut.
 
+A joint alone does not hold half of a beam. `RivenVolume.parts()` gives the
+weight of each connected part and the joints it touches, and
+`RivenVolume.overhangs()` tells how far that weight, with all it carries,
+lies beside them. The [castle graph](https://github.com/sandsaber/Rivenfjord/blob/master/rust/demo/fortress/structure.gd)
+compares this with the intact piece: a stair built out of a wall stays, and
+a part more than a cell further out falls. Pass the parts that stand to
+`release_loose()` as `hold`. This is balance only. It knows nothing of
+bending, so a long beam on two good ends never breaks in its middle.
+
 Assign `debris_pool` or connect `fragments_ready` before enabling
 detachment. The add-on groups small or excess islands into compound bodies according to `min_samples`
 and `max_fragments`. Use a shared `debris.gd` node under an unscaled

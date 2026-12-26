@@ -164,6 +164,8 @@ var _counted := false
 var _eager := false
 var _stroke_prepares := false
 var _release_generation := 0
+# What keeps its place in the release under way, instead of the joints.
+var _hold: Array[AABB] = []
 var last_generation := 0
 var _last_error := ""
 var _bursts: Array[Array] = []
@@ -565,6 +567,7 @@ func _abort(reason: String, notify := true) -> bool:
 		_tiles.build_collision(0, true)
 	_release_once = false
 	_release_generation = 0
+	_hold = []
 	_pending.clear()
 	_bursts.clear()
 	_redraw = false
@@ -608,10 +611,12 @@ func release_supports(generation: int = 0) -> bool:
 
 
 ## Look for parts that lost what held them since the last rebuild, though the
-## piece itself was not touched.
-func release_loose(generation: int = 0) -> bool:
+## piece itself was not touched. With `hold` only the parts in these boxes stay,
+## also where another one still has a joint.
+func release_loose(generation: int = 0, hold: Array[AABB] = []) -> bool:
 	if is_busy() or not _tiles or max_fragments < 1:
 		return false
+	_hold = hold
 	_release_generation = clampi(generation, 0, 4)
 	_redraw = true
 	return prepare() if _phase == Phase.COLD else _advance()
@@ -700,6 +705,7 @@ func _step(collect_only := false) -> bool:
 		# the provisional release. Preview the edited support again.
 		_release_once = false
 		_release_generation = 0
+		_hold = []
 	for request in _pending:
 		restoring = false
 		var count: int = volume.callv("edit", request)
@@ -715,7 +721,7 @@ func _step(collect_only := false) -> bool:
 	if _redraw:
 		if not _visible_grid:
 			volume.invalidate_all()
-		var faces := 0 if _release_once or not seats().is_empty() else support_faces
+		var faces := 0 if _release_once or not _holds().is_empty() else support_faces
 		if restoring and _impact.is_empty() and not _release_once:
 			# The saved bodies already own the detached material.
 			faces = -1
@@ -743,6 +749,10 @@ func seats() -> Array[AABB]:
 	if volume and not result.is_empty():
 		result.append_array(volume.unjoined(result))
 	return result
+
+
+func _holds() -> Array[AABB]:
+	return seats() if _hold.is_empty() else _hold
 
 
 func _sample_ground() -> bool:
@@ -794,7 +804,7 @@ func _dispatch(faces: int) -> bool:
 				return _abort(volume.error_message())
 	var boxes := []
 	if not _release_once:
-		var held := seats()
+		var held := _holds()
 		boxes.assign(anchors if held.is_empty() else held)
 	var accepted: bool
 	if _impact.is_empty():
@@ -969,6 +979,7 @@ func _reopen() -> bool:
 	_ground_input = null
 	_release_once = false
 	_release_generation = 0
+	_hold = []
 	_phase = Phase.READY
 	_redraw = true
 	if _pumping:
@@ -997,6 +1008,7 @@ func install_publication() -> void:
 	_parts = []
 	last_generation = _impact.get("generation", _release_generation)
 	_release_generation = 0
+	_hold = []
 	_notification_pool = _publisher if _impact.has("point") and last_generation > 0 else null
 	if _impact.has("point"):
 		var normal: Vector3 = _impact.end.direction_to(_impact.point)

@@ -163,7 +163,12 @@ func _bridge() -> void:
 	for i in 3:
 		var p := Vector3(-95 + i * 10, COURT, -60)
 		var span := "Span%d" % i
-		_arch(span, p, 10, 4.75, 3.8, 4, ["Capital%d" % i, "Capital%d" % (i + 1)])
+		var arch := _arch(span, p, 10, 4.75, 3.8, 4, ["Capital%d" % i, "Capital%d" % (i + 1)])
+		# An end let into the bank is held by the rock around it.
+		for side: int in [-1, 1]:
+			var low := p + Vector3(side * 4.5, -4, 0)
+			if _field.sdf_at(low.x, low.y, low.z) < 0.0:
+				arch.set_meta("bank", AABB(Vector3(-5 if side < 0 else 4, -2.375, -2), Vector3(1, 4.75, 4)))
 		for side: int in [-1, 1]:
 			var rail := _block("Rail%d_%d" % [i, side], p + Vector3(0, .5, side * 1.73),
 				Vector3(10, 1, .53), "pale", [span])

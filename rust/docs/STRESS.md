@@ -49,6 +49,12 @@ rejected one publication. The 64-body limit is unchanged.
   stay nonnegative and sum to one. A missing member transmits no load. A cyclic graph
   returns an error, and the binding returns no reactions. Use acyclic
   support metadata. The older scalar `carried_loads` API remains available.
+- The parts of a cut member that stand apart are members of their own.
+  A part falls once its resultant lies more than one 0.25 m cell further
+  outside its seats than that of the intact member. It then transmits no
+  load, so the edge of a capital does not tip under a span that is leaving
+  it. The [check](../demo/tools/balance_check.gd) covers beams, spans,
+  pieces built out of a wall and an end let into the ground.
 - The [section calculation](../voxel-core/src/destruction/load.rs)
   caches six double-precision moments per original height on first
   demand, 48 bytes per row. Subsequent queries adjust the original

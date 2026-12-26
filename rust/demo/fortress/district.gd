@@ -61,6 +61,8 @@ var _overloads := {}
 var _waiting_slots := 0
 ## The field and the joints each piece was last searched for loose parts with.
 var _settled := {}
+# The contacts nothing was found out of balance at.
+var _balanced_at: RefCounted
 var _ratios := {}
 var _load: Array[String] = []
 var _restoring := false
@@ -716,7 +718,7 @@ func _plan_handoff() -> void:
 		return
 	if _pending.is_empty():
 		_forget_plan()
-		if _drop_loose():
+		if _drop_loose() or _drop_tipping():
 			return
 		if cascading:
 			_assess_loads()
@@ -826,6 +828,55 @@ func _drop_loose() -> bool:
 			dropped = true
 		_settled[id] = state
 	return dropped
+
+
+# A part can keep a joint and still have nothing under its weight: half of a
+# beam, or a span without one of its piers. Whole pieces go with all that
+# rests on them, through the same wave as after a cut.
+func _drop_tipping() -> bool:
+	if _edited.is_empty() or _balanced_at == _graph.contact_revision():
+		return false
+	# Try once for each state of the contacts. A release that comes through
+	# changes them, and one that fails must not come back on every tick.
+	_balanced_at = _graph.contact_revision()
+	var tipping: Dictionary = _graph.tipping(debris.density)
+	var room := debris.available_count()
+	var whole: Array[String] = []
+	var dropped := false
+	for id: String in tipping:
+		var part := actor(id)
+		if tipping[id].is_empty():
+			whole.append(id)
+		elif room < part.max_fragments:
+			_balanced_at = null
+			_waiting_slots = maxi(_waiting_slots, part.max_fragments)
+		elif part.release_loose(_generation, tipping[id]):
+			room -= part.max_fragments
+			dropped = true
+	if dropped:
+		return true
+	var going: Array[String] = []
+	for id in whole:
+		var one: Array[String] = [id]
+		if _slots_for(going + one) <= room:
+			going.append(id)
+			continue
+		# More than the pool holds at all would never fit. It stays.
+		var needed := _slots_for(one)
+		if needed <= debris.max_bodies:
+			_balanced_at = null
+			_waiting_slots = maxi(_waiting_slots, needed)
+	_graph.let_go(going)
+	_recheck = not going.is_empty()
+	return _recheck
+
+
+func _slots_for(pieces: Array[String]) -> int:
+	var needed := 0
+	for group: Array in _graph.let_go(pieces):
+		for id: String in group:
+			needed += actor(id).max_fragments if _edited.has(id) else 1
+	return needed
 
 
 # Recompute the contact resultants once per settled wave. Carry a bounded
@@ -1051,6 +1102,7 @@ func restore(saved: Dictionary) -> bool:
 	_overloads.clear()
 	_ratios.clear()
 	_settled.clear()
+	_balanced_at = null
 	_waiting_slots = 0
 	_stats.crushed = 0
 	_restore_bodies = bodies.duplicate(true)

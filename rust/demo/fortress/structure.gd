@@ -41,6 +41,15 @@ var _cold := {}
 var _sources := {}
 var _footprint := {}
 var _states := {}
+# How far the weight of each piece may lie beside its joints, in metres: a cell
+# further than as built.
+var _built := PackedFloat32Array()
+# The part of a piece that is let into the ground. It has no need to balance.
+var _banks := {}
+var _parts := {}
+var _balance := {}
+# Pieces out of balance, for the revision they were found at.
+var _let_go := {}
 var _preview: Preview
 # Object identity scopes pending work to this instance and publication.
 # Rebuilding the same links on load must still invalidate old commands.
@@ -96,6 +105,7 @@ func build(pieces: Dictionary, substrates: Dictionary = {}) -> void:
 	_cold.clear()
 	_sources.clear()
 	_footprint.clear()
+	_banks.clear()
 	for key in pieces:
 		_index[key] = ids.size()
 		ids.append(key)
@@ -107,6 +117,8 @@ func build(pieces: Dictionary, substrates: Dictionary = {}) -> void:
 		var pose := part.global_transform * Transform3D(Basis.from_scale(Vector3.ONE / scale), Vector3.ZERO)
 		_cold[key] = [RivenVolume.contact_source(part.mesh, scale, CONTACT_PITCH), pose, material, part.global_transform * part.get_aabb().get_center()]
 		_sources[key] = [part.mesh.get_instance_id(), scale]
+		if part.has_meta("bank"):
+			_banks[key] = Transform3D(Basis.from_scale(scale), Vector3.ZERO) * (part.get_meta("bank") as AABB)
 		var invalidate := _mesh_changed.bind(key, part.mesh.get_instance_id())
 		if not part.mesh.changed.is_connected(invalidate):
 			part.mesh.changed.connect(invalidate, CONNECT_ONE_SHOT)
@@ -134,6 +146,15 @@ func build(pieces: Dictionary, substrates: Dictionary = {}) -> void:
 	for edge in _links:
 		_measure(edge)
 		edge.original = edge.patches
+	_parts.clear()
+	_balance.clear()
+	_let_go.clear()
+	_built.resize(ids.size())
+	_built.fill(INF)
+	_built = _balanced(1.0).out
+	for i in _built.size():
+		_built[i] = INF if foundations.has(i) else maxf(_built[i], 0.0) + CONTACT_PITCH
+	_balance.clear()
 
 
 func clear() -> void:
@@ -141,6 +162,7 @@ func clear() -> void:
 	_revision = RefCounted.new()
 	_relative_masses = _original.duplicate()
 	_removed.clear()
+	_parts.clear()
 	_states = _cold.duplicate()
 	for edge in _links:
 		edge.patches = edge.original
@@ -213,6 +235,8 @@ func seats(id: String) -> Array[AABB]:
 		if edge.to == _index[id]:
 			for patch: Dictionary in edge.patches:
 				result.append(to_local * patch.bounds.grow(CONTACT_PITCH))
+	if not result.is_empty() and _banks.has(id):
+		result.append(_banks[id])
 	return result
 
 
@@ -308,7 +332,8 @@ func stage_preview(changes: Dictionary, budget_us: int, expected: RefCounted = n
 		_preview.link_cursor += 1
 		if budget_us > 0 and Time.get_ticks_usec() - start >= budget_us:
 			return false
-	var links := _surviving_links_for(_preview.masses, _preview.patches)
+	var links := _surviving_links_for(_preview.masses, _preview.patches,
+		_let_go.get("ids", {}) if changes.is_empty() and _let_go.get("revision") == _revision else {})
 	var change := RivenVolume.contact_waves(ids.size(), foundations,
 		_surviving_links(), _removed_indices(_removed), links, _removed_indices(_preview.removed))
 	if change.is_empty():
@@ -361,10 +386,12 @@ func commit_preview(changes: Dictionary) -> bool:
 	return true
 
 
-func _surviving_links_for(masses: PackedFloat32Array, patches: Dictionary) -> PackedInt32Array:
+func _surviving_links_for(masses: PackedFloat32Array, patches: Dictionary, let_go := {}) -> PackedInt32Array:
 	var links := PackedInt32Array()
 	for i in _links.size():
 		var edge := _links[i]
+		if let_go.has(ids[edge.to]):
+			continue
 		if not patches.get(i, edge.patches).is_empty() and masses[edge.from] > 0 and masses[edge.to] > 0:
 			links.append(edge.from)
 			links.append(edge.to)
@@ -375,26 +402,170 @@ func _surviving_links() -> PackedInt32Array:
 	return _surviving_links_for(_relative_masses, {})
 
 
-# Only committed contacts enter the gravity solve. Each patch can carry
-# compressive load at its centroid. A void or an unloaded piece carries none.
-func reactions(density: float) -> Dictionary:
+# The parts of a cut piece that rest on a joint each, largest first, with the
+# patches they touch in the order of its links. What rests on none goes with
+# the largest. Empty for a piece that was not cut.
+func _bodies(id: String) -> Dictionary:
+	var state: Array = _states[id]
+	if is_same(state, _cold[id]) or _removed.has(id) or foundations.has(_index[id]):
+		return {}
+	var to_local := (state[1] as Transform3D).affine_inverse()
+	var boxes: Array[AABB] = []
+	var under := PackedByteArray()
+	for link in _by_piece.get(id, []):
+		for patch: Dictionary in _links[link].patches:
+			boxes.append(to_local * patch.bounds.grow(CONTACT_PITCH))
+			under.append(int(_links[link].to == _index[id]))
+	if _banks.has(id):
+		boxes.append(_banks[id])
+		under.append(1)
+	var known: Array = _parts.get(id, [])
+	if not known.is_empty() and is_same(known[0], state) and known[1] == boxes:
+		return known[2]
+	var bodies: Array[Dictionary] = []
+	var rest := Vector4.ZERO
+	var cells: Array[AABB] = []
+	for part: Dictionary in state[0].parts(state[2], boxes):
+		var c: Vector3 = state[1] * Vector3(part.mass.x, part.mass.y, part.mass.z)
+		part.mass = Vector4(c.x * part.mass.w, c.y * part.mass.w, c.z * part.mass.w, part.mass.w)
+		if part.detail:
+			cells.append(part.cell)
+		if part.detail or not Array(part.seats).any(func(n): return under[n]):
+			rest += part.mass
+		else:
+			part.banked = _banks.has(id) and part.seats.has(boxes.size() - 1)
+			bodies.append(part)
+	var result := {}
+	if not bodies.is_empty():
+		bodies.sort_custom(func(a, b): return a.samples > b.samples)
+		bodies[0].mass += rest
+		var owner := PackedInt32Array()
+		owner.resize(boxes.size())
+		for i in range(bodies.size() - 1, -1, -1):
+			for n in bodies[i].seats:
+				owner[n] = i
+		result = {"bodies": bodies, "owner": owner, "details": cells}
+	_parts[id] = [state, boxes, result]
+	return result
+
+
+# One gravity solve for each revision. Only committed contacts enter it. Each
+# patch can carry compressive load at its centroid. A void or an unloaded piece
+# carries none. Parts of a cut piece that stand apart are members of their own.
+func _balanced(density: float) -> Dictionary:
+	if _balance.get("revision") == _revision and _balance.density == density:
+		return _balance
 	var members := PackedVector4Array()
+	var piece := PackedInt32Array()
+	var limits := PackedFloat32Array()
 	for i in ids.size():
 		var p: Vector3 = _states[ids[i]][3]
 		members.append(Vector4(p.x, p.y, p.z, _relative_masses[i] * density))
+		piece.append(i)
+		limits.append(INF if _banks.has(ids[i]) else _built[i])
+	var nodes := {}
+	for id in ids:
+		var split := _bodies(id)
+		if split.is_empty():
+			continue
+		var limit := _built[_index[id]]
+		limits[_index[id]] = INF if split.bodies[0].banked else limit
+		if split.bodies.size() < 2:
+			continue
+		var own := PackedInt32Array()
+		for body: Dictionary in split.bodies:
+			var m: Vector4 = body.mass
+			var member := Vector4(m.x / m.w, m.y / m.w, m.z / m.w, m.w * density)
+			if own.is_empty():
+				own.append(_index[id])
+				members[_index[id]] = member
+			else:
+				own.append(members.size())
+				members.append(member)
+				piece.append(_index[id])
+				limits.append(INF if body.banked else limit)
+		var at := 0
+		for link in _by_piece[id]:
+			for n in _links[link].patches.size():
+				nodes[Vector3i(link, n, int(_links[link].to == _index[id]))] = own[split.owner[at]]
+				at += 1
 	var pairs := PackedInt32Array()
 	var patches := PackedVector4Array()
-	for edge in _links:
-		for patch: Dictionary in edge.patches:
+	var corners := PackedVector3Array()
+	for link in _links.size():
+		var edge := _links[link]
+		for n in edge.patches.size():
+			var patch: Dictionary = edge.patches[n]
 			var p: Vector3 = patch.centroid
-			pairs.append(edge.from)
-			pairs.append(edge.to)
+			var box: AABB = patch.bounds.grow(0.5 * CONTACT_PITCH)
+			pairs.append(edge.from if nodes.is_empty() else nodes.get(Vector3i(link, n, 0), edge.from))
+			pairs.append(edge.to if nodes.is_empty() else nodes.get(Vector3i(link, n, 1), edge.to))
 			patches.append(Vector4(p.x, p.y, p.z, patch.area))
-	var loads := RivenVolume.bearing_reactions(members, pairs, patches)
+			corners.append(box.position)
+			corners.append(box.end)
+	_balance = {"revision": _revision, "density": density, "piece": piece, "limits": limits,
+		"loads": RivenVolume.bearing_reactions(members, pairs, patches),
+		"out": RivenVolume.overhangs(members, pairs, patches, corners, limits)}
+	return _balance
+
+
+## The load each piece carries besides its own weight, and where it acts.
+func reactions(density: float) -> Dictionary:
+	var solved := _balanced(density)
+	var loads: PackedVector4Array = solved.loads
 	var result := {}
-	for i in loads.size():
-		result[ids[i]] = loads[i]
+	for n in loads.size():
+		var id := ids[solved.piece[n]]
+		var load := loads[n]
+		if n >= ids.size() and load.w > 0.0:
+			var other: Vector4 = result[id]
+			var kg := load.w + other.w
+			load = Vector4((load.x * load.w + other.x * other.w) / kg, (load.y * load.w + other.y * other.w) / kg,
+				(load.z * load.w + other.z * other.w) / kg, kg)
+		elif n >= ids.size():
+			continue
+		result[id] = load
 	return result
+
+
+## Pieces whose weight, with all they carry, lies more than a cell further
+## beside their joints than they were built with. Each gives a box in every
+## part that still stands, or none where all of it goes.
+func tipping(density: float) -> Dictionary:
+	var solved := _balanced(density)
+	var out: PackedFloat32Array = solved.out
+	var fallen := {}
+	for n in out.size():
+		var i: int = solved.piece[n]
+		if out[n] > solved.limits[n] and not _removed.has(ids[i]):
+			fallen.get_or_add(ids[i], PackedInt32Array()).append(n)
+	var result := {}
+	for id: String in fallen:
+		var hold: Array[AABB] = []
+		var split := _bodies(id)
+		var count: int = split.bodies.size() if split else 1
+		if fallen[id].size() < count:
+			var n := ids.size()
+			for i in count:
+				# The first body keeps the place of the piece.
+				var node: int = _index[id] if i == 0 else solved.piece.find(_index[id], n)
+				n = maxi(n, node + 1)
+				if not fallen[id].has(node):
+					hold.append(split.bodies[i].cell)
+			hold.append_array(split.details)
+		result[id] = hold
+	return result
+
+
+## Take the joints from under these pieces for the next preview, which then
+## gives them with all that rests on them alone. A changed contact ends it.
+func let_go(pieces: Array[String]) -> Array:
+	var gone := {}
+	for id in pieces:
+		gone[id] = true
+	_let_go = {"revision": _revision, "ids": gone}
+	var links := _surviving_links_for(_relative_masses, {}, gone)
+	return _groups_from(_relative_masses, _removed, links, _waves_for(links, _removed))
 
 
 ## Snapshot two individual seats and the weight carried by this span.

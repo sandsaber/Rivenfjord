@@ -209,7 +209,8 @@ func _independent() -> void:
 	_check(published.Pier1 == published.Pier2 and published.Pier1 == published.Span1,
 		"shared span activated on separate ticks")
 	_check(published[BASE] == published[TOP], "split the tower across physics ticks")
-	_check(district.stats().handoff.commits - before == 2 and published[BASE] != published.Pier1,
+	# Span2 then lies on one pier alone and follows with a third.
+	_check(district.stats().handoff.commits - before == 3 and published[BASE] != published.Pier1,
 		"unrelated structures blocked each other")
 	_check(not district.snapshot().is_empty(), "a complete world must be saveable")
 	print("INDEPENDENT tower_tick=", published[BASE], " bridge_tick=", published.Pier1)
