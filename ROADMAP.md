@@ -56,6 +56,9 @@ Rust application.
 [F2](research/f2-castle/README.md) verifies live castle saves with
 the same replay check. The journal preserves the order of wall cuts
 even when the server restarts before their scheduled tick.
+[F3](research/f3-recovery/README.md) measures both slots over 23,400
+ticks. Rebuilding an active solver from an intermediate save lost
+agreement. One continuous replay through both slots passed the comparison.
 Bindings come later.
 Public release remains on hold.
 
@@ -450,7 +453,7 @@ findings](research/c5-combined/findings.md) for the limits of shared tracking.
 [C6](research/c6-rollout/README.md) enables bounded anchor repair on
 repeated queries and skips diagnostic work during normal mine ticks.
 The [register](research/ADOPTION.md) identifies which callers use each result.
-The [next proposed check](research/PLAN.md#next-goal) measures how recovery time grows during longer sessions.
+The [next proposed check](research/PLAN.md#next-goal) tests shared replay with live clients and damaged slots.
 
 <a id="r9--canonical-api-compatibility"></a>
 

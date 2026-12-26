@@ -62,8 +62,8 @@ If neither slot validates, the process exits before opening a listener.
 
 Replay work grows with elapsed time. The ordinary session ends at 780
 ticks and interactive play at 23,400. The comparison above covers the
-ordinary session. A shorter replay needs a proven safe starting point
-that preserves active contact history.
+ordinary session. [F3](../f3-recovery/README.md) measures the interactive
+limit and checks intermediate saves with active and sleeping bodies.
 
 ## Reproduce
 

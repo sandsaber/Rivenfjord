@@ -67,6 +67,14 @@ Use `recover-world DIRECTORY PORT` to resume. The
 [crash comparison](../../research/f2-castle/README.md) includes setup,
 rollbacks and the limits of the command journal.
 
+For [long-session timings](../../research/f3-recovery/README.md), read
+`read_us` and `setup_us` from each `VERIFIED` line and `step_us` and
+`verify_us` from the corresponding `REPLAY` line. The `RESTORE` line
+reports the total loader time in milliseconds. Use `probe-replay DIRECTORY
+shared` to check both slots in one pass or `probe-replay DIRECTORY cold`
+to try starting from the older snapshot. These diagnostics need both slots
+and never publish results. A failed trial exits with a nonzero status.
+
 ## Protocol and limits
 
 The [server](../voxel-jolt/src/bin/castle_server/live.rs) accepts up to

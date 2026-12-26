@@ -9,6 +9,10 @@ presents selected scenes. Its edited reel illustrates game behaviour.
 Use the separate [timing samples](c6-rollout/measurements.csv) for
 performance comparisons.
 
+[F3](f3-recovery/README.md) measures the time to the first recovered
+frame after up to 390 seconds of play. It compares two full replays,
+an intermediate restart and one continuous replay through both slots.
+
 [F2](f2-castle/README.md) compares a continuous room collapse with
 two server restarts. It also removes a pending wall cut to test fallback.
 

@@ -28,11 +28,11 @@ def wait_log(process, path, pattern, seconds=15):
 
 
 @contextmanager
-def serve(path, *args, port=0, executable=SERVER):
+def serve(path, *args, port=0, executable=SERVER, ready_timeout=15):
     with path.open("x") as log, subprocess.Popen([executable, *args, str(port)], cwd=path.parent,
             stdout=log, stderr=subprocess.STDOUT) as proc:
         try:
-            ready = wait_log(proc, path, r"LISTENING port=(\d+) epoch=(\d+)")
+            ready = wait_log(proc, path, r"LISTENING port=(\d+) epoch=(\d+)", ready_timeout)
             yield proc, int(ready[1]), int(ready[2])
         finally:
             if proc.poll() is None:

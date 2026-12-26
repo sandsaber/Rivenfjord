@@ -12,6 +12,7 @@ and [engine status](../../doc/source/status.md) for compatibility.
 | --- | --- | --- |
 | Edit and reopen a world in Rust | [Independent client](../standalone-world/src/main.rs) | [API audit and collision checks](../../research/f1-api/README.md) |
 | Recover a pending wall cut | [Castle save files](LIVE_CASTLE.md#compact-saves-and-replay) | [Two crashes and slot fallback](../../research/f2-castle/README.md) |
+| Measure long castle restarts | [Recovery driver](../scripts/physics/measure_castle_recovery.py) | [Intermediate saves and shared replay](../../research/f3-recovery/README.md) |
 | Recover a falling bridge | [Jolt checkpoint API](../voxel-jolt/src/checkpoint.rs) | [Server restart and three clients](../../research/e5-rejoin/README.md) |
 | Move a cart over a damaged arch | [Span reactions](../voxel-core/src/destruction/stress.rs) | [Bridge loads and recovery](../../research/e4-bridge/README.md) |
 | Change bearings on Raven tower | [Castle contacts](../voxel-core/src/destruction/support/contacts.rs) | [Full and local measurements](../../research/e3-contacts/README.md) |

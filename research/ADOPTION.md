@@ -123,6 +123,7 @@ transfers. The [plan](PLAN.md) tracks experiments still worth running.
 | [E5](e5-rejoin/README.md) | Default | [Verified replay](../rust/voxel-jolt/src/checkpoint.rs) guards the bridge, Underflow and Rift replay paths. F2 extends the check to live castle slots. |
 | [F1](f1-api/README.md) | Default | [Core manifest](../rust/voxel-core/Cargo.toml) selects the same noise kernel outside the workspace. The independent Rust client checks mesh, collision and persistence. |
 | [F2](f2-castle/README.md) | Default | New [castle worlds](../rust/voxel-jolt/src/bin/castle_server/world.rs) verify each slot from its initial state and command journal. Existing worlds retain direct loading. |
+| [F3](f3-recovery/README.md) | Trial | [Castle recovery probes](../rust/scripts/physics/measure_castle_recovery.py) compare intermediate starts with a single replay through both checkpoints. Keep F2 for live sessions until shared replay also handles damaged slots and rejoins. |
 
 ## Keeping the register current
 

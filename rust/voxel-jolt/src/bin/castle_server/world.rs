@@ -472,11 +472,31 @@ impl World {
     }
 
     fn read(directory: &Path, slot: usize) -> Result<Loaded> {
-        let (target, mut data, initial) = Self::read_checkpoint(directory, slot)?;
+        let start = Instant::now();
+        let (target, data, initial) = Self::read_checkpoint(directory, slot)?;
+        let read = start.elapsed();
         let Some(initial) = initial else {
             // Pre-F2 worlds lack the inputs needed to recover contacts.
             return Self::decode(target, data);
         };
+        let (server, world, setup) = Self::verified(directory, target, data, initial)?;
+        println!(
+            "VERIFIED slot={slot} tick={} commands={} read_us={} setup_us={}",
+            server.tick(),
+            world.data.commands.as_ref().map_or(0, Vec::len),
+            read.as_micros(),
+            setup.as_micros()
+        );
+        Ok((server, world.data, world.room, world.town))
+    }
+
+    fn verified(
+        directory: &Path,
+        target: Checkpoint,
+        mut data: Metadata,
+        initial: Checkpoint,
+    ) -> Result<(Server, Self, Duration)> {
+        let start = Instant::now();
         let mut seed: Metadata = serde_json::from_value(initial.district().clone())?;
         if seed.commands.as_deref().is_none_or(|v| !v.is_empty())
             || !seed.visual.is_empty()
@@ -491,17 +511,13 @@ impl World {
         let mut world = Self::loaded(directory, seed, room, town, server.terrain_epoch())?;
         let visual = std::mem::take(&mut world.data.visual);
         let commands = data.commands.take().ok_or("missing castle journal")?;
+        let setup = start.elapsed();
         let (server, mut world) = live::replay(server, world, &target, data.tick, &commands)?;
         world.data.visual = visual;
         world.data.tick = data.tick;
         world.data.owners = data.owners;
         world.data.revision = data.revision;
-        println!(
-            "VERIFIED slot={slot} tick={} commands={}",
-            data.tick,
-            commands.len()
-        );
-        Ok((server, world.data, world.room, world.town))
+        Ok((server, world, setup))
     }
 
     fn decode(checkpoint: Checkpoint, mut data: Metadata) -> Result<Loaded> {
@@ -580,6 +596,58 @@ impl World {
             terrain_epoch,
             writer: None,
         })
+    }
+
+    /// Compare a cold intermediate checkpoint with a single warm replay
+    /// through both slots. Neither trial can serve clients or repair files.
+    pub fn probe_replay(directory: &Path, shared: bool) -> Result<()> {
+        let start = Instant::now();
+        let mut a = Self::read_checkpoint(directory, 0)?;
+        let mut b = Self::read_checkpoint(directory, 1)?;
+        if a.1.tick > b.1.tick {
+            std::mem::swap(&mut a, &mut b);
+        }
+        let (prior, early, Some(origin)) = a else {
+            return Err("missing replay origin".into());
+        };
+        let (target, late, Some(other)) = b else {
+            return Err("missing replay origin".into());
+        };
+        if early.tick >= late.tick
+            || early.world != late.world
+            || early.format != late.format
+            || early.terrain_crc != late.terrain_crc
+            || early.visual_crc != late.visual_crc
+            || !early.same_history(&late)
+            || serde_json::to_vec(&origin)? != serde_json::to_vec(&other)?
+        {
+            return Err("expected two related replay slots".into());
+        }
+        drop(other);
+        let from = early.tick;
+        let offset = early.commands.as_ref().ok_or("missing history")?.len();
+        let commands = late.commands.as_ref().ok_or("missing journal")?;
+        let read = start.elapsed();
+        let (server, mut world) = if shared {
+            let (server, world, _) = Self::verified(directory, prior, early, origin)?;
+            (server, world)
+        } else {
+            let (server, seed, room, town) = Self::decode(prior, early)?;
+            let world = Self::loaded(directory, seed, room, town, server.terrain_epoch())?;
+            (server, world)
+        };
+        world.data.visual.clear();
+        let resume = start.elapsed() - read;
+        let result = live::replay(server, world, &target, late.tick, &commands[offset..]);
+        println!(
+            "PROBE from={from} tick={} read_us={} resume_us={} total_us={} matched={}",
+            late.tick,
+            read.as_micros(),
+            resume.as_micros(),
+            start.elapsed().as_micros(),
+            result.is_ok()
+        );
+        result.map(|_| ())
     }
 
     pub fn recover(directory: &Path) -> Result<(Server, Self)> {
@@ -833,6 +901,42 @@ mod tests {
         world.save(&fallback, 0, &owners, true)?;
         world.finish()?;
         assert_eq!(World::recover(&directory)?.0.tick(), 3);
+        Ok(())
+    }
+
+    #[test]
+    fn replay_probe_checks_both_slot_orders_without_repairing_corruption() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("probe");
+        let (mut server, visual) = fixture()?;
+        let mut world = World::create(&path, &server, visual)?;
+        world.enable_replay();
+        world.prepare(&server)?;
+        let owners = world.owners();
+        for tick in 1..=3 {
+            server.step()?;
+            world.save(&server, 0, &owners, true)?;
+            if tick >= 2 {
+                World::probe_replay(&path, true)?;
+                World::probe_replay(&path, false)?;
+            }
+        }
+        world.finish()?;
+        let slot = path.join(SLOTS[0]);
+        let target = Checkpoint::read(&slot)?;
+        assert!(server.push_host(Key {
+            id: 1,
+            generation: 1
+        })?);
+        server
+            .capture_dynamic()?
+            .publish(&slot, target.district().clone())?;
+        let before = std::fs::read(&slot)?;
+        for shared in [true, false] {
+            assert!(World::probe_replay(&path, shared).is_err());
+            assert_eq!(std::fs::read(&slot)?, before);
+        }
+        assert_eq!(World::recover(&path)?.0.tick(), 2);
         Ok(())
     }
 

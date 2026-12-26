@@ -1083,12 +1083,18 @@ pub(super) fn replay(
         city.set_replaying(true);
     }
     let base = Session::new(server, Some(world), mode, 0, 0)?;
-    if commands.last().is_some_and(|c| c.tick >= tick)
+    if tick > mode.end_tick()
+        || commands
+            .first()
+            .is_some_and(|c| c.tick < base.server.tick())
+        || commands.last().is_some_and(|c| c.tick >= tick)
         || commands.windows(2).any(|c| c[0].tick > c[1].tick)
     {
         return Err("unordered or unconsumed castle commands".into());
     }
     let mut inputs = commands.iter().peekable();
+    let start = Instant::now();
+    let mut stepped = Duration::ZERO;
     let mut session = checkpoint.replay_verified(
         base,
         tick,
@@ -1105,6 +1111,7 @@ pub(super) fn replay(
             Ok(())
         },
         |s| {
+            stepped = start.elapsed();
             s.world.as_ref().ok_or("lost castle world")?.payload(
                 s.server.tick(),
                 s.revision,
@@ -1112,6 +1119,11 @@ pub(super) fn replay(
             )
         },
     )?;
+    println!(
+        "REPLAY tick={tick} step_us={} verify_us={}",
+        stepped.as_micros(),
+        (start.elapsed() - stepped).as_micros()
+    );
     let mut world = session.world.take().ok_or("lost replayed castle")?;
     if let Some(city) = &mut world.town {
         city.set_replaying(false);

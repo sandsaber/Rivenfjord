@@ -56,6 +56,12 @@ was falling. The clients received the same 261 decoded frames as in the
 uninterrupted run. Removing the future cut from one journal made the
 server reject that slot. Worlds created before F2 load directly.
 
+The [long-session test](https://github.com/sandsaber/Rivenfjord/blob/master/research/f3-recovery/README.md)
+measures the first frame after a fresh server launch. Allow extra time
+for process supervision and client retries. The Godot castle client
+starts a four-second timer on connection loss and clears it when a
+snapshot arrives. A listening socket alone cannot satisfy that deadline.
+
 ## Mine contact recovery
 
 The [mine server experiment](https://github.com/sandsaber/Rivenfjord/blob/master/research/mine-rejoin/README.md)

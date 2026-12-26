@@ -46,8 +46,10 @@ resume. [F1](../../research/f1-api/README.md) checks the public Rust
 API and pairs compact castle slots for replay.
 [F2](../../research/f2-castle/README.md) records accepted commands in
 each new castle world. The server verifies both slots before admitting
-clients. The [next proposed check](../../research/PLAN.md#next-goal)
-measures recovery time during longer sessions.
+clients. [F3](../../research/f3-recovery/README.md) measured the cost
+of that policy and tested two ways to reduce it. The
+[next proposed check](../../research/PLAN.md#next-goal) covers shared
+replay and fallback during a live reconnect.
 
 ### Completed work and open questions
 
