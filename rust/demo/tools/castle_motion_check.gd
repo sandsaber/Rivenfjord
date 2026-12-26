@@ -20,6 +20,8 @@ const TIMEOUT_MSEC := 30_000
 const FIRST_LIMIT := 0.10
 const UPWARD_LIMIT := 0.10
 const RISE_LIMIT := 0.25
+## A toppling tower carried a bunk up by 0.99 m at most in 40 runs.
+const CARRY_LIMIT := 1.5
 const GRAVITY := 9.8
 const MIN_FALL := 0.25
 const ESCAPE_DEPTH := 5.0
@@ -325,8 +327,8 @@ func _omit_static_collider() -> void:
 ## A member of a toppling host rises while the rest of the host falls, and a
 ## toppling tower carries a bunk up at walking pace. Neither is a push. A push
 ## gives the centre of mass of a host the upward speed that throws it so high.
-## Pieces that tumble down the hill bounce by a metre and more, so a push
-## below the starting height is not told from a bounce.
+## Two faults pass: a slow push below CARRY_LIMIT, and a push on a piece that
+## already fell, which looks like a bounce on the hill.
 func _sample_hosts() -> void:
 	for body in district.debris.members():
 		if not is_instance_valid(body) or not _live.has(body.get_instance_id()):
@@ -339,7 +341,8 @@ func _sample_hosts() -> void:
 		if not _hosts.has(id) or _hosts[id].mass != host.mass:
 			_hosts[id] = {"mass": host.mass, "source": body.source_id, "start": center.y + throw, "throw": 0.0}
 		_hosts[id].throw = maxf(_hosts[id].throw, throw)
-		var lift := minf(center.y - _hosts[id].start, _hosts[id].throw)
+		var rise: float = center.y - _hosts[id].start
+		var lift: float = rise if rise > CARRY_LIMIT else minf(rise, _hosts[id].throw)
 		if lift > float(_lifts.get(_hosts[id].source, 0.0)):
 			_lifts[_hosts[id].source] = lift
 
@@ -620,7 +623,7 @@ func _report(supports: Array, mode: String, cascade: bool) -> void:
 		_check(record.pushed <= UPWARD_LIMIT, "%s was pushed up %.4f m in a tick, beyond its own travel > %.2f m" % [
 			source, record.pushed, UPWARD_LIMIT])
 	for source in _lifts:
-		_check(_lifts[source] <= RISE_LIMIT, "the host of %s was thrown %.4f m up > %.2f m" % [
+		_check(_lifts[source] <= RISE_LIMIT, "the host of %s was pushed %.4f m up > %.2f m" % [
 			source, _lifts[source], RISE_LIMIT])
 	var stats: Dictionary = district.stats()
 	_summary = {"tick": _tick, "bodies": _tracks.size(), "gravity": gravity, "falling": falling,
