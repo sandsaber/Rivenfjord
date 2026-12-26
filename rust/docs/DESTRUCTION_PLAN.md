@@ -43,9 +43,11 @@ loads the two seats of a damaged arch.
 [E5](../../research/e5-rejoin/README.md) moves all 19 bodies to a
 single Jolt server. The replacement verifies a replay before the clients
 resume. [F1](../../research/f1-api/README.md) checks the public Rust
-API and pairs compact castle slots for replay. The
-[next proposed check](../../research/PLAN.md#next-goal) records accepted
-commands in the live castle before enabling replay on player sessions.
+API and pairs compact castle slots for replay.
+[F2](../../research/f2-castle/README.md) records accepted commands in
+each new castle world. The server verifies both slots before admitting
+clients. The [next proposed check](../../research/PLAN.md#next-goal)
+measures recovery time during longer sessions.
 
 ### Completed work and open questions
 

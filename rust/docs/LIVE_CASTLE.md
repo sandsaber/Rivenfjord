@@ -44,13 +44,28 @@ gameplay speed. All transfers used loopback and ADB reverse.
 
 ## Compact saves and replay
 
-[Castle slot loading](../voxel-jolt/src/bin/castle_server/world.rs)
-pairs a compact checkpoint with the same slot's immutable terrain and
-art through `Checkpoint::with_static`. This lets the
-[shared verifier](../voxel-jolt/src/checkpoint.rs) compare the complete
-checkpoint against an independently replayed session. The live loader
-still uses the two-slot fallback. The [audit](../../research/f1-api/README.md)
-covers the scripted test and what is missing for live replay.
+Keep the entire save directory. New persistent sessions pair `a.rvj`
+with `a.static.rvj` and `b.rvj` with `b.static.rvj`. Each static file
+stores the initial bodies, terrain, art and game settings. Each dynamic
+file stores a complete snapshot and an ordered command journal.
+The first save follows tick 1. A split, pane hit, wall request or deck
+request forces a commit on the next step before publishing its result.
+A request can still be lost before that commit.
+
+The [loader](../voxel-jolt/src/bin/castle_server/world.rs) checks each
+slot with the [E5 verifier](../voxel-jolt/src/checkpoint.rs). It selects
+the newest verified solver, preserving its live contacts. An invalid
+slot can roll the session back to the other tick. Conflicting histories
+or two bad slots stop startup. Older worlds without a replay base or
+journal retain direct recovery. Use the same build for replay and keep
+a backup before switching versions. Older readers reject the new fields.
+
+Run `voxel-jolt/target/release/castle_server inspect-world DIRECTORY`
+from `rust/` to check a save without starting a listener. Look for
+`VERIFIED` per replayed slot and `RESTORE` for the selected tick.
+Use `recover-world DIRECTORY PORT` to resume. The
+[crash comparison](../../research/f2-castle/README.md) includes setup,
+rollbacks and the limits of the command journal.
 
 ## Protocol and limits
 

@@ -52,8 +52,10 @@ on a replacement Jolt server. The bridge, mine and Rift use one replay
 check before accepting new clients.
 [F1](research/f1-api/README.md) verifies region loading, a seam edit,
 visual meshes, collision triangles and persistence in an independent
-Rust application. Compact castle slots now support replay comparisons
-when the caller supplies the input history.
+Rust application.
+[F2](research/f2-castle/README.md) verifies live castle saves with
+the same replay check. The journal preserves the order of wall cuts
+even when the server restarts before their scheduled tick.
 Bindings come later.
 Public release remains on hold.
 
@@ -448,7 +450,7 @@ findings](research/c5-combined/findings.md) for the limits of shared tracking.
 [C6](research/c6-rollout/README.md) enables bounded anchor repair on
 repeated queries and skips diagnostic work during normal mine ticks.
 The [register](research/ADOPTION.md) identifies which callers use each result.
-The [next proposed step](research/PLAN.md#next-goal) records accepted castle commands for verified recovery.
+The [next proposed check](research/PLAN.md#next-goal) measures how recovery time grows during longer sessions.
 
 <a id="r9--canonical-api-compatibility"></a>
 

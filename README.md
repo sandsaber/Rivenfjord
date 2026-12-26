@@ -50,6 +50,9 @@ The [bridge crossing](research/e4-bridge/README.md) shows why the
 same damaged span can carry a 5 t cart and collapse under 10 t.
 In the [server restart test](research/e5-rejoin/README.md), three clients
 rejoin a new Jolt process while the bridge is falling.
+The [castle test](research/f2-castle/README.md) restarts twice, once
+before the last wall gives way and again during the fall. All 261 frames
+matched the uninterrupted run.
 
 ## Run the demos
 

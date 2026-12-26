@@ -359,8 +359,26 @@ impl Mode {
     }
 }
 
+// Only validated simulation inputs belong in a save. Socket identities,
+// epochs and command sequence numbers expire with the connection.
+#[derive(Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Accepted {
+    pub(super) tick: u64,
+    action: Action,
+}
+
+#[derive(Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+enum Action {
+    Split { host: Key, member: u64 },
+    Wall { lot: usize, wall: u8, at: u64 },
+    Deck { lot: usize, side: u8, at: u64 },
+    Pierce { target: usize },
+}
+
 struct Cut {
-    peer: u64,
+    peer: Option<u64>,
     host: Key,
     member: u64,
 }
@@ -388,6 +406,154 @@ struct Session {
 }
 
 impl Session {
+    fn new(
+        server: Server,
+        world: Option<World>,
+        mode: Mode,
+        visual_crc: u32,
+        epoch: u64,
+    ) -> Result<Self> {
+        let start_tick = server.tick();
+        let owners = match &world {
+            Some(store) => store.owners(),
+            None => ownership(&server)?,
+        };
+        let owners_crc = crc32c(&serde_json::to_vec(&owners)?);
+        Ok(Self {
+            revision: world.as_ref().map_or(0, World::revision),
+            world,
+            restored_at: start_tick,
+            waiting_since: None,
+            server,
+            peers: Vec::new(),
+            epoch,
+            visual_crc,
+            mode,
+            owners_crc,
+            cuts: Vec::new(),
+            hits: [false; 2],
+            structure_dirty: false,
+            owners,
+            clock: None,
+            pushed: false,
+            pending_push: None,
+            joins: 0,
+            acks: 0,
+        })
+    }
+
+    fn queue(&mut self, peer: Option<u64>, action: Action) -> bool {
+        let tick = self.server.tick();
+        let end = self.mode.end_tick();
+        if tick >= end {
+            return false;
+        }
+        match action {
+            Action::Split { host, member } => {
+                if self.cuts.iter().any(|c| c.host == host)
+                    || !self.owners.iter().any(|o| {
+                        o.key == host
+                            && o.members.len() > 1
+                            && o.members.iter().any(|m| m.id == member)
+                    })
+                {
+                    return false;
+                }
+                self.cuts.push(Cut { peer, host, member });
+            }
+            Action::Pierce { target } => {
+                let times = self.world.as_ref().and_then(World::strikes);
+                if times.as_ref().and_then(|t| t.get(target)) != Some(&0) || self.hits[target] {
+                    return false;
+                }
+                self.hits[target] = true;
+            }
+            Action::Wall { lot, wall, at } => {
+                if at <= tick
+                    || at > end
+                    || !self
+                        .world
+                        .as_mut()
+                        .and_then(|w| w.town.as_mut())
+                        .is_some_and(|t| t.request_wall(lot, wall, at))
+                {
+                    return false;
+                }
+                self.structure_dirty = true;
+            }
+            Action::Deck { lot, side, at } => {
+                if at <= tick
+                    || at > end
+                    || !self
+                        .world
+                        .as_mut()
+                        .and_then(|w| w.town.as_mut())
+                        .is_some_and(|t| t.request_cut(lot, side, at))
+                {
+                    return false;
+                }
+                self.structure_dirty = true;
+            }
+        }
+        if let Some(world) = &mut self.world {
+            world.record(Accepted { tick, action });
+        }
+        true
+    }
+
+    fn step(&mut self, scripted: bool) -> Result<(bool, Duration)> {
+        let tick = self.server.tick();
+        if let Some(key) = self.pending_push.take() {
+            if !self.server.push_host(key)? {
+                return Err("lost selected host".into());
+            }
+        }
+        // Use the same input ticks for automated comparisons, independent
+        // of USB capture latency. Interactive worlds use only player cuts.
+        if scripted
+            && self
+                .world
+                .as_ref()
+                .is_some_and(|w| w.chain() && !w.interactive())
+        {
+            let split = match tick {
+                102 => Some((91, 92)),
+                438 => Some((127, 128)),
+                _ => None,
+            };
+            if let Some((id, member)) = split {
+                self.queue(
+                    Some(0),
+                    Action::Split {
+                        host: Key { id, generation: 1 },
+                        member,
+                    },
+                );
+            }
+        }
+        let mut changed = std::mem::take(&mut self.structure_dirty)
+            || !self.cuts.is_empty()
+            || self.hits.contains(&true);
+        self.apply_cuts()?;
+        let physics_start = Instant::now();
+        if let Some(city) = self.world.as_mut().and_then(|w| w.town.as_mut()) {
+            let before = city.changes();
+            self.server.step_with_town(Some(city))?;
+            changed |= city.changes() != before;
+        } else {
+            self.server.step()?;
+        }
+        let physics_time = physics_start.elapsed();
+        if let Some(store) = &mut self.world {
+            store.advance(
+                self.server.tick(),
+                &self.owners,
+                std::mem::take(&mut self.hits),
+            )?;
+        }
+        Ok((changed, physics_time))
+    }
+
     fn joined(&self) -> usize {
         self.peers.iter().filter(|p| p.name.is_some()).count()
     }
@@ -414,15 +580,16 @@ impl Session {
                 return Err("validated split lost its host".into());
             }
             self.revision += 1;
-            println!(
-                "SPLIT peer={} tick={} revision={} host={} generation={} member={}",
-                cut.peer,
-                self.server.tick(),
-                self.revision,
-                cut.host.id,
-                cut.host.generation,
-                cut.member
-            );
+            if let Some(peer) = cut.peer {
+                println!(
+                    "SPLIT peer={peer} tick={} revision={} host={} generation={} member={}",
+                    self.server.tick(),
+                    self.revision,
+                    cut.host.id,
+                    cut.host.generation,
+                    cut.member
+                );
+            }
         }
         self.owners = ownership(&self.server)?;
         self.owners_crc = crc32c(&serde_json::to_vec(&self.owners)?);
@@ -715,25 +882,12 @@ impl Session {
                 // An old process must not consume the new connection's sequence.
                 if self.world.is_some() && epoch != Some(self.epoch) {
                     p.reject("split from another session");
-                } else if p.fresh(seq) {
-                    if !p.editable
+                } else if p.fresh(seq)
+                    && (!p.editable
                         || self.clock.is_none()
-                        || self.server.tick() >= self.mode.end_tick()
-                        || self.cuts.iter().any(|c| c.host == host)
-                        || !self.owners.iter().any(|o| {
-                            o.key == host
-                                && o.members.len() > 1
-                                && o.members.iter().any(|m| m.id == member)
-                        })
-                    {
-                        p.reject("split requires a live compound and current member");
-                    } else {
-                        self.cuts.push(Cut {
-                            peer: id,
-                            host,
-                            member,
-                        });
-                    }
+                        || !self.queue(Some(id), Action::Split { host, member }))
+                {
+                    self.peers[index].reject("split requires a live compound and current member");
                 }
             }
             Command::Push {
@@ -776,17 +930,10 @@ impl Session {
                     let at = at.unwrap_or(tick + 1);
                     if !p.rooms
                         || self.clock.is_none()
-                        || at <= tick
-                        || at > self.mode.end_tick()
-                        || !self
-                            .world
-                            .as_mut()
-                            .and_then(|w| w.town.as_mut())
-                            .is_some_and(|t| t.request_wall(lot, wall, at))
+                        || !self.queue(Some(id), Action::Wall { lot, wall, at })
                     {
-                        p.reject("invalid or duplicate wall cut");
+                        self.peers[index].reject("invalid or duplicate wall cut");
                     } else {
-                        self.structure_dirty = true;
                         println!(
                             "WALL_REQUEST peer={id} tick={tick} lot={lot} wall={wall} at={at}"
                         );
@@ -807,17 +954,10 @@ impl Session {
                     let at = at.unwrap_or(tick + 1);
                     if !p.repeat
                         || self.clock.is_none()
-                        || at <= tick
-                        || at > self.mode.end_tick()
-                        || !self
-                            .world
-                            .as_mut()
-                            .and_then(|w| w.town.as_mut())
-                            .is_some_and(|t| t.request_cut(lot, side, at))
+                        || !self.queue(Some(id), Action::Deck { lot, side, at })
                     {
-                        p.reject("invalid or duplicate deck cut");
+                        self.peers[index].reject("invalid or duplicate deck cut");
                     } else {
-                        self.structure_dirty = true;
                         println!("REQUEST peer={id} tick={tick} lot={lot} side={side} at={at}");
                     }
                 }
@@ -826,16 +966,12 @@ impl Session {
                 if epoch != self.epoch {
                     p.reject("glass hit from another session");
                 } else if p.fresh(seq) {
-                    let times = self.world.as_ref().and_then(World::strikes);
                     if !p.multi
                         || self.clock.is_none()
-                        || self.server.tick() >= self.mode.end_tick()
-                        || times.as_ref().and_then(|t| t.get(target)) != Some(&0)
-                        || self.hits[target]
+                        || !self.queue(Some(id), Action::Pierce { target })
                     {
-                        p.reject("glass hit requires an intact target");
+                        self.peers[index].reject("glass hit requires an intact target");
                     } else {
-                        self.hits[target] = true;
                         println!(
                             "PIERCE peer={id} tick={} target={target}",
                             self.server.tick()
@@ -931,6 +1067,58 @@ pub(super) fn matches_ownership(server: &Server, owners: &[Owner]) -> Result<boo
             .all(|(a, b)| a.key == b.key && a.members == b.members))
 }
 
+pub(super) fn replay(
+    server: Server,
+    mut world: World,
+    checkpoint: &voxel_jolt::Checkpoint,
+    tick: u64,
+    commands: &[Accepted],
+) -> Result<(Server, World)> {
+    let mode = if world.interactive() {
+        Mode::Play
+    } else {
+        Mode::Editable
+    };
+    if let Some(city) = &mut world.town {
+        city.set_replaying(true);
+    }
+    let base = Session::new(server, Some(world), mode, 0, 0)?;
+    if commands.last().is_some_and(|c| c.tick >= tick)
+        || commands.windows(2).any(|c| c[0].tick > c[1].tick)
+    {
+        return Err("unordered or unconsumed castle commands".into());
+    }
+    let mut inputs = commands.iter().peekable();
+    let mut session = checkpoint.replay_verified(
+        base,
+        tick,
+        mode.end_tick(),
+        |s| &s.server,
+        |s, now| {
+            while let Some(input) = inputs.next_if(|item| item.tick == now) {
+                if !s.queue(None, input.action) {
+                    return Err("invalid replayed castle command".into());
+                }
+            }
+            // Scripted splits already occupy their original journal positions.
+            s.step(false)?;
+            Ok(())
+        },
+        |s| {
+            s.world.as_ref().ok_or("lost castle world")?.payload(
+                s.server.tick(),
+                s.revision,
+                &s.owners,
+            )
+        },
+    )?;
+    let mut world = session.world.take().ok_or("lost replayed castle")?;
+    if let Some(city) = &mut world.town {
+        city.set_replaying(false);
+    }
+    Ok((session.server, world))
+}
+
 pub(super) fn serve(
     server: Server,
     visual_crc: u32,
@@ -953,47 +1141,23 @@ pub(super) fn serve(
     if start_tick > end_tick || (start_tick == end_tick && world.is_none()) {
         return Err("castle session already ended".into());
     }
-    let owners = match &world {
-        Some(store) => store.owners(),
-        None => ownership(&server)?,
-    };
-    let owners_crc = crc32c(&serde_json::to_vec(&owners)?);
-    let members = owners
-        .iter()
-        .map(|owner| owner.members.len())
-        .sum::<usize>();
     let epoch = u64::try_from(SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis())?;
     if let Some(store) = &mut world {
         store.prepare(&server)?;
     }
+    let mut session = Session::new(server, world, mode, visual_crc, epoch)?;
+    let members = session
+        .owners
+        .iter()
+        .map(|owner| owner.members.len())
+        .sum::<usize>();
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port))?;
     listener.set_nonblocking(true)?;
     println!(
         "LISTENING port={} epoch={epoch} owners={} members={members}",
         listener.local_addr()?.port(),
-        owners.len()
+        session.owners.len()
     );
-    let mut session = Session {
-        revision: world.as_ref().map_or(0, World::revision),
-        world,
-        restored_at: start_tick,
-        waiting_since: None,
-        server,
-        peers: Vec::new(),
-        epoch,
-        visual_crc,
-        mode,
-        owners_crc,
-        cuts: Vec::new(),
-        hits: [false; 2],
-        structure_dirty: false,
-        owners,
-        clock: None,
-        pushed: false,
-        pending_push: None,
-        joins: 0,
-        acks: 0,
-    };
     let mut next_id = 1;
     let mut steps = Vec::new();
     let mut save_time = Duration::ZERO;
@@ -1036,60 +1200,12 @@ pub(super) fn serve(
                 let deadline =
                     clock + Duration::from_secs_f64((tick + 1 - start_tick) as f64 / HZ as f64);
                 if now >= deadline {
-                    if let Some(key) = session.pending_push.take() {
-                        if !session.server.push_host(key)? {
-                            return Err("lost selected host".into());
-                        }
-                    }
-                    // Use the same input ticks for automated comparisons, independent
-                    // of USB capture latency. Interactive worlds use only player cuts.
-                    if session
-                        .world
-                        .as_ref()
-                        .is_some_and(|w| w.chain() && !w.interactive())
-                    {
-                        let scripted = match tick {
-                            102 => Some((91, 92)),
-                            438 => Some((127, 128)),
-                            _ => None,
-                        };
-                        if let Some((id, member)) = scripted {
-                            let host = Key { id, generation: 1 };
-                            if !session.cuts.iter().any(|c| c.host == host)
-                                && session.owners.iter().any(|o| {
-                                    o.key == host && o.members.iter().any(|m| m.id == member)
-                                })
-                            {
-                                session.cuts.push(Cut {
-                                    peer: 0,
-                                    host,
-                                    member,
-                                });
-                            }
-                        }
-                    }
-                    let mut changed = std::mem::take(&mut session.structure_dirty)
-                        || !session.cuts.is_empty()
-                        || session.hits.contains(&true);
-                    session.apply_cuts()?;
-                    let physics_start = Instant::now();
-                    if let Some(city) = session.world.as_mut().and_then(|w| w.town.as_mut()) {
-                        let before = city.changes();
-                        session.server.step_with_town(Some(city))?;
-                        changed |= city.changes() != before;
-                    } else {
-                        session.server.step()?;
-                    }
+                    let (changed, physics_time) = session.step(true)?;
                     if let Some(store) = &mut session.world {
                         if store.town.as_ref().is_some_and(|t| t.has_sections()) {
-                            steps.push(physics_start.elapsed().as_micros());
+                            steps.push(physics_time.as_micros());
                         }
                         let completed = session.server.tick();
-                        store.advance(
-                            completed,
-                            &session.owners,
-                            std::mem::take(&mut session.hits),
-                        )?;
                         if changed
                             || completed == 1
                             || completed.is_multiple_of(150)

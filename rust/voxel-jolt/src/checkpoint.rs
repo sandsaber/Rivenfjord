@@ -39,6 +39,8 @@ pub struct Checkpoint {
 pub struct StaticCheckpoint {
     ground: BTreeMap<u64, Ground>,
     visual: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    initial: Option<Checkpoint>,
 }
 
 impl StaticCheckpoint {
@@ -46,7 +48,51 @@ impl StaticCheckpoint {
         Self {
             ground: server.ground.clone(),
             visual,
+            initial: None,
         }
+    }
+
+    /// Keep the original creation transforms. Reading them back from Jolt
+    /// can round the centre of mass or normalize a quaternion a second time.
+    /// The castle inserts bodies first, then terrain in ascending key order.
+    pub fn capture_initial(server: &Server, visual: String, district: Value) -> Result<Self> {
+        if server.tick != 0
+            || !server
+                .ground
+                .values()
+                .filter_map(|g| g.handle.map(|id| id.index()))
+                .is_sorted()
+        {
+            return Err("expected ordered terrain at the replay origin".into());
+        }
+        let mut initial = server.capture_dynamic()?;
+        for body in &mut initial.bodies {
+            *body = server
+                .bodies
+                .get(&body.key.id)
+                .ok_or("missing initial body")?
+                .spec
+                .clone();
+        }
+        initial.district = district;
+        let mut baseline = Self::capture(server, visual);
+        baseline.initial = Some(initial);
+        Ok(baseline)
+    }
+
+    /// The initial and target checkpoints share the same immutable terrain.
+    pub fn take_initial(&mut self) -> Result<Option<Checkpoint>> {
+        self.initial
+            .take()
+            .map(|mut seed| {
+                if !seed.compact || seed.tick != 0 || !seed.ground.is_empty() {
+                    return Err("invalid replay origin".into());
+                }
+                seed.compact = false;
+                seed.ground = self.ground.clone();
+                Ok(seed)
+            })
+            .transpose()
     }
 
     pub fn write(&self, path: &Path) -> Result<()> {

@@ -1,6 +1,13 @@
 //! Dormant lots have no Jolt objects. A moving host brings nearby lots into
 //! the castle world. Only a measured contact can release the wall panels.
 use super::*;
+// Reconstructing solver contacts must not emit a second live event.
+macro_rules! report {
+    ($town:expr, $($args:tt)*) => {
+        if !$town.replaying { println!($($args)*); }
+    };
+}
+
 mod rooms;
 mod support;
 use std::collections::HashMap;
@@ -287,6 +294,7 @@ impl Strike {
 }
 
 pub struct Town {
+    replaying: bool,
     sites: Vec<Site>,
     hot: BTreeMap<usize, Lot>,
     // Only the intact shell can break. Decks and loose panels are filtered
@@ -297,9 +305,14 @@ pub struct Town {
 }
 
 impl Town {
+    pub fn set_replaying(&mut self, replaying: bool) {
+        self.replaying = replaying;
+    }
+
     pub fn new() -> Result<Self> {
         Ok(Self {
             sites: Site::plan()?,
+            replaying: false,
             hot: BTreeMap::new(),
             handles: HashMap::new(),
             strikes: BTreeMap::new(),
@@ -716,7 +729,7 @@ impl Town {
                 }
             }
             if cut {
-                println!("CUT tick={tick} lot={i} bearing={}", r.bearing);
+                report!(self, "CUT tick={tick} lot={i} bearing={}", r.bearing);
                 r.bearing = 0;
                 replace = true;
             }
@@ -743,7 +756,10 @@ impl Town {
                     }
                 }
                 r.retired = self.save.district;
-                println!("SETTLED tick={tick} lot={i} sleep={asleep} max_mps={speed:.2}");
+                report!(
+                    self,
+                    "SETTLED tick={tick} lot={i} sleep={asleep} max_mps={speed:.2}"
+                );
             }
         }
         for i in cuts {
@@ -752,7 +768,8 @@ impl Town {
         if self.save.district && tick.is_multiple_of(60) {
             let pieces = self.save.ruins.values().flat_map(|r| &r.pieces);
             let resting = pieces.clone().filter(|p| p.resting).count();
-            println!(
+            report!(
+                self,
                 "PANELS tick={tick} resting={resting} total={} live={}",
                 pieces.count(),
                 self.live(tick)
@@ -819,12 +836,15 @@ impl Town {
                     }
                 })
                 .collect();
-            println!(
+            report!(
+                self,
                 "BREAK tick={tick} lot={i} member={} speed={:.2} impulse={:.1}",
-                hit.member, hit.speed, hit.impulse
+                hit.member,
+                hit.speed,
+                hit.impulse
             );
             if let Some(key) = hit.parent {
-                println!("CHAIN tick={tick} source={} panel={} target={i} mass={:.1} speed={:.2} impulse={:.1}",key.lot,key.index,self.sites[key.lot].wall_mass(key.index),hit.speed,hit.impulse);
+                report!(self, "CHAIN tick={tick} source={} panel={} target={i} mass={:.1} speed={:.2} impulse={:.1}",key.lot,key.index,self.sites[key.lot].wall_mass(key.index),hit.speed,hit.impulse);
             }
             self.save.ruins.insert(
                 i,

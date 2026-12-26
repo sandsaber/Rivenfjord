@@ -159,7 +159,9 @@ fn load_fixture(scene: &Path, district: &Path) -> Result<(Server, Value, String)
     shore(&mut server)?;
     let skipped = server.dropped_triangles();
     // The upper half of the ID space belongs to the fixed district.
-    for g in scene.terrain {
+    let mut terrain = scene.terrain;
+    terrain.sort_by_key(|g| g.id);
+    for g in terrain {
         if g.tick != 0 || g.id >= (1 << 63) {
             return Err("expected a static castle snapshot".into());
         }
@@ -259,6 +261,7 @@ fn main() -> Result<()> {
                     cmd == "play-drift" || cmd == "serve-drift" || impact,
                 )?;
             }
+            store.enable_replay();
             return live::serve(
                 s,
                 store.visual_crc(),

@@ -296,7 +296,8 @@ impl Town {
                     p.angular = (site.yaw * Vec3::Y.cross(outward) * 1.5).into();
                 }
             }
-            println!(
+            report!(
+                self,
                 "WALL tick={tick} lot={lot} wall={wall} remaining={} rigid={rigid}",
                 ruin.bearing
             );

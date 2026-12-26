@@ -9,6 +9,9 @@ presents selected scenes. Its edited reel illustrates game behaviour.
 Use the separate [timing samples](c6-rollout/measurements.csv) for
 performance comparisons.
 
+[F2](f2-castle/README.md) compares a continuous room collapse with
+two server restarts. It also removes a pending wall cut to test fallback.
+
 [F1](f1-api/README.md) uses the engine from a separate Cargo workspace.
 It checks both sides of a cut after a restart and records the external
 noise mismatch that the main workspace had hidden.

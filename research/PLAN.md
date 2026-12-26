@@ -16,29 +16,29 @@ to run. The order below is a proposal. Public release remains on hold.
 | Documentation before D | [Demo gallery](../doc/source/demos/index.md) and [technical index](../rust/docs/README.md) | Show recorded results before setup. Link each scene to controls, save behaviour and the relevant test. |
 | D · Independent host | [D1](d1-host/README.md), [D2](d2-stream/README.md), [D3](d3-prefetch/README.md), [D4](d4-aim/README.md), [D5](d5-saves/README.md), [D6](d6-roofs/README.md), [D7](d7-flood/README.md), [D8](d8-timber/README.md), [D9](d9-drift/README.md) and [D10](d10-twin/README.md) measured | [Load, render, cut and restore](#later-integration) outside Godot. Reuse that fixture for C++, Unreal, Unity and Bevy. Finish with the [city stress test](#final-city-stress-test). |
 | E · Portability | [E1](e1-support/README.md), [E2](e2-retry/README.md) and [E3](e3-contacts/README.md) integrated, [E4](e4-bridge/README.md) measured, [E5](e5-rejoin/README.md) verified | Share support paths, changes and recovery across the existing hosts. Keep rigid ownership with the authority. |
-| F · Standalone API | [F1](f1-api/README.md) verified | Run a separate Rust package with only the core. Keep the terrain and collider checks in the regular verification job. |
+| F · Standalone API | [F1](f1-api/README.md) and [F2](f2-castle/README.md) verified | Check the core from an independent Rust project and recover an active Jolt session with scheduled inputs. |
 
 ## Next goal
 
-**Proposed · Record accepted castle commands.** Give the live castle a
-contact-free replay base and an ordered record of accepted inputs. Capture
-the acceptance tick as well as the scheduled tick for delayed actions.
-Start with a wall request that has not fired at save time. Restore a real
-session with commands still pending and compare subsequent authoritative
-frames with an uninterrupted run. Keep both existing save slots and their
-fallback behaviour. Keep external bindings in [later integration](#later-integration).
+**Proposed · Measure the cost of longer recovery.** Compare short and
+interactive sessions with the same edits. Separate time spent reading
+files from time spent rebuilding contacts. Check the client reconnect
+window before choosing whether to shorten replay. Keep external bindings
+in [later integration](#later-integration).
+
+[F2](f2-castle/README.md) recorded accepted inputs and verified both
+castle slots using E5. Two process kills preserved all 261 frames of a
+room collapse. Removing a pending wall cut triggered fallback to tick 555.
 
 [F1](f1-api/README.md) verified an independent Cargo workspace, a cut
 across a block boundary, visual and collision geometry, saves and reload.
 It fixed the external noise dependency and made brush publication errors
-available through a single result. Compact castle saves now share the E5
-verification path in tests. Live input replay remains open.
+available through a single result. F1 also prepared compact castle saves for E5.
 
 [E5](e5-rejoin/README.md) closes the bridge comparison. One Jolt process
 owned the cart and 18 sections. Three clients on two Godot versions
 rejoined at step 204. The shared recovery check now runs on the bridge,
-Underflow and Rift. The live castle has a different two-slot loader.
-A future migration needs a replay base and an ordered input history.
+Underflow, Rift and new castle worlds.
 
 [E4](e4-bridge/README.md) measured pressure and longitudinal moment
 on the middle span. The damaged bearing held 5 t and failed under 10 t

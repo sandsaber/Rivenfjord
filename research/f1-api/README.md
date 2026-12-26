@@ -70,11 +70,10 @@ It rejects a missing impulse, changed terrain and mismatched art. A second
 test keeps the poses identical but omits a queued future wall cut. The
 payload check rejects that replay too.
 
-The live castle still restores the newest valid slot directly. The room
+At F1 the live castle restored the newest valid slot directly. The room
 test recovered at ticks 564 and 600 and admitted late clients at 573 and
-630. Live replay needs a durable input history, including when a command
-was accepted and when it is due. Neither slot currently supplies that
-history. No world format changed.
+630. [F2](../f2-castle/README.md) added the acceptance and scheduled ticks
+to new worlds. Older saves still load directly.
 
 ## Reproduce
 

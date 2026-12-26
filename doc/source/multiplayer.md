@@ -16,6 +16,7 @@ uses two in-process recipients. A networked game supplies the transport.
 | Did the right peer receive the terrain change? | [Headless example](demos/server.md) | Two peers in one Rust process. |
 | Can another process interpret a changed material? | [Material replay](setup/standalone.md#replay-a-material-change) | A local TCP connection and two matching catalogues. |
 | Can clients on different Godot versions follow one fall? | [Bridge recovery](#bridge-recovery) | One native authority and three render clients. |
+| Will a scheduled wall cut survive a restart? | [Castle recovery](#castle-recovery) | Two clients, two crashes and a damaged journal. |
 | Can clients rejoin after an impact? | [Contact recovery](#mine-contact-recovery) | An authoritative Jolt process and test clients. |
 | Can an empty region leave memory during a flood? | [Rift recovery](#rift-recovery-during-eviction) | Eviction and reconstruction with scripted inputs. |
 
@@ -29,7 +30,7 @@ runs the load calculation and rigid simulation on a standalone Rust
 server. Godot keeps each local replica frozen and applies the received
 poses. Clients hold the last confirmed step when the server disconnects.
 
-The bridge, mine and Rift use
+The bridge, mine, Rift and new castle worlds use
 [`Checkpoint::replay_verified`](https://github.com/sandsaber/Rivenfjord/blob/master/rust/voxel-jolt/src/checkpoint.rs).
 The caller prepares a private world from a trusted base, validates the
 world and input history, and supplies one fixed step at a time. The
@@ -38,12 +39,22 @@ Only a complete match with the saved checkpoint returns the live solver.
 Keep that solver to retain its contacts.
 
 This path requires reproducible inputs and a compatible server build.
-The live castle uses a separate two-slot recovery policy. Its compact
-saves can now be checked against a replay after pairing them with the
-immutable slot data. Live recovery still restores the last valid slot
-directly. It needs a history of accepted commands to replay player input.
 The gallery driver uses trusted loopback sockets and waits for every client at each
 step. Its capture times include rendering and an intentional restart delay.
+
+## Castle recovery
+
+New castle worlds keep two independent save slots. Each pairs immutable
+terrain, art and initial bodies with a snapshot and the ordered commands
+that led to it. A wall cut can arrive hundreds of ticks before it fires.
+Replaying it at the acceptance tick restores the pending request as well
+as the motion.
+
+The [castle test](https://github.com/sandsaber/Rivenfjord/blob/master/research/f2-castle/README.md)
+killed the server before the last wall failed and again while the floor
+was falling. The clients received the same 261 decoded frames as in the
+uninterrupted run. Removing the future cut from one journal made the
+server reject that slot. Worlds created before F2 load directly.
 
 ## Mine contact recovery
 

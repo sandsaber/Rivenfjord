@@ -268,7 +268,8 @@ impl Town {
                         let deck = self.make_deck(world, cut.lot)?;
                         self.hot.get_mut(&cut.lot).ok_or("lost quay")?.deck = deck;
                     }
-                    println!(
+                    report!(
+                        self,
                         "DECK tick={tick} lot={} side={} mask={}",
                         cut.lot,
                         cut.side,
@@ -298,7 +299,7 @@ impl Town {
             .count();
         if edit.wake && (self.live(tick) + cold > MAX_LIVE || self.hot.len() + missing > MAX_HOT) {
             if tick == edit.tick {
-                println!("SUPPORT_PENDING tick={tick} lot={}", edit.lot);
+                report!(self, "SUPPORT_PENDING tick={tick} lot={}", edit.lot);
             }
             return Ok(false);
         }
@@ -324,9 +325,11 @@ impl Town {
             self.handles.remove(&id);
             world.remove_body(id)?;
         }
-        println!(
+        report!(
+            self,
             "SUPPORT tick={tick} lot={} wake={} woken={woken} candidates={affected:?}",
-            edit.lot, edit.wake
+            edit.lot,
+            edit.wake
         );
         Ok(true)
     }

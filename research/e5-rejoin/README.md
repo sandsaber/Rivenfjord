@@ -44,9 +44,9 @@ only the returned world. A separate mine restart on Mac matched all
 481 reference payloads after this change. Rift's two-handoff and
 invalid-state tests also passed.
 
-The live castle still selects a valid generation from two save slots.
-Migrating it requires a replayable base and complete input history.
-A pose checkpoint alone cannot supply either.
+[F2](../f2-castle/README.md) added a replay base and input journal to
+new castle worlds. The server verifies both slots before choosing the
+latest valid generation.
 
 ## Ownership and scope
 

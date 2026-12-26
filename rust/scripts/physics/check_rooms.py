@@ -1,11 +1,14 @@
-"""Verify the last bearing, a mid-air restart and a late join in the room trial."""
+"""Compare an uninterrupted castle with two recoveries and a missing future cut."""
 import argparse
+import json
+import subprocess
 from contextlib import ExitStack
 from pathlib import Path
 import struct
 import tempfile
 
 from check_flood import Client
+from check_live import SERVER, crc
 from check_world import crash, send, serve, wait_log
 
 
@@ -30,10 +33,37 @@ def wall(client, seq, wall, **kwargs):
          lot=117,wall=wall,**kwargs)
 
 
-def check(scene, root):
+def missing_wall(world):
+    # Both files have a valid checksum and the original town and body poses.
+    # Removing a request due after the checkpoint must still invalidate it.
+    slots = sorted((json.loads(p.read_bytes()[12:])["tick"], p) for p in world.glob("?.rvj"))
+    (previous, _), (tick, current) = slots
+    assert (previous, tick) == (555, 564)
+    saved = current.read_bytes()
+    record = json.loads(saved[12:])
+    commands = record["district"]["commands"]
+    assert [c["action"]["type"] for c in commands] == ["split"] + ["wall"] * 4 + ["split"]
+    assert [c["action"]["at"] for c in commands[1:5]] == [450, 504, 564, 582]
+    assert all(357 <= c["tick"] < 438 for c in commands[1:5])
+    del commands[4]
+    body = json.dumps(record, separators=(",", ":")).encode()
+    current.write_bytes(saved[:8] + struct.pack("<I", crc(body)) + body)
+    try:
+        fallback = subprocess.run([SERVER, "inspect-world", world], capture_output=True,
+                                  text=True, check=True)
+        assert "replayed Jolt checkpoint diverged" in fallback.stderr
+        assert f"RESTORE tick={previous} " in fallback.stdout
+        assert f"tick={previous} commands=6" in fallback.stdout
+    finally:
+        current.write_bytes(saved)
+
+
+def run(scene, root, stops):
+    root.mkdir()
     world = root/"world"
-    saved = None
-    for start,stop in [(0,564),(564,600),(600,780)]:
+    frames = {}
+    start = 0
+    for stop in stops:
         args = ("recover-world",world) if start else (
             "serve-rooms",scene/"ready.json",scene/"restart.visual.json",world)
         log = root/f"{start}.log"
@@ -44,8 +74,10 @@ def check(scene, root):
             for tick in range(start,stop+1,3):
                 frame = a.read()
                 assert frame == b.read() and frame[0] == tick and a.town == b.town
-                if tick == start and start:
-                    assert a.town == saved
+                # Compare decoded bytes, including the first keyframe in each new epoch.
+                payload = frame, a.last[1], a.prefix, a.owners, a.town
+                assert payload == (frame, b.last[1], b.prefix, b.owners, b.town)
+                assert frames.setdefault(tick, payload) == payload
                 if tick == 357:
                     wall(a,1,2,at=450)
                     wall(a,2,1,at=504)
@@ -72,14 +104,27 @@ def check(scene, root):
                         assert late.read()[0] == late.welcome["tick"] and room(late.town)[0] == mask
             if stop < 780:
                 wait_log(proc,log,f"COMMIT tick={stop} ")
-                saved = a.town
                 crash(proc)
+                if stop == 564:
+                    missing_wall(world)
             else:
                 assert fixed[1]-pose[1] > 1.8
-            print("ROOM",start,stop,mask,pose)
+            if start:
+                assert f"tick={start} commands=6" in log.read_text()
+                assert "INVALID slot=" not in log.read_text()
+            start = stop
     assert (root/"0.log").read_text().count("invalid or duplicate wall cut") == 2
     assert sum(p.read_text().count("WALL tick=") for p in root.glob("*.log")) == 4
-    print("ROOM PASS  recover 564 and 600  late joins 573 and 630  drop",round(fixed[1]-pose[1],3))
+    return frames
+
+
+def check(scene, root):
+    reference = run(scene, root/"control", [780])
+    resumed = run(scene, root/"crash", [564, 600, 780])
+    assert len(reference) == len(resumed) == 261
+    for tick, payload in reference.items():
+        assert resumed[tick] == payload, f"frame diverged at {tick}"
+    print("ROOM PASS  261 matching frames  recovery 564 and 600  late joins 573 and 630  fallback 555")
 
 
 if __name__ == "__main__":

@@ -70,6 +70,10 @@ keep the previous settings. Only Android low was timed.
 
 ## Saving and recovery
 
+[F2](../../research/f2-castle/README.md) adds an initial state and command
+journal to new persistent castle sessions. The sizes and timings below
+describe the original 8.7 writer.
+
 The [world store](../voxel-jolt/src/bin/castle_server/world.rs) prepares
 two independent static files before listening. Each stores the exact
 district art and bounded terrain collision geometry. The two alternating
