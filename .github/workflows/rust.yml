@@ -139,7 +139,10 @@ jobs:
           set -euo pipefail
           GODOT_VERSION="4.7.2"
           ARCHIVE="Godot_v${GODOT_VERSION}-stable_linux.x86_64.zip"
+          # From SHA512-SUMS.txt of the release. Change it with the version.
+          SHA512="9aa00f7a605200940bce3027a567b782f49bd8e940dd06ae9e987bd65aee1b1467edd56ed84fcdcbdd44354bf613bdbb4e5d2913e925850368e150c59ed54c65"
           wget -q "https://github.com/godotengine/godot-builds/releases/download/${GODOT_VERSION}-stable/${ARCHIVE}"
+          echo "${SHA512}  ${ARCHIVE}" | sha512sum --check
           unzip -q "${ARCHIVE}" -d godot-bin
           chmod +x godot-bin/Godot_v${GODOT_VERSION}-stable_linux.x86_64
           # Expose as `godot` on PATH for the smoke driver.
@@ -160,6 +163,7 @@ jobs:
           godot --headless --path voxel-gdext/smoke_test --script class_dump.gd -- "$api/class_dump.json"
           test -s "$api/api_dump.json" -a -s "$api/class_dump.json"
           python3 voxel-gdext/api/compare_upstream.py --fail-on-differ "$api/api_dump.json"
+          python3 voxel-gdext/api/render_class_reference.py --check "$api/class_dump.json"
 
       - name: Run Godot smoke tests (21 checks)
         # A plain build leaves out the two script classes; the driver skips

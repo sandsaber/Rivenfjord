@@ -157,6 +157,7 @@ if [[ -n "$WITH_API" ]]; then
         run python3 voxel-gdext/api/compare_upstream.py "$API_TMP/api_dump.json"
         skip "API comparison as a gate" "compare_upstream.py takes no --fail-on-differ; the report above did not fail the run"
     fi
+    run python3 voxel-gdext/api/render_class_reference.py --check "$API_TMP/class_dump.json"
 else
     skip "API dumps and comparison" "--with-api not given"
 fi

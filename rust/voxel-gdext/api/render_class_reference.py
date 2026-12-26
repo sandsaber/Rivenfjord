@@ -16,11 +16,15 @@ then:
     python3 ../api/render_class_reference.py /tmp/class_dump.json \
         > ../../../doc/source/api/class_reference.md
 
+``--check`` before the dump writes nothing: it fails where the committed page
+is not what the dump renders to, and prints the difference.
+
 Fetch the pinned C++ reference first, as described in rust/cpp-baseline/README.md.
 """
 
 from __future__ import annotations
 
+import difflib
 import json
 import sys
 from pathlib import Path
@@ -29,6 +33,7 @@ import compare_upstream as upstream_api
 
 MANIFEST = upstream_api.MANIFEST
 VOID = upstream_api.VOID
+PAGE = Path(__file__).resolve().parents[3] / "doc/source/api/class_reference.md"
 
 # One sentence per class: what it is for. What works and what does not is
 # the status line and the manifest's, not this.
@@ -342,11 +347,28 @@ def render_class(name: str, registered: dict, classes: dict, statuses: dict) -> 
     return lines + [""]
 
 
+def check(page: str) -> int:
+    """Whether the committed page is this one."""
+    committed = PAGE.read_text()
+    if committed == page:
+        print(f"{PAGE.name} is what the extension registers")
+        return 0
+    sys.stdout.writelines(difflib.unified_diff(
+        committed.splitlines(keepends=True), page.splitlines(keepends=True),
+        "committed", "registered", n=0))
+    print(f"{PAGE.name} is out of date, render it again", file=sys.stderr)
+    return 1
+
+
 def main() -> int:
-    if len(sys.argv) != 2:
+    arguments = sys.argv[1:]
+    checking = arguments[:1] == ["--check"]
+    if checking:
+        arguments = arguments[1:]
+    if len(arguments) != 1:
         print(__doc__, file=sys.stderr)
         return 2
-    registered = json.loads(Path(sys.argv[1]).read_text())
+    registered = json.loads(Path(arguments[0]).read_text())
     manifest = load_manifest()
     commit = manifest["upstream"]["commit"]
     statuses = {entry["name"]: entry for entry in manifest["classes"]}
@@ -405,7 +427,10 @@ def main() -> int:
         for name in names:
             if name in registered:
                 out += render_class(name, registered[name], classes, statuses)
-    print("\n".join(out).rstrip() + "\n", end="")
+    page = "\n".join(out).rstrip() + "\n"
+    if checking:
+        return check(page)
+    print(page, end="")
     return 0
 
 

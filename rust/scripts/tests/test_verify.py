@@ -29,6 +29,7 @@ NOT_GIVEN = ["[skip] Godot smoke driver: --with-godot not given",
              "[skip] API dumps and comparison: --with-api not given",
              "[skip] ThreadSanitizer tests: --with-tsan not given",
              "[skip] cargo audit: --with-audit not given"]
+REFERENCE = "python3 voxel-gdext/api/render_class_reference.py --check "
 COMPARE = "python3 voxel-gdext/api/compare_upstream.py"
 API_DUMP = "godot --headless --path voxel-gdext/smoke_test --script api_dump.gd -- "
 GATE = ("[skip] API comparison as a gate: compare_upstream.py takes no --fail-on-differ; "
@@ -165,9 +166,10 @@ class VerifyScript(unittest.TestCase):
         # The comparison reads the API dump the step has just made.
         self.assertEqual(commands[5], "python3 voxel-gdext/api/compare_upstream.py --fail-on-differ "
                                        + commands[3].split(" -- ")[1])
-        self.assertEqual(commands[6].split("RUSTFLAGS=-Zsanitizer=thread ", 1)[1], documented_tsan().replace("x86_64-unknown-linux-gnu", HOST))
-        self.assertEqual(commands[7:], AUDITS)
-        self.assertEqual(len(commands), 7 + len(AUDITS))
+        self.assertEqual(commands[6], REFERENCE + commands[4].split(" -- ")[1])
+        self.assertEqual(commands[7].split("RUSTFLAGS=-Zsanitizer=thread ", 1)[1], documented_tsan().replace("x86_64-unknown-linux-gnu", HOST))
+        self.assertEqual(commands[8:], AUDITS)
+        self.assertEqual(len(commands), 8 + len(AUDITS))
         self.assertEqual(list(self.work.glob("voxel-verify-api.*")), [])
 
     def test_the_callers_godot_and_target_dir_do_not_change_the_printed_commands(self):
@@ -205,7 +207,8 @@ class VerifyScript(unittest.TestCase):
                     + dump.rsplit("/", 1)[0] + "/class_dump.json",
                     COMPARE + " --help"])
                 flag = "--fail-on-differ " if takes_flag else ""
-                self.assertEqual(calls[3:], [f"{COMPARE} {flag}{dump}"])
+                self.assertEqual(calls[3:], [f"{COMPARE} {flag}{dump}",
+                                             REFERENCE + dump.rsplit("/", 1)[0] + "/class_dump.json"])
                 # A report that did not gate says so; a gate has nothing to say.
                 self.assertEqual(GATE in self.skips(result), not takes_flag)
                 self.assertEqual(list(self.work.glob("voxel-verify-api.*")), [])
