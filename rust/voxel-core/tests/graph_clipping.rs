@@ -2,10 +2,14 @@
 //! sampling them. A range that misses one sample fills a section with the
 //! wrong matter, so the same graph has to give the same signs with the
 //! clipping on and off.
+use std::sync::Arc;
 use voxel_core::fastnoise_lite::NoiseType;
 use voxel_core::generators::base::{VoxelGenerator, VoxelQueryData};
+use voxel_core::generators::graph::expression_node::ExpressionNode;
 use voxel_core::generators::graph::{Graph, GraphGenerator, GraphNodeId, GraphPort, NodeKind};
 use voxel_core::generators::simple::NoiseConfig;
+use voxel_core::generators::spot_noise::SpotNoise;
+use voxel_core::math::interval::{Interval, Interval2, Interval3};
 use voxel_core::math::Vector3i;
 use voxel_core::storage::{Allocator, ChannelId, VoxelBuffer};
 
@@ -177,4 +181,81 @@ fn a_clamp_without_real_bounds_does_not_panic() {
         lod: 0,
     });
     assert!(buffer.get_voxel_f(0, 0, 0, ChannelId::Sdf.index()) < 0.0);
+}
+
+fn block(graph: Graph) -> VoxelBuffer {
+    let mut buffer = VoxelBuffer::new(Allocator::Default);
+    buffer.create(Vector3i::splat(SIZE));
+    GraphGenerator::new(graph).generate_block(VoxelQueryData {
+        buffer: &mut buffer,
+        origin_in_voxels: Vector3i::zero(),
+        lod: 0,
+    });
+    buffer
+}
+
+/// Compiling a function refuses a seventeenth weight. A graph built node by
+/// node does not go that way.
+#[test]
+fn any_number_of_weights_generates_a_block() {
+    let mut g = Graph::new();
+    let y = g.push(NodeKind::InputY);
+    g.push(NodeKind::OutputSdf { a: port(y) });
+    for layer in 0..20 {
+        let weight = g.push(NodeKind::Constant(0.01));
+        g.push(NodeKind::OutputWeight {
+            a: port(weight),
+            layer,
+        });
+    }
+    block(g);
+}
+
+#[test]
+fn an_expression_without_variables_has_its_value() {
+    let mut g = Graph::new();
+    let y = g.push(NodeKind::InputY);
+    let five = g.push(NodeKind::ExpressionInputs {
+        inputs: Vec::new(),
+        expr: Arc::new(ExpressionNode::new("2+3", &[]).unwrap()),
+    });
+    let sdf = g.push(NodeKind::Subtract {
+        a: port(y),
+        b: port(five),
+    });
+    g.push(NodeKind::OutputSdf { a: port(sdf) });
+    let buffer = block(g);
+    for y in 0..SIZE {
+        let sdf = buffer.get_voxel_f(0, y, 0, ChannelId::Sdf.index());
+        assert_eq!(sdf < 0.0, y < 5, "{sdf} at {y}");
+    }
+}
+
+/// The noise compares squares: a radius of -3 has the spots of 3.
+#[test]
+fn a_negative_spot_radius_is_in_the_range() {
+    let spots = SpotNoise::new(7, 10.0, 1.0).unwrap();
+    for block in 0..400 {
+        let x = block as f32 * 3.7;
+        let area = Interval::new(0.0, 4.0);
+        let xs = Interval::new(x, x + 4.0);
+        let radius = Interval::single(-3.0);
+        let flat = spots.range_2d(Interval2 { x: xs, y: area }, radius);
+        let solid = spots.range_3d(
+            Interval3 {
+                x: xs,
+                y: area,
+                z: area,
+            },
+            radius,
+        );
+        for i in 0..81 {
+            let (x, y) = (x + (i % 9) as f32 * 0.5, (i / 9) as f32 * 0.5);
+            assert!(flat.contains_value(spots.noise_2d(x, y, -3.0)));
+            for z in 0..9 {
+                let z = z as f32 * 0.5;
+                assert!(solid.contains_value(spots.noise_3d(x, y, z, -3.0)));
+            }
+        }
+    }
 }

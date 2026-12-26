@@ -149,10 +149,9 @@ impl ExpressionNode {
         eval_node(ast.as_ref(), &self.variable_ports, inputs)
     }
 
-    /// Evaluate the expression for a slice of input values (one per element).
-    /// Returns a Vec<f32> of results.
-    pub fn evaluate_slice(&self, input_ports: &[&[f32]]) -> Vec<f32> {
-        let n = input_ports.first().map(|s| s.len()).unwrap_or(0);
+    /// Evaluate the expression for `n` elements, each port holding a value
+    /// per element. A value that is not there is zero.
+    pub fn evaluate_slice(&self, input_ports: &[&[f32]], n: usize) -> Vec<f32> {
         let mut result = Vec::with_capacity(n);
         for i in 0..n {
             let inputs: Vec<f32> = (0..self.variable_ports.len())
@@ -314,7 +313,7 @@ mod tests {
     fn slice_evaluation() {
         let node = ExpressionNode::new("x + 1", &[("x", 0)]).unwrap();
         let xs = [0.0f32, 1.0, 2.0, 3.0];
-        let result = node.evaluate_slice(&[&xs]);
+        let result = node.evaluate_slice(&[&xs], xs.len());
         assert_eq!(result, vec![1.0, 2.0, 3.0, 4.0]);
     }
 

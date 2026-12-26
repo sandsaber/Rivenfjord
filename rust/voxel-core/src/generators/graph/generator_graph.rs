@@ -937,7 +937,9 @@ fn write_weight_section_slice_mixel4(
             const PIVOT: f32 = 1.0 / 5.0;
             let mut weights = [255u8, 0, 0, 0];
             let mut indices = [0u8; 4];
-            let mut skipped = [0usize; MAX_WEIGHT_OUTPUTS];
+            // No more than the slots there are to fill, however many outputs
+            // a graph built node by node has.
+            let mut skipped = [0usize; 4];
             let mut skipped_count = 0;
             let mut recorded = 0;
             for oi in 0..values.len() {
@@ -949,7 +951,7 @@ fn write_weight_section_slice_mixel4(
                     weights[recorded] = weight_byte(weight);
                     indices[recorded] = layers[oi];
                     recorded += 1;
-                } else {
+                } else if skipped_count < skipped.len() {
                     skipped[skipped_count] = oi;
                     skipped_count += 1;
                 }

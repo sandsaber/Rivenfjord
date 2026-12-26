@@ -419,6 +419,12 @@ fn cell_count(first: f32, last: f32, cell_size: f32) -> Option<u64> {
         .and_then(|span| span.checked_add(1))
 }
 
+/// The largest radius of a range. The noise compares squares, so a negative
+/// radius holds as much as a positive one.
+fn farthest(spot_size: Interval) -> f32 {
+    spot_size.max.max(-spot_size.min)
+}
+
 /// Whether two boxes meet, as upstream's `box_intersects`.
 fn boxes_meet(a_min: [f32; 3], a_max: [f32; 3], b_min: [f32; 3], b_max: [f32; 3]) -> bool {
     (0..3).all(|axis| a_min[axis] < b_max[axis] && b_min[axis] < a_max[axis])
@@ -463,7 +469,7 @@ pub fn spot_noise_2d_range(
                 cell_x,
                 cell_y,
             );
-            let reach = spot_size.max;
+            let reach = farthest(spot_size);
             if boxes_meet(
                 [center_x - reach, center_y - reach, -1.0],
                 [center_x + reach, center_y + reach, 1.0],
@@ -518,7 +524,7 @@ pub fn spot_noise_3d_range(
         for cell_y in cell_index(min_y, cell_size)..=cell_index(max_y, cell_size) {
             for cell_x in cell_index(min_x, cell_size)..=cell_index(max_x, cell_size) {
                 let (center_x, center_y, center_z) = spot_center_3d(config, cell_x, cell_y, cell_z);
-                let reach = spot_size.max;
+                let reach = farthest(spot_size);
                 if boxes_meet(
                     [center_x - reach, center_y - reach, center_z - reach],
                     [center_x + reach, center_y + reach, center_z + reach],

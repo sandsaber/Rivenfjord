@@ -378,12 +378,15 @@ impl NoiseConfig {
         }
         let library = FastNoiseLite::default();
         let fractal_type = self.fractal_type.unwrap_or(library.fractal_type);
-        let octaves = self.fractal_octaves.unwrap_or(library.octaves).max(1);
+        let octaves = self.fractal_octaves.unwrap_or(library.octaves);
         let lacunarity = self.fractal_lacunarity.unwrap_or(library.lacunarity);
         let gain = self.fractal_gain.unwrap_or(library.gain);
         let weighted_strength = self
             .fractal_weighted_strength
             .unwrap_or(library.weighted_strength);
+        let ping_pong_strength = self
+            .fractal_ping_pong_strength
+            .unwrap_or(library.ping_pong_strength);
         let seed = self.seed.unwrap_or(library.seed);
         // One octave at a time: the same noise with no fractal, as a sampler
         // that takes the positions of the box as they are. The offset and the
@@ -401,8 +404,14 @@ impl NoiseConfig {
         };
         let mut amp = Interval::single(fractal_bounding(gain, octaves));
         let mut sum = Interval::single(0.0);
-        let mut range = FULL;
-        for octave in 0..octaves {
+        // A fractal of no octaves is zero. A noise without one is sampled
+        // once, whatever their number says.
+        let mut range = sum;
+        let samples = match fractal_type {
+            FractalType::FBm | FractalType::Ridged | FractalType::PingPong => octaves,
+            _ => 1,
+        };
+        for octave in 0..samples {
             single.sampler_mut().seed = seed.wrapping_add(octave);
             let noise = if octave_box.has_no_end() {
                 FULL
@@ -411,7 +420,7 @@ impl NoiseConfig {
                 match sampler.noise_type {
                     NoiseType::Cellular => octave_box.cellular(&single),
                     kind => steepest(kind, octave_box.z.is_some()).map_or(FULL, |slope| {
-                        octave_box.by_slope(sampler, slope * sampler.frequency)
+                        octave_box.by_slope(sampler, slope * sampler.frequency.abs())
                     }),
                 }
             };
@@ -446,7 +455,23 @@ impl NoiseConfig {
                             Interval::single(weighted_strength),
                         );
                 }
-                // The library's ping-pong has no analysis here, as upstream.
+                // The fold hides where the noise lies: every octave takes its
+                // whole range, as upstream. That is 0 to 1, and with a
+                // negative strength -2 to 0, which the fold does not reach.
+                FractalType::PingPong => {
+                    let fold = if ping_pong_strength < 0.0 {
+                        Interval::new(-2.0, 0.0)
+                    } else {
+                        Interval::new(0.0, 1.0)
+                    };
+                    sum = sum + (fold * 2.0 - 1.0) * amp;
+                    amp = amp
+                        * iv::lerp(
+                            Interval::single(1.0),
+                            fold,
+                            Interval::single(weighted_strength),
+                        );
+                }
                 _ => {
                     range = FULL;
                     break;
@@ -861,6 +886,74 @@ mod tests {
             ..table.clone()
         };
         assert!(far.range_2d(point.0, point.1).max > near.max);
+    }
+
+    /// What an inspector or a script can set, however little sense it makes.
+    #[test]
+    fn unusual_settings_keep_every_sample_within_the_range() {
+        let mut random = Random(0x0dd_5e77);
+        let base = NoiseConfig {
+            frequency: Some(0.004),
+            ..shaped(NoiseType::Perlin, FractalType::FBm, 3, 0.0)
+        };
+        type Change = fn(&mut NoiseConfig);
+        let changes: [(&str, Change); 10] = [
+            ("negative frequency", |c| c.frequency = Some(-0.004)),
+            ("no octaves", |c| c.fractal_octaves = Some(0)),
+            ("negative octaves", |c| c.fractal_octaves = Some(-3)),
+            ("negative lacunarity", |c| c.fractal_lacunarity = Some(-2.0)),
+            ("strong weight", |c| c.fractal_weighted_strength = Some(3.0)),
+            ("negative weight", |c| {
+                c.fractal_weighted_strength = Some(-2.0)
+            }),
+            ("negative ping-pong", |c| {
+                c.fractal_ping_pong_strength = Some(-3.0)
+            }),
+            ("no ping-pong", |c| c.fractal_ping_pong_strength = Some(0.0)),
+            ("negative jitter", |c| c.cellular_jitter = Some(-1.0)),
+            ("warp with a rising gain", |c| {
+                c.warp = Some(Box::new(WarpConfig {
+                    frequency: Some(-0.02),
+                    amplitude: Some(-40.0),
+                    fractal_type: Some(FractalType::DomainWarpIndependent),
+                    fractal_octaves: Some(4),
+                    fractal_gain: Some(2.0),
+                    ..WarpConfig::default()
+                }));
+            }),
+        ];
+        let mut wrong = Vec::new();
+        for (name, change) in changes {
+            for kind in [
+                NoiseType::OpenSimplex2,
+                NoiseType::Cellular,
+                NoiseType::Perlin,
+                NoiseType::Value,
+            ] {
+                for fractal in [
+                    FractalType::None,
+                    FractalType::FBm,
+                    FractalType::Ridged,
+                    FractalType::PingPong,
+                ] {
+                    let mut config = base.clone();
+                    config.noise_type = Some(kind);
+                    config.fractal_type = Some(fractal);
+                    change(&mut config);
+                    for three_d in [false, true] {
+                        let seed = Random(random.0);
+                        let result = std::panic::catch_unwind(|| {
+                            check_boxes(&config, three_d, 40, &mut Random(seed.0));
+                        });
+                        random.next();
+                        if result.is_err() {
+                            wrong.push((name, kind, fractal, three_d));
+                        }
+                    }
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
     }
 
     #[test]

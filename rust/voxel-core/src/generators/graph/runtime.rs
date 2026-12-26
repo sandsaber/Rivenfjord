@@ -1010,7 +1010,7 @@ impl Graph {
                     let zs: Vec<f32> = (0..slice_size)
                         .map(|i| value_at(scratch, z, i, 0.0))
                         .collect();
-                    scratch.put(id, expr.evaluate_slice(&[&xs, &ys, &zs]));
+                    scratch.put(id, expr.evaluate_slice(&[&xs, &ys, &zs], slice_size));
                 }
                 NodeKind::Stepify { x, step } => {
                     let r = binop(scratch, x, step, slice_size, crate::math::funcs::snappedf);
@@ -1100,7 +1100,7 @@ impl Graph {
                         })
                         .collect();
                     let refs: Vec<&[f32]> = slices.iter().map(|s| s.as_slice()).collect();
-                    scratch.put(id, expr.evaluate_slice(&refs));
+                    scratch.put(id, expr.evaluate_slice(&refs, slice_size));
                 }
                 NodeKind::OutputSdf { a }
                 | NodeKind::OutputType { a }
@@ -3300,7 +3300,7 @@ impl CompiledScratch {
                 emit!(0, first, |i| image.sample_bilinear(x[i], y[i]));
             }
             NodeKind::Expression { x, y, z, expr } => {
-                buffers[first] = expr.evaluate_slice(&[col(x), col(y), col(z)]);
+                buffers[first] = expr.evaluate_slice(&[col(x), col(y), col(z)], n);
             }
             NodeKind::Stepify { x, step } => {
                 let (x, step) = (col(x), col(step));
@@ -3346,11 +3346,7 @@ impl CompiledScratch {
                 for port in inputs {
                     columns.push(col(port));
                 }
-                let mut result = expr.evaluate_slice(&columns);
-                // An expression nothing is wired to has no length to take: it
-                // gives zero at every voxel.
-                result.resize(n, 0.0);
-                buffers[first] = result;
+                buffers[first] = expr.evaluate_slice(&columns, n);
             }
             NodeKind::OutputSdf { a }
             | NodeKind::OutputType { a }
