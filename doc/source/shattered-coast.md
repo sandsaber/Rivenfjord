@@ -212,7 +212,9 @@ gravity, rotation and a finite lifetime. You can cut them again with a
 sphere or strike them again with the middle button. Restoring a static wall changes its own field. It does not
 recall pieces already in flight.
 The pool defaults to 64 bodies and a 90-second lifetime. Impacts require
-space for the entire batch. An ordinary brush cut can still retire
+space for the entire batch. Before a hit the game retires pieces at rest,
+the lightest first, until 12 slots are free, so what earlier hits left
+does not refuse the next one. An ordinary brush cut can still retire
 sleeping or older pieces to make room.
 
 ## Leave a bearing intact

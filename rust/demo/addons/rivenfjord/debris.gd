@@ -201,6 +201,26 @@ func available_count(for_actor: Node = null) -> int:
 	return maxi(0, max_bodies - _active.size() - _queued.size() - _reserved - _staged - held)
 
 
+## Retire bodies at rest, the lightest first, until `slots` are free or none
+## is left at rest. Call it before a hit that should not be refused for what
+## earlier ones left behind. Moving bodies, edited ones and `struck` stay.
+## Returns the free slots.
+func make_room(slots: int, struck: Body = null) -> int:
+	if available_count() >= slots or is_busy():
+		return available_count()
+	var resting: Array[Body] = []
+	for body in _active:
+		if body != struck and not body.pending and physical_body(body).sleeping \
+				and not (struck and body.assembly and body.assembly == struck.assembly):
+			resting.append(body)
+	resting.sort_custom(func(a: Body, b: Body) -> bool: return a.mass < b.mass)
+	for body in resting:
+		if available_count() >= slots:
+			break
+		_retire(body, "budget")
+	return available_count()
+
+
 func is_busy() -> bool:
 	return _editing > 0 or _other_work()
 

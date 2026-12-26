@@ -22,6 +22,8 @@ const IMPACT := -2
 const HEAT := -3
 const WATER := -4
 const IGNITE := -5
+## Bodies a hit may need: its own six pieces and what loses its support.
+const HIT_ROOM := 12
 const GROUND_RADII := [1.0,1.5,2.25,3.0,4.0,5.0]
 const WOOD_RADII := [.18,.3,.5,.75,1.2,1.5]
 const Quality := preload("res://quality.gd")
@@ -434,8 +436,9 @@ func impact(contact: Dictionary, radius: float) -> bool:
 	var inward: Vector3 = -contact.normal
 	var mass := 2100.0 * radius * radius * radius
 	var material := 1
+	var body := fortress.debris.member_at_contact(contact)
+	fortress.debris.make_room(HIT_ROOM, body)
 	if kind == Target.FRAGMENT:
-		var body := fortress.debris.member_at_contact(contact)
 		material = fortress.debris.substrates.get(body.source_id, body.paint)
 		if not fortress.debris.strike(contact, radius, mass, 10.0):
 			hud.notify("No room for more debris" if not fortress.debris.available_count() else "Increase the impact radius", 1.0)

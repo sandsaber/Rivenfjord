@@ -147,6 +147,25 @@ func _check() -> String:
 	if _pool.active_count() != 0 or _pool.stats().expired != 1:
 		return "Lifetime did not release a body"
 
+	# Room for a hit is made of what lies still, the lightest first.
+	_pool.lifetime = 0
+	_pool.max_bodies = 4
+	for i in 4:
+		_pool.spawn([_source], pose.translated(Vector3(0, 0, i * 4)), _material, LAYER, "wall")
+	if not await _sync() or _pool.active_count() != 4:
+		return "No bodies to make room of"
+	var lying := _pool.members()
+	for i in 4:
+		lying[i].mass = 40.0 - i * 10.0
+		lying[i].sleeping = i != 3
+	if _pool.make_room(1) != 1 or _pool.owns(lying[2]) or _pool.active_count() != 3:
+		return "Room was not made of the lightest body at rest"
+	if _pool.make_room(1) != 1 or _pool.active_count() != 3:
+		return "More was retired than the room asked for"
+	if _pool.make_room(3, lying[0]) != 2 or not _pool.owns(lying[0]) or not _pool.owns(lying[3]):
+		return "A moving body or the struck one made room"
+	_pool.clear()
+
 	# A body freed by hand leaves the pool's bookkeeping with it: the pool
 	# reports it, gives its slot back and goes on spawning.
 	_pool.max_bodies = 2

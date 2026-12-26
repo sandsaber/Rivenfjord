@@ -91,7 +91,7 @@ piece. Use `intersect_ray()`, then `pool.owns(hit.collider)` and
 | `chain_depth` | 0 | Enable up to four generations of [secondary impacts](fracture.md#chain-impacts-and-overload). Set this before creating the bodies. |
 | `secondary_radius` | 1.1 m | Cap the radius of a hit from moving debris. |
 | `shape_budget` | 32 | Upper bound on collision boxes per moving body. Fewer boxes can close small openings in the physical shape. |
-| `max_bodies` | 64 | Counts active and reserved bodies. An impact needs room for its whole batch. Ordinary spawns can retire older bodies, preferring sleeping ones. |
+| `max_bodies` | 64 | Counts active and reserved bodies. An impact needs room for its whole batch. Call `make_room(slots)` before one to retire the lightest bodies at rest. Ordinary spawns can retire older bodies, preferring sleeping ones. |
 | `lifetime` | 90 s | Retires old debris. Use zero to keep pieces until retirement for another reason. |
 | `spawns_per_frame` | 4 | Limits new body installations per update. |
 | `activation_budget_us` | 1,500 µs | Stops preparing pieces once the current installation crosses this time. |
