@@ -25,7 +25,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [region_file, block_serializer, vox_parser, fastnoise2_tree, replication, instance_data, expression_parser, forest_meta, blocky_id]
+        target: [region_file, block_serializer, vox_parser, fastnoise2_tree, replication, instance_data, expression_parser, forest_meta, blocky_id, variant_wire]
         # A destruction archive holds whole meshes, and its target reads up to
         # 64 KiB of a record; the other parsers are bounded well below 4 KiB.
         include:

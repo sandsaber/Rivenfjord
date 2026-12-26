@@ -26,14 +26,20 @@ lz4_flex = "0.11"
 [[bin]]
 name = "vox_parser"
 path = "fuzz_targets/vox_parser.rs"
+test = false
+doc = false
 
 [[bin]]
 name = "block_serializer"
 path = "fuzz_targets/block_serializer.rs"
+test = false
+doc = false
 
 [[bin]]
 name = "region_file"
 path = "fuzz_targets/region_file.rs"
+test = false
+doc = false
 
 [[bin]]
 name = "fastnoise2_tree"
@@ -74,6 +80,12 @@ doc = false
 [[bin]]
 name = "blocky_id"
 path = "fuzz_targets/blocky_id.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "variant_wire"
+path = "fuzz_targets/variant_wire.rs"
 test = false
 doc = false
 
