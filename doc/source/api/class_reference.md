@@ -78,6 +78,7 @@ Prepares an editable mesh field. Use `rebuild_impact()` to transfer struck mater
 - `landing_joints(material: int, size: Vector3, mass_kg: float, bearings: Vector2, speeds: Vector2, joints: PackedVector2Array) -> Dictionary`
 - `load_prepared(mesh: Mesh, scale: Vector3, bytes: PackedByteArray) -> bool`
 - `load_ratio(material: int, density: float, carried_kg: float) -> float`
+- `loose_samples(seats: Array) -> int`
 - `mass_boxes(budget: int, prefer_hull: bool, substrate: int, density: float, contact_skin: float) -> Dictionary`
 - `mass_center(material: int) -> Vector4`
 - `mass_frame(material: int, density: float, cached: bool) -> Dictionary`
@@ -116,6 +117,7 @@ Prepares an editable mesh field. Use `rebuild_impact()` to transfer struck mater
 - `take_fragments() -> Array`
 - `take_tiles(limit: int, collision: bool, reduce_planar: bool, defer_cuts: bool, adaptive_cuts: bool) -> Array`
 - `tiles_left() -> int`
+- `unjoined(seats: Array) -> Array`
 - `water_adaptive_grid_step(width: int, pitch: float, water: PackedInt64Array, field: PackedFloat32Array, seconds: float, detail: PackedByteArray) -> Dictionary`
 - `water_adaptive_step(width: int, pitch: float, water: PackedInt64Array, field: PackedFloat32Array, particles: PackedFloat32Array, foam: PackedFloat32Array, seconds: float, budget: int) -> Dictionary`
 - `water_debris_forces(width: int, pitch: float, water: PackedInt64Array, field: PackedFloat32Array, samples: PackedFloat32Array, seconds: float) -> Dictionary`

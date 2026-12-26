@@ -6,9 +6,10 @@ use std::sync::Arc;
 use voxel_core::destruction::{
     contact::{contact_patches, ContactGeometry, ContactPatch, ContactPose, ContactSolid},
     source::SourceMesh,
+    support::SupportConfig,
     volume::{Blueprint, Brush, Mode, Operation, Volume},
 };
-use voxel_core::math::{vector3::math as v, Vector3f as V};
+use voxel_core::math::{vector3::math as v, Box3i, Vector3f as V, Vector3i};
 
 const PITCH: f32 = 0.125;
 
@@ -307,4 +308,84 @@ fn a_nick_away_from_the_joint_keeps_the_contact() {
     cut(&mut hung, V::new(0.0, -0.45, 0.0), V::new(3.0, 0.3, 0.5));
     assert!(hung.solid_count() > 0);
     assert_eq!(on_floor(ContactGeometry::Voxels(&hung), &floor), 0.0);
+}
+
+/// Two cuts leave three parts. The bottom plane of the bar runs under all of
+/// them, and only the ends lie on something.
+#[test]
+fn a_part_between_two_cuts_touches_no_seat() {
+    let source = Arc::new(SourceMesh::new(cube(V::new(4.0, 0.25, 0.25))).unwrap());
+    let base = Arc::new(Blueprint::prepare(source, PITCH, 2, false, 1).unwrap());
+    let mut bar = base.instance(Mode::Smooth);
+    let ends = [-3.9_f32, 3.9].map(|x| {
+        let at = (V::new(x, -0.25, 0.0) - bar.origin()) / PITCH;
+        let cell = Vector3i::new(at.x as i32, at.y as i32, at.z as i32);
+        Box3i::new(cell - Vector3i::splat(1), Vector3i::splat(3))
+    });
+    assert_eq!(bar.loose_samples(&ends), Ok(0));
+    for x in [-1.5, 1.5] {
+        cut(&mut bar, V::new(x, 0.0, 0.0), V::new(0.3, 1.0, 1.0));
+    }
+    let middle = bar.loose_samples(&ends).unwrap();
+    assert!(middle > 0 && middle < bar.solid_count(), "{middle}");
+    // Without its seat the end is loose too, and with none there is nothing
+    // to say of a field that something else holds.
+    assert!(bar.loose_samples(&ends[..1]).unwrap() > middle);
+    assert_eq!(bar.loose_samples(&[]), Ok(0));
+
+    let config = SupportConfig {
+        faces: 0,
+        ..SupportConfig::default()
+    };
+    let before = bar.solid_count();
+    let parts = bar.detach(&ends, config).unwrap();
+    assert_eq!(parts.len(), 1);
+    assert_eq!(parts[0].solid_count(), middle);
+    assert_eq!(bar.solid_count(), before - middle);
+    assert_eq!(bar.loose_samples(&ends), Ok(0));
+}
+
+#[test]
+fn a_patch_tells_the_box_its_faces_lie_in() {
+    let base = base();
+    let mut lower = base.instance(Mode::Smooth);
+    let upper = base.instance(Mode::Smooth);
+    cut(&mut lower, V::new(0.0, 1.0, 0.0), V::new(0.25, 0.6, 2.0));
+    let patches = contact(&lower, &upper);
+    assert_eq!(patches.len(), 2);
+    for patch in patches {
+        let side = patch.centroid.x.signum();
+        assert!((patch.lo.y - patch.hi.y).abs() < 1e-3);
+        assert!(patch.lo.x * side > 0.2 && patch.hi.x * side > 0.2);
+        assert!((patch.hi.z - patch.lo.z - 2.0).abs() < 2.0 * PITCH);
+    }
+}
+
+/// A bar with a knob a cell away from it. The field never joined them.
+#[test]
+fn a_detail_the_field_never_joined_goes_with_the_wall_next_to_it() {
+    let mut faces = cube(V::new(2.0, 0.25, 0.25));
+    for mut knob in cube(V::splat(0.15)) {
+        knob.vertices = knob.vertices.map(|p| p + V::new(1.0, 0.52, 0.0));
+        faces.push(knob);
+    }
+    let source = Arc::new(SourceMesh::new(faces).unwrap());
+    let base = Arc::new(Blueprint::prepare(source, PITCH, 2, false, 1).unwrap());
+    let mut bar = base.instance(Mode::Smooth);
+    let end = (V::new(-1.9, -0.25, 0.0) - bar.origin()) / PITCH;
+    let cell = Vector3i::new(end.x as i32, end.y as i32, end.z as i32);
+    let mut held = vec![Box3i::new(cell - Vector3i::splat(1), Vector3i::splat(3))];
+    let knob = bar.loose_samples(&held).unwrap();
+    assert!(knob > 0 && knob < 64, "{knob}");
+    let apart = bar.unjoined(&held).unwrap();
+    assert_eq!(apart.len(), 1);
+    held.extend(apart);
+    assert_eq!(bar.loose_samples(&held), Ok(0));
+
+    // A cut elsewhere leaves it, a cut of the bar under it does not.
+    cut(&mut bar, V::new(-0.5, 0.25, 0.0), V::splat(0.1));
+    assert_eq!(bar.unjoined(&held[..1]).unwrap().len(), 1);
+    cut(&mut bar, V::new(1.0, 0.0, 0.0), V::new(0.5, 0.26, 1.0));
+    assert!(bar.unjoined(&held[..1]).unwrap().is_empty());
+    assert!(bar.loose_samples(&held[..1]).unwrap() >= knob);
 }

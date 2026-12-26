@@ -42,6 +42,10 @@ signal fragments_ready(parts: Array)
 ## Face mask -X=1, +X=2, -Y=4, +Y=8, -Z=16, +Z=32. -1 disables splitting.
 @export_range(-1, 63) var support_faces := 4
 @export var anchors: Array[AABB]
+## Gives the joints the piece rests on, as boxes in local space. While there is
+## one, it replaces `support_faces` and `anchors`: a part that touches none of
+## the joints falls, also from the bottom of the piece.
+var seat_source: Callable
 @export_range(0, 128) var max_fragments := 12
 ## Maximum physical pieces from a direct collide(). The cut keeps all its mass.
 ## Extra detail uses the local chip emitter. Structural releases stay separate.
@@ -603,6 +607,16 @@ func release_supports(generation: int = 0) -> bool:
 	return _advance()
 
 
+## Look for parts that lost what held them since the last rebuild, though the
+## piece itself was not touched.
+func release_loose(generation: int = 0) -> bool:
+	if is_busy() or not _tiles or max_fragments < 1:
+		return false
+	_release_generation = clampi(generation, 0, 4)
+	_redraw = true
+	return prepare() if _phase == Phase.COLD else _advance()
+
+
 func advance_work(collect_only := false) -> void:
 	if managed and is_busy():
 		_advance(collect_only)
@@ -701,7 +715,7 @@ func _step(collect_only := false) -> bool:
 	if _redraw:
 		if not _visible_grid:
 			volume.invalidate_all()
-		var faces := 0 if _release_once else support_faces
+		var faces := 0 if _release_once or not seats().is_empty() else support_faces
 		if restoring and _impact.is_empty() and not _release_once:
 			# The saved bodies already own the detached material.
 			faces = -1
@@ -718,6 +732,17 @@ func _step(collect_only := false) -> bool:
 	_rollback = null
 	_eager = false
 	return true
+
+
+## What holds the parts of the piece: its joints, and the details which the
+## field is too coarse to join to the wall they are on.
+func seats() -> Array[AABB]:
+	var result: Array[AABB] = []
+	if seat_source.is_valid():
+		result.assign(seat_source.call())
+	if volume and not result.is_empty():
+		result.append_array(volume.unjoined(result))
+	return result
 
 
 func _sample_ground() -> bool:
@@ -769,7 +794,8 @@ func _dispatch(faces: int) -> bool:
 				return _abort(volume.error_message())
 	var boxes := []
 	if not _release_once:
-		boxes.assign(anchors)
+		var held := seats()
+		boxes.assign(anchors if held.is_empty() else held)
 	var accepted: bool
 	if _impact.is_empty():
 		accepted = volume.rebuild(threaded, faces, max_fragments, min_samples, boxes)

@@ -303,6 +303,30 @@ impl IRefCounted for RivenVolumeGD {
     }
 }
 
+/// Boxes in the space of the mesh as cells of its field, every cell they
+/// reach included.
+fn anchor_boxes(volume: &Volume, anchors: &[Aabb]) -> Result<Vec<Box3i>, &'static str> {
+    if anchors.len() > 256 {
+        return Err("invalid structure settings");
+    }
+    let mut boxes = Vec::with_capacity(anchors.len());
+    for a in anchors {
+        let lo = (core(a.position) - volume.origin()) / volume.blueprint().pitch();
+        let hi = lo + core(a.size) / volume.blueprint().pitch();
+        if (0..3).any(|i| {
+            !lo[i].is_finite()
+                || !hi[i].is_finite()
+                || lo[i] >= hi[i]
+                || lo[i].abs() > 1e8
+                || hi[i].abs() > 1e8
+        }) {
+            return Err("invalid anchor bounds");
+        }
+        boxes.push(Box3i::from_min_max(floor_to_int(lo), ceil_to_int(hi)));
+    }
+    Ok(boxes)
+}
+
 impl RivenVolumeGD {
     fn write_boxes(
         mut out: VarDictionary,
@@ -403,28 +427,17 @@ impl RivenVolumeGD {
         if !(-1..=64).contains(&support_faces)
             || !(0..=256).contains(&max_fragments)
             || min_samples < 0
-            || anchors.len() > 256
         {
             return self.fail("invalid structure settings");
         }
-        let mut boxes = Vec::new();
-        for entry in anchors.iter_shared() {
-            let Ok(a) = entry.try_to::<Aabb>() else {
-                return self.fail("anchor must be AABB");
-            };
-            let lo = (core(a.position) - volume.origin()) / volume.blueprint().pitch();
-            let hi = lo + core(a.size) / volume.blueprint().pitch();
-            if (0..3).any(|i| {
-                !lo[i].is_finite()
-                    || !hi[i].is_finite()
-                    || lo[i] >= hi[i]
-                    || lo[i].abs() > 1e8
-                    || hi[i].abs() > 1e8
-            }) {
-                return self.fail("invalid anchor bounds");
-            }
-            boxes.push(Box3i::from_min_max(floor_to_int(lo), ceil_to_int(hi)));
-        }
+        let anchors: Result<Vec<Aabb>, _> = anchors.iter_shared().map(|a| a.try_to()).collect();
+        let Ok(anchors) = anchors else {
+            return self.fail("anchor must be AABB");
+        };
+        let boxes = match anchor_boxes(&volume, &anchors) {
+            Ok(boxes) => boxes,
+            Err(message) => return self.fail(message),
+        };
         if self.pending.is_some() {
             return self.fail("volume already busy");
         }
@@ -936,6 +949,10 @@ impl RivenVolumeGD {
                     entry.set("centroid", gd(patch.centroid));
                     entry.set("normal", gd(patch.normal));
                     entry.set("area", patch.area);
+                    entry.set(
+                        "bounds",
+                        Aabb::new(gd(patch.lo), gd(patch.hi) - gd(patch.lo)),
+                    );
                     entry.set("from_material", i32::from(patch.materials[0]));
                     entry.set("to_material", i32::from(patch.materials[1]));
                     out.push(&entry);
@@ -953,6 +970,57 @@ impl RivenVolumeGD {
         self.volume().is_some_and(|v| {
             v.matches_source_in(core(area.position), core(area.position + area.size))
         })
+    }
+    /// Solid samples in the parts of the field that touch none of `seats`,
+    /// boxes in the space of the mesh. Zero when no part touches one, and -1
+    /// for boxes that are not valid.
+    #[func]
+    fn loose_samples(&self, seats: Array<Aabb>) -> i64 {
+        let Some(volume) = self.volume() else {
+            return -1;
+        };
+        let seats: Vec<_> = seats.iter_shared().collect();
+        anchor_boxes(volume, &seats)
+            .and_then(|boxes| volume.loose_samples(&boxes))
+            .map_or_else(
+                |message| {
+                    godot_error!("RivenVolume.loose_samples: {message}");
+                    -1
+                },
+                |count| count as i64,
+            )
+    }
+    /// Boxes in the space of the mesh of the parts that the intact field held
+    /// apart from what rests on `seats`, while they have a solid next to them.
+    /// They belong to it, though no sample joins the two.
+    #[func]
+    fn unjoined(&self, seats: Array<Aabb>) -> Array<Aabb> {
+        let Some(volume) = self.volume() else {
+            return Array::new();
+        };
+        let seats: Vec<_> = seats.iter_shared().collect();
+        let boxes = anchor_boxes(volume, &seats).and_then(|boxes| volume.unjoined(&boxes));
+        match boxes {
+            Ok(boxes) => {
+                let (origin, pitch) = (volume.origin(), volume.blueprint().pitch());
+                let point = |p: voxel_core::math::Vector3i, inset: f32| {
+                    let p = Vector3f::new(p.x as f32, p.y as f32, p.z as f32);
+                    gd(origin + (p + Vector3f::splat(inset)) * pitch)
+                };
+                boxes
+                    .iter()
+                    .map(|b| {
+                        // Inside its outer cells, so that rounding adds none.
+                        let lo = point(b.position, 0.25);
+                        Aabb::new(lo, point(b.position + b.size, -0.25) - lo)
+                    })
+                    .collect()
+            }
+            Err(message) => {
+                godot_error!("RivenVolume.unjoined: {message}");
+                Array::new()
+            }
+        }
     }
     #[func]
     fn contact_lost(&self, area: Aabb) -> bool {

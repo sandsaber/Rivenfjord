@@ -203,6 +203,19 @@ func _measure(edge: Dictionary) -> void:
 		edge.patches = patches
 
 
+## The joints a piece rests on as boxes in the space of its mesh, a cell
+## wider than the faces, so that they reach the first samples behind them.
+func seats(id: String) -> Array[AABB]:
+	var result: Array[AABB] = []
+	var to_local := (_states[id][1] as Transform3D).affine_inverse()
+	for link in _by_piece.get(id, []):
+		var edge := _links[link]
+		if edge.to == _index[id]:
+			for patch: Dictionary in edge.patches:
+				result.append(to_local * patch.bounds.grow(CONTACT_PITCH))
+	return result
+
+
 func update_contacts(id: String, actor: Node3D) -> void:
 	discard_preview()
 	_revision = RefCounted.new()

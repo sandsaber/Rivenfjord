@@ -792,6 +792,75 @@ impl Volume {
         self.field.support.as_ref().map(|t| t.work)
     }
 
+    /// Solid samples in the parts that touch none of `anchors`. It is zero
+    /// where no part touches one: what holds the field is not among them then.
+    pub fn loose_samples(&self, anchors: &[Box3i]) -> Result<usize, &'static str> {
+        let config = SupportConfig {
+            faces: 0,
+            max_fragments: 1,
+            ..SupportConfig::default()
+        };
+        let (report, _) = analyze_occupancy_impl(
+            self.size,
+            self.size.volume_u64() as usize,
+            anchors,
+            config,
+            false,
+            None,
+            || self.field.occupancy(),
+        )
+        .map_err(|_| "invalid support parameters")?;
+        if report.retained_samples == 0 {
+            return Ok(0);
+        }
+        Ok(report.fragments.iter().map(|part| part.indices.len()).sum())
+    }
+
+    /// Boxes of the parts that were apart from the start, as the field is too
+    /// coarse for what joins them to the source: an ornament, the end of a
+    /// bracket. Such a part belongs to the solid next to it and is listed
+    /// while there is one no more than an empty cell away. `anchors` tell the
+    /// body from them.
+    pub fn unjoined(&self, anchors: &[Box3i]) -> Result<Vec<Box3i>, &'static str> {
+        if self.fragment {
+            return Ok(Vec::new());
+        }
+        let len = self.base.samples.len();
+        let config = SupportConfig {
+            faces: 0,
+            max_fragments: super::support::MAX_FRAGMENTS,
+            ..SupportConfig::default()
+        };
+        let (report, mut apart) =
+            analyze_occupancy_impl(self.size, len, anchors, config, false, None, || {
+                self.base.samples.iter().map(|&s| u8::from(s < 0)).collect()
+            })
+            .map_err(|_| "invalid support parameters")?;
+        if report.retained_samples == 0 {
+            return Ok(Vec::new());
+        }
+        for &i in report.fragments.iter().flat_map(|part| &part.indices) {
+            apart[i as usize] = 1;
+        }
+        let joined = |p: Vector3i| {
+            let i = index(p, self.size);
+            self.field[i] < 0 && apart[i] == 0
+        };
+        Ok(report
+            .fragments
+            .iter()
+            .map(|part| part.bounds)
+            .filter(|bounds| {
+                let near = bounds.padded(2).clipped_to_size(self.size);
+                let end = near.position + near.size;
+                (near.position.z..end.z).any(|z| {
+                    (near.position.x..end.x)
+                        .any(|x| (near.position.y..end.y).any(|y| joined(Vector3i::new(x, y, z))))
+                })
+            })
+            .collect())
+    }
+
     /// Extract unsupported islands into tight grids in the same model frame.
     /// Each child preserves source UV projection and can be edited again.
     pub fn detach(

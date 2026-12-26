@@ -1057,6 +1057,14 @@ walls, try `1 | 2`. Set `0` to rely entirely on local `AABB` entries in
 `anchors`. An unanchored object can then detach in full. Set `-1` or
 `max_fragments = 0` to keep disconnected parts on the static actor.
 
+A side of the piece says little about a beam that lies on two walls: its
+bottom also runs over the gap. Set `seat_source` to a `Callable` that
+returns the joints as local `AABB` boxes. While there is at least one, it
+replaces `support_faces` and `anchors`, and a part that touches none of
+them falls. Details that the field is too coarse to join to the wall stay
+with it. After a neighbour is gone, call `release_loose()` on the piece to
+look for such parts without another cut.
+
 Assign `debris_pool` or connect `fragments_ready` before enabling
 detachment. The add-on groups small or excess islands into compound bodies according to `min_samples`
 and `max_fragments`. Use a shared `debris.gd` node under an unscaled

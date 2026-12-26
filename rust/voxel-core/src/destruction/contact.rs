@@ -177,6 +177,9 @@ pub struct ContactPatch {
     /// Area-weighted world direction from the first solid to the second.
     pub normal: Vector3f,
     pub area: f32,
+    /// The least box around the middles of its faces.
+    pub lo: Vector3f,
+    pub hi: Vector3f,
     pub materials: [u8; 2],
 }
 
@@ -348,11 +351,24 @@ fn join(parents: &mut [usize], a: usize, b: usize) {
     parents[a.max(b)] = a.min(b);
 }
 
-#[derive(Default)]
 struct Moments {
     area: f32,
     center: Vector3f,
     normal: Vector3f,
+    lo: Vector3f,
+    hi: Vector3f,
+}
+
+impl Default for Moments {
+    fn default() -> Self {
+        Self {
+            area: 0.0,
+            center: Vector3f::zero(),
+            normal: Vector3f::zero(),
+            lo: Vector3f::splat(f32::INFINITY),
+            hi: Vector3f::splat(f32::NEG_INFINITY),
+        }
+    }
 }
 
 /// Measure surviving patches in world metres. `lo` and `hi` enclose the
@@ -482,6 +498,10 @@ fn measure_lattice(
         total.area += face.area;
         total.center += face.centroid * face.area;
         total.normal += face.normal * face.area;
+        for axis in 0..3 {
+            total.lo[axis] = total.lo[axis].min(face.centroid[axis]);
+            total.hi[axis] = total.hi[axis].max(face.centroid[axis]);
+        }
     }
     moments
         .into_iter()
@@ -493,6 +513,8 @@ fn measure_lattice(
                 faces[i].normal
             },
             area: m.area,
+            lo: m.lo,
+            hi: m.hi,
             materials: faces[i].materials,
         })
         .collect()

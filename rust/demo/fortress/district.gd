@@ -59,6 +59,8 @@ var _in_flight := {}
 var _recheck := false
 var _overloads := {}
 var _waiting_slots := 0
+## The field and the joints each piece was last searched for loose parts with.
+var _settled := {}
 var _ratios := {}
 var _load: Array[String] = []
 var _restoring := false
@@ -171,6 +173,8 @@ func _spawn(id: String, saved: Dictionary) -> void:
 	part.material_id = debris.substrates[id]
 	if source.get_meta("foundation", false):
 		part.ground = _terrain
+	else:
+		part.seat_source = _graph.seats.bind(id)
 	part.structural_material = part.material_id
 	part.build_materials.resize(7)
 	part.build_materials[6] = citadel.charred_wood()
@@ -712,6 +716,8 @@ func _plan_handoff() -> void:
 		return
 	if _pending.is_empty():
 		_forget_plan()
+		if _drop_loose():
+			return
 		if cascading:
 			_assess_loads()
 		if _load_queue.is_empty() and _overloads.is_empty() and not _waiting_slots:
@@ -794,6 +800,32 @@ func _commit_handoff() -> void:
 	_committed_contacts.clear()
 	_publishing = false
 	_batch_stats.max_commit_us = maxi(_batch_stats.max_commit_us, Time.get_ticks_usec() - start)
+
+
+# The support graph lets go of whole pieces. A part of one can lose every
+# joint while the rest still stands: the middle of a beam cut twice, or a half
+# whose own lintel is gone. Look for such parts once the contacts are settled.
+func _drop_loose() -> bool:
+	var dropped := false
+	var room := debris.available_count()
+	for id: String in _graph.ids:
+		var part := actor(id) if _edited.has(id) else null
+		if not part or part.ground or _graph.is_gone(id):
+			continue
+		var joints := _graph.seats(id)
+		var state := [part.volume.revision(), joints]
+		if joints.is_empty() or _settled.get(id) == state:
+			continue
+		if part.volume.loose_samples(part.seats()) > 0:
+			if room < part.max_fragments:
+				_waiting_slots = maxi(_waiting_slots, part.max_fragments)
+				continue
+			if not part.release_loose(_generation):
+				continue
+			room -= part.max_fragments
+			dropped = true
+		_settled[id] = state
+	return dropped
 
 
 # Recompute the contact resultants once per settled wave. Carry a bounded
@@ -1018,6 +1050,7 @@ func restore(saved: Dictionary) -> bool:
 	_aim_id = ""
 	_overloads.clear()
 	_ratios.clear()
+	_settled.clear()
 	_waiting_slots = 0
 	_stats.crushed = 0
 	_restore_bodies = bodies.duplicate(true)

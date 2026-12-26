@@ -197,7 +197,10 @@ range and water geometry.
 At five seconds the server stops mid-fall. Both clients reconnect
 to a new process at the saved tick.
 
-Within each object, Rust checks face-connected solid cells against anchors.
+Within each object, Rust checks face-connected solid cells against the
+joints it still rests on. Cut a beam twice and the middle falls. Cut it
+once and both halves stay, each on its own end: the model does not tip a
+part whose weight lies beside its joint.
 Between objects, a directed graph links parts to their supports. Losing a
 contact can break a link. An alternative connected support can carry the
 load. A narrow, connected pier can still fail if the weight above it
