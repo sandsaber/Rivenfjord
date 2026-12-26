@@ -215,6 +215,37 @@ the theorists' and the skeptic's words are theirs. In short:
   the scheduler's time on K, the frames in a flight's tails, the freezes of the
   quota — `cpu.stat` not read, no rerun with `CPUQuotaPeriodSec=10ms`.
 
+**Round 4, the arms.** The second half of round 4, 2026-12-26: the
+supplement to the rule — after the base of the ladder, before the first arm;
+the lead's decision, the owner not asked
+([Method](#the-rule-of-round-4-second-half--a-supplement-written-after-the-base-of-the-ladder-and-before-any-arm));
+**no default changed, nothing adopted.** The numbers are the scenario's,
+from the [facts](facts/round-4.md) or 5.7's counts ([5.7](5.7-arms-of-round-4.md)). In short:
+
+- **In the tree, on `origin`:** the supplement (`0182246…`), the instruments
+  (`1f48390…`, the probe script alone), the session (`4813604…`), the
+  prototype's record (`27f67a8…`); 33 traces more in `facts/round-4/`.
+- **Measured — one session on K, eight arms of three runs; the session
+  holds.** A and A′: phases 5/5/0/4 frames, (a) 0, (b) 2, (c) 25. **B**
+  (`--plan=inline`), **C** (`--budget-msec=12`) and **D** (both) win by the
+  ladder — (a) 2.5, 2, 6; (c) 16, 22, 13 — none by the standing phases; **E**
+  (physics on a separate thread) wins the ladder and fails *not worse* (step
+  5: 2 frames over 25 ms against 0). C and E are levers, measured as they are.
+- **The stand:** of A's 45 frames over 25 ms all 45 lie on steps where the
+  cgroup froze; at 10 ms 1, at 1 ms 0, the worst frame 57.3 → 28.0 → 18.8 ms
+  — with the same tails at the steps 1–3 and the same three counts, longer
+  tails at 8–12, a dearer publication. The period of K is the owner's to
+  change; numbers and advice in [5.7](5.7-arms-of-round-4.md#the-stand).
+- **The prototype** of [paging-plan-same-tick](hypotheses/paging-plan-same-tick.md)
+  — the plan awaited when the pool is idle — built, flown base ×3, candidate
+  ×3, base ×3: the base's counts in every run, no win, reverted, the
+  confirmer not asked. **By its traces and the engineer's word the candidate
+  flew with the wait off**: the wait, on, is not measured on K
+  ([5.7](5.7-arms-of-round-4.md#the-prototype)).
+- **Not measured.** K is an emulation — one CPU on two cores, no rendering;
+  the budget of publication with rendering; real weak devices, ARM, Apple
+  Silicon. **Not decided:** the period of K, which hypothesis goes next.
+
 The lines this note cites in the three files the metric changed —
 `rust/demo/tools/stream_probe.gd`,
 `rust/voxel-core/benches/block_task_bench.rs` and
