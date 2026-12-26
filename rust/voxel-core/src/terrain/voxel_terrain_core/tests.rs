@@ -9889,6 +9889,10 @@ fn indeterminate_flush_resolution_matrix_is_exact_and_one_shot() {
             },
         );
         push_panicked_flush_and_drain(&mut core, task);
+        assert_eq!(
+            core.indeterminate_persistence_attempt(),
+            Some((checkpoint, checkpoint_generation + 1000))
+        );
         let quarantine_len = core.completion_quarantine.len();
         core.stream = healthy_stream.clone();
 
@@ -10141,6 +10145,10 @@ fn indeterminate_save_resolution_matrix_is_exact_and_one_shot() {
             VoxelBuffer::with_size(Vector3i::splat(2)),
         );
         push_panicked_save_and_drain(&mut core, task);
+        assert_eq!(
+            core.indeterminate_persistence_attempt(),
+            Some((operation, generation + 1000))
+        );
         core.stream = healthy_stream.clone();
 
         core.try_resolve_indeterminate_persistence(operation, resolution)
@@ -10804,9 +10812,8 @@ fn box_difference_returns_removing_slabs() {
     // 6 surrounding slabs. Verify the helper used by paging diffs.
     let outer = Box3i::new(Vector3i::zero(), Vector3i::splat(4));
     let inner = Box3i::new(Vector3i::splat(1), Vector3i::splat(2));
-    let slabs = outer.difference(inner);
-    let cells_in_slabs: i64 = slabs
-        .iter()
+    let cells_in_slabs: i64 = outer
+        .difference_slabs(inner)
         .map(|b| (b.size.x as i64) * (b.size.y as i64) * (b.size.z as i64))
         .sum();
     // 4^3 - 2^3 = 56 cells outside the inner box.
@@ -10814,7 +10821,7 @@ fn box_difference_returns_removing_slabs() {
 
     // A non-overlapping subtraction returns the whole outer box.
     let disjoint = Box3i::new(Vector3i::splat(10), Vector3i::splat(1));
-    assert_eq!(outer.difference(disjoint).len(), 1);
+    assert_eq!(outer.difference_slabs(disjoint).count(), 1);
 }
 
 #[test]
@@ -10861,6 +10868,76 @@ fn fixed_viewer_data_only_skips_mesh_and_halo_at_negative_coordinates() {
     assert_eq!(core.paired_viewers[0].state.mesh_box, requested);
     assert_eq!(core.mesh_blocks().len(), 16);
     assert_eq!(core.loading_blocks[0].len(), 4 * 6 * 4);
+}
+
+#[test]
+fn fixed_viewer_step_keeps_shared_ownership_and_changes_mesh_demand_at_bounds() {
+    let mut core = build_core();
+    let mut moving = ViewerUpdate {
+        id: 1,
+        world_position_voxels: Vector3i::new(976, 0, 0),
+        horizontal_view_distance_voxels: 32,
+        vertical_view_distance_voxels: 32,
+        demand: MeshDemand {
+            visuals: true,
+            collisions: false,
+        },
+    };
+    let stationary = ViewerUpdate {
+        id: 2,
+        world_position_voxels: Vector3i::new(992, 0, 0),
+        ..moving
+    };
+    core.prepare_fixed_viewer_transaction(&[moving, stationary], true, false, false)
+        .unwrap();
+
+    let position = |x| Vector3i::new(x, 0, 0);
+    let physical_request = |core: &VoxelTerrainCore, x| {
+        core.loading_blocks[0][&position(x)]
+            .physical_request
+            .clone()
+            .unwrap()
+    };
+    let leaving = physical_request(&core, 58);
+    let retained = physical_request(&core, 59);
+    let shared = physical_request(&core, 61);
+
+    moving.world_position_voxels.x = 1008;
+    moving.demand = MeshDemand {
+        visuals: false,
+        collisions: true,
+    };
+    core.prepare_fixed_viewer_transaction(&[moving, stationary], true, false, false)
+        .unwrap();
+
+    assert!(!core.loading_blocks[0].contains_key(&position(58)));
+    assert!(leaving.cancellation.is_cancelled());
+    assert_eq!(physical_request(&core, 59).tag, retained.tag);
+    assert_eq!(physical_request(&core, 61).tag, shared.tag);
+    assert!(!retained.cancellation.is_cancelled());
+    assert!(!shared.cancellation.is_cancelled());
+    let refs = |x| {
+        core.loading_blocks[0][&position(x)]
+            .residency
+            .resident_viewers
+    };
+    assert_eq!(refs(59), 1);
+    assert_eq!(refs(61), 2);
+    assert!(!core.loading_blocks[0].contains_key(&position(64)));
+
+    let mesh_refs = |x| {
+        let mesh = &core.mesh_maps[0][&position(x)];
+        (
+            mesh.resident_viewers,
+            mesh.visual_viewers,
+            mesh.collision_viewers,
+        )
+    };
+    assert!(!core.mesh_maps[0].contains_key(&position(59)));
+    assert_eq!(mesh_refs(60), (1, 1, 0));
+    assert_eq!(mesh_refs(61), (2, 1, 1));
+    assert_eq!(mesh_refs(63), (2, 1, 1));
+    assert!(!core.mesh_maps[0].contains_key(&position(64)));
 }
 
 #[test]
@@ -13113,6 +13190,76 @@ fn dormant_variable_core() -> VoxelTerrainCore {
         settings,
     )
     .unwrap()
+}
+
+#[test]
+fn variable_retry_refusal_preserves_the_previous_failure() {
+    for tracked in [false, true] {
+        let mut core = dormant_variable_core();
+        let key = SaveKey::new(Vector3i::zero(), 0);
+        let mut entry =
+            SaveJournalEntry::new_pending(7, 11, VoxelBuffer::with_size(Vector3i::splat(16)));
+        let Some(ActiveSaveAttempt::Pending(pending)) = &mut entry.active else {
+            unreachable!()
+        };
+        pending.meta.retry_count = MAX_AUTOMATIC_SAVE_ATTEMPTS;
+        let error = VoxelStreamError::Io("failed write".into());
+        pending.meta.last_error = Some(error.clone());
+        core.save_journal.insert(key, entry);
+        core.automatic_save_checkpoint_blocked = true;
+        core.next_persistence_attempt_ordinal = u64::MAX;
+        let result = if tracked {
+            core.queue_modified_blocks().map(|_| ())
+        } else {
+            core.flush_pending_saves()
+        };
+        assert!(matches!(
+            result,
+            Err(SaveFlushError::SaveAdmission {
+                error: VoxelTerrainRuntimeError::PersistenceAttemptOverflow { .. }
+            })
+        ));
+        assert!(core.automatic_save_checkpoint_blocked);
+        let meta = core.save_journal[&key].active_meta().unwrap();
+        assert_eq!(meta.retry_count, MAX_AUTOMATIC_SAVE_ATTEMPTS);
+        assert_eq!(meta.last_error, Some(error));
+        assert!(!core.shutdown_in_progress);
+        core.next_persistence_attempt_ordinal = 1;
+        core.shutdown_and_flush().unwrap();
+    }
+}
+
+#[test]
+fn variable_flush_reports_a_write_that_became_uncertain_during_the_drain() {
+    for shutdown in [false, true] {
+        let mut core = dormant_variable_core();
+        core.stream = Arc::new(PersistencePhaseStream::panic_save());
+        core.save_journal.insert(
+            SaveKey::new(Vector3i::zero(), 0),
+            SaveJournalEntry::new_pending(7, 11, VoxelBuffer::with_size(Vector3i::splat(16))),
+        );
+        let result = if shutdown {
+            core.shutdown_and_flush()
+        } else {
+            core.flush_pending_saves()
+        };
+        let Err(SaveFlushError::IndeterminatePersistence { operation }) = result else {
+            panic!("missing uncertain write");
+        };
+        assert_eq!(
+            core.indeterminate_persistence_attempt(),
+            Some((operation, 1))
+        );
+        assert_eq!(core.shutdown_epoch.is_some(), shutdown);
+        core.stream = Arc::new(MemoryStream::new());
+        core.try_resolve_indeterminate_persistence(
+            operation,
+            IndeterminateIoResolution::AssumeNotWrittenAndRetry,
+        )
+        .unwrap();
+        core.shutdown_and_flush().unwrap();
+        assert!(core.indeterminate_persistence_attempt().is_none());
+    }
 }
 
 #[test]
@@ -16596,6 +16743,91 @@ fn refresh_of_a_large_area_spreads_over_updates() {
         .count();
     assert_eq!(carved, expected);
     assert!(expected > 32, "more than one update's share");
+}
+
+#[test]
+fn refresh_keeps_its_prefix_on_failed_publication() {
+    use crate::storage::voxel_data::SharedVoxelDataTransactionReservation;
+    let (mut core, stack) = refresh_terrain(Arc::new(MemoryStream::new()));
+    let position = Vector3i::zero();
+    let center = Vector3i::splat(8);
+    load_generated(&core, position, 0);
+    stack.push(carve(crate::math::Vector3f::new(8., 8., 8.)));
+    let area = Box3i::new(Vector3i::splat(-1_000_000), Vector3i::splat(2_000_000));
+    core.try_refresh_generated_area(&area, 0).unwrap();
+    core.data.set_test_transaction_reservation_failpoint(Some(
+        SharedVoxelDataTransactionReservation::SpatialPreparation,
+    ));
+    assert!(core.try_flush_generated_refresh().is_err());
+    assert_eq!(core.pending_generated_refresh_count(), 1);
+    assert!(sdf_at(&core, position, 0, center) < 0.);
+    core.data.set_test_transaction_reservation_failpoint(None);
+    core.try_refresh_generated_area(&area, 0).unwrap();
+    assert_eq!(core.pending_generated_refresh_count(), 1);
+    core.try_flush_generated_refresh().unwrap();
+    assert_eq!(core.pending_generated_refresh_count(), 0);
+    assert!(sdf_at(&core, position, 0, center) > 0.);
+}
+
+#[test]
+fn filesystem_refresh_checks_on_workers_and_revalidates_edited_blocks() {
+    struct Disk(std::thread::ThreadId, AtomicUsize);
+    impl VoxelStream for Disk {
+        fn get_supported_save_mode(&self) -> crate::streams::SaveMode {
+            crate::streams::SaveMode::Filesystem
+        }
+        fn load_voxel_block(
+            &self,
+            query: crate::streams::VoxelLoadQuery<'_>,
+        ) -> StreamResult<crate::streams::LoadResult> {
+            assert_ne!(std::thread::current().id(), self.0);
+            self.1.fetch_add(1, Ordering::SeqCst);
+            match query.position_in_blocks.x {
+                1 => Ok(crate::streams::LoadResult::Found),
+                2 => Err(VoxelStreamError::Io("read failed".into())),
+                _ => Ok(crate::streams::LoadResult::NotFound),
+            }
+        }
+    }
+    let stream = Arc::new(Disk(std::thread::current().id(), AtomicUsize::new(0)));
+    let (mut core, stack) = refresh_terrain(stream.clone());
+    for x in 0..4 {
+        load_generated(&core, Vector3i::new(x, 0, 0), 0);
+        stack.push(carve(crate::math::Vector3f::new(
+            8. + 16. * x as f32,
+            8.,
+            8.,
+        )));
+    }
+    let area = Box3i::new(Vector3i::zero(), Vector3i::new(64, 16, 16));
+    assert_eq!(core.try_refresh_generated_area(&area, 32).unwrap(), None);
+    core.wait_for_pending_tasks();
+    assert_eq!(stream.1.load(Ordering::SeqCst), 4);
+    core.try_edit_voxel(51, Vector3i::new(56, 8, 8), ChannelId::Type.index())
+        .unwrap()
+        .unwrap();
+    for _ in 0..6 {
+        core.try_process(&[]).unwrap();
+        core.wait_for_pending_tasks();
+        if core.pending_generated_refresh_count() == 0 {
+            break;
+        }
+    }
+    assert_eq!(core.pending_generated_refresh_count(), 0);
+    for x in 0..4 {
+        assert_eq!(
+            sdf_at(&core, Vector3i::new(x, 0, 0), 0, Vector3i::splat(8)) > 0.,
+            x == 0
+        );
+    }
+    assert_eq!(
+        core.data()
+            .block_snapshot(Vector3i::new(3, 0, 0), 0)
+            .unwrap()
+            .voxels()
+            .get_voxel(8, 8, 8, ChannelId::Type.index()),
+        51
+    );
 }
 
 #[test]

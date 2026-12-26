@@ -172,6 +172,20 @@ func check_octree_streaming() -> void:
 	_ok(block_instance(field, Vector3i(-12, 0, 0)) != null
 			and block_instance(field, Vector3i.ZERO) == null,
 		"the legacy forest follows the viewer across negative roots")
+	var second := VoxelViewer.new()
+	second.view_distance = 48
+	field.add_child(second)
+	field.move_child(second, 0)
+	await settle()
+	_ok(block_instance(field, Vector3i(-12, 0, 0)) != null
+			and block_instance(field, Vector3i.ZERO) == null,
+		"legacy octrees follow the last eligible child even when its ID is older")
+	field.move_child(eye, 0)
+	await settle()
+	_ok(block_instance(field, Vector3i.ZERO) != null
+			and block_instance(field, Vector3i(-12, 0, 0)) == null,
+		"reordering viewers changes legacy priority without changing IDs")
+	second.free()
 	eye.free()
 	await settle()
 	_ok(field.get_mesh_block_count() == 0 and field.debug_get_octrees_detailed().is_empty(),

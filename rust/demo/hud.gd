@@ -3,6 +3,7 @@ extends Control
 ## view while the field guide is closed, including on ultrawide displays.
 signal command(action: String)
 
+const Quality = preload("res://quality.gd")
 const Sculptor = preload("res://tools/sculptor.gd")
 const FINISHES := [
 	Color("ada89c"), Color("d2925f"), Color("d4775c"),
@@ -350,6 +351,10 @@ func _draw() -> void:
 		if metrics:
 			var rows := perf.split("\n")
 			rows.append("%s    %s" % [language.text("Profile"), language.text(profile)])
+			if Quality.TERRAIN.has(profile):
+				var terrain: Dictionary = Quality.TERRAIN[profile]
+				rows.append("%s    %d LOD  ·  %d vx" % [language.text("Terrain"),
+					terrain.lod_count, terrain.view_distance])
 			_panel(Rect2(36,133,355,34+rows.size()*29),INK)
 			for i in rows.size():
 				_text(Vector2(55,166+i*29),rows[i],17,MINT if i==0 else PAPER,bold)

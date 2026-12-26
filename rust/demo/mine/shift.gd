@@ -390,6 +390,8 @@ var drag_id := -1
 var drag_start := Vector2.ZERO
 var touch_move := Vector2.ZERO
 var next_slot := 0
+var last_save_attempt := 0
+var save_failed := false
 
 
 func _ready() -> void:
@@ -398,6 +400,7 @@ func _ready() -> void:
 	clock = maxi(0,restored.x)
 	next_slot = 1 if restored.y==0 else 0
 	saved = clock
+	last_save_attempt = clock
 	if not _sync(27,false):
 		get_tree().quit(1)
 		return
@@ -436,23 +439,27 @@ func _ready() -> void:
 	dot.position = get_viewport().get_visible_rect().size*.5-Vector2(5,12)
 	hud.add_child(dot)
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+	get_tree().quit_on_go_back = false
 	manual = true
 
 
-func _save() -> void:
-	if Store.save(Store.PLAY,next_slot,mine)>0:
-		next_slot = 1-next_slot
-		saved = clock
-	else:
+func _save() -> bool:
+	last_save_attempt = clock
+	save_failed = Store.save(Store.PLAY,next_slot,mine)<=0
+	if save_failed:
 		push_error("Mine checkpoint failed")
+		return false
+	next_slot = 1-next_slot
+	saved = clock
+	return true
 
 
 func _notification(what: int) -> void:
 	if not manual:
 		return
 	if what == NOTIFICATION_WM_CLOSE_REQUEST or what == NOTIFICATION_WM_GO_BACK_REQUEST:
-		_save()
-		get_tree().quit()
+		if _save():
+			get_tree().quit()
 	elif what == NOTIFICATION_APPLICATION_PAUSED:
 		_save()
 
@@ -462,8 +469,8 @@ func _input(event: InputEvent) -> void:
 		return
 	if event is InputEventKey and event.pressed and not event.echo:
 		if event.physical_keycode==KEY_ESCAPE:
-			_save()
-			get_tree().quit()
+			if _save():
+				get_tree().quit()
 		elif event.physical_keycode==KEY_E:
 			action = true
 		elif event.physical_keycode==KEY_F5:
@@ -535,7 +542,8 @@ func _physics_process(dt: float) -> void:
 			failed = true
 			return
 		_display()
-		if clock-saved>=150:
+		if clock-last_save_attempt>=150:
 			_save()
 	var controls := "WASD   Move    Click   Mine    F5   Save" if not OS.has_feature("android") else "Left drag   Move    Right drag   Look    Lower right   Mine"
-	status.text = "DEEP SHIFT   /   %d chunks    %d cells removed    Save %d\n%s"%[pages.size(),last[1] if last.size()>1 else 0,saved,controls]
+	var checkpoint := "Save failed at %d" % last_save_attempt if save_failed else "Save %d" % saved
+	status.text = "DEEP SHIFT   /   %d chunks    %d cells removed    %s\n%s"%[pages.size(),last[1] if last.size()>1 else 0,checkpoint,controls]

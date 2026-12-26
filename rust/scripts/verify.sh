@@ -3,6 +3,8 @@
 # fails: the `verify` job of .github/workflows/rust.yml, its Cargo commands in
 # its order, then the Python tests of scripts/tests.
 #
+# Unlike godot-smoke, --with-godot uses local Godot in debug and omits the
+# 4.7.2 pin, release pass, Zstd with script callbacks and package-desktop.py.
 # Usage:  scripts/verify.sh [--with-godot] [--with-api] [--with-tsan] [--with-audit]
 #                          [--skip-build] [--dry-run]
 #

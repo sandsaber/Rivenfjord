@@ -333,6 +333,13 @@ impl VoxelDataMap {
         self.blocks.keys().copied()
     }
 
+    pub(crate) fn modified_blocks(&self) -> impl Iterator<Item = (Vector3i, &VoxelDataBlock)> {
+        self.blocks
+            .iter()
+            .filter(|(_, block)| block.is_modified())
+            .map(|(&position, block)| (position, block))
+    }
+
     /// Visits every block of the map that is edited and holds voxels, with
     /// its payload revision, in one pass over the map.
     pub fn for_each_edited_block(&self, mut visit: impl FnMut(Vector3i, u64, &VoxelBuffer)) {

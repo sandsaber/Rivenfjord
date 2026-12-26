@@ -8,8 +8,10 @@
 
 pub(crate) mod lod_fade;
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
+use std::rc::Rc;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -18,7 +20,7 @@ use godot::classes::{
     ArrayMesh, CollisionShape3D, ConcavePolygonShape3D, INode3D, Image, Material, MeshInstance3D,
     StaticBody3D,
 };
-use godot::obj::{EngineBitfield, EngineEnum};
+use godot::obj::{EngineBitfield, EngineEnum, InstanceId};
 use godot::prelude::*;
 
 use voxel_core::engine::MeshingDependency;
@@ -28,8 +30,8 @@ use voxel_core::meshers::{
 };
 use voxel_core::storage::{ChannelDepth, ChannelId, VoxelData, VoxelFormat};
 use voxel_core::terrain::{
-    CoverageFeature, MeshDemand, SaveFlushError, TickTimings, TransitionMask, ViewerUpdate,
-    VoxelTerrainCore, VoxelTerrainEvent, VoxelTerrainRuntimeError,
+    CoverageFeature, MeshDemand, SaveFlushError, TickTimings, TransitionMask, ViewerId,
+    ViewerUpdate, VoxelTerrainCore, VoxelTerrainEvent, VoxelTerrainRuntimeError,
 };
 
 /// Alias for the Godot-side `Vector3i` (`godot::builtin::Vector3i`). Used in
@@ -45,6 +47,73 @@ fn core_vector3i_from_godot(value: Vector3iGd) -> Vector3i {
 /// Converts the engine-agnostic voxel-core `Vector3i` to a Godot `Vector3i`.
 fn godot_vector3i_from_core(value: Vector3i) -> Vector3iGd {
     Vector3iGd::new(value.x, value.y, value.z)
+}
+
+/// A decision is valid for just one physical attempt on this node and scene.
+/// A repeated exit, a new core, or another write invalidates an old answer.
+fn recovery_ticket(owner: InstanceId, scene: u64, attempt: u64) -> GString {
+    GString::from(&format!("{}-{scene}-{attempt}", owner.to_i64()))
+}
+
+pub(crate) fn persistence_info(
+    core: Option<&VoxelTerrainCore>,
+    owner: InstanceId,
+    scene: u64,
+) -> VarDictionary {
+    use voxel_core::terrain::PersistenceOperation;
+    let mut info = VarDictionary::new();
+    if let Some((operation, attempt)) =
+        core.and_then(VoxelTerrainCore::indeterminate_persistence_attempt)
+    {
+        info.set("ticket", &recovery_ticket(owner, scene, attempt));
+        match operation {
+            PersistenceOperation::Save {
+                location,
+                block_revision,
+                save_generation,
+            } => {
+                info.set("operation", "save");
+                info.set("position", godot_vector3i_from_core(location.position));
+                info.set("lod", i32::from(location.lod_index));
+                info.set("revision", block_revision.to_string());
+                info.set("generation", save_generation.to_string());
+            }
+            PersistenceOperation::Flush {
+                checkpoint_generation,
+            } => {
+                info.set("operation", "flush");
+                info.set("generation", checkpoint_generation.to_string());
+            }
+        }
+    }
+    info
+}
+
+pub(crate) fn resolve_persistence(
+    core: Option<&mut VoxelTerrainCore>,
+    owner: InstanceId,
+    scene: u64,
+    ticket: GString,
+    decision: GString,
+) -> bool {
+    use voxel_core::terrain::IndeterminateIoResolution;
+    let Some(core) = core else { return false };
+    let Some((operation, attempt)) = core.indeterminate_persistence_attempt() else {
+        return false;
+    };
+    if ticket != recovery_ticket(owner, scene, attempt) {
+        return false;
+    }
+    let resolution = match decision.to_string().as_str() {
+        "retry" => IndeterminateIoResolution::AssumeNotWrittenAndRetry,
+        "confirm" => IndeterminateIoResolution::AssumeWrittenAndFlush,
+        _ => return false,
+    };
+    if let Err(error) = core.try_resolve_indeterminate_persistence(operation, resolution) {
+        godot_error!("Cannot resolve persistence operation: {error:?}");
+        return false;
+    }
+    true
 }
 
 pub(crate) const MAX_RAYCAST_STEPS: u32 = 65_536;
@@ -735,34 +804,28 @@ pub(crate) struct SaveFlushOutcome {
     pub succeeded: bool,
 }
 
-/// Inspect edits before paging can evict their voxels, and before an explicit
-/// save even if the new mesh has not arrived yet. Pass the core directly:
-/// while the terrain is borrowed its children must not call back into it.
+/// Inspect edits before an explicit save even if the new mesh has not
+/// arrived yet. The terrain is borrowed, so its children take the core
+/// directly.
 pub(crate) fn update_child_instance_saves(
     core: &mut VoxelTerrainCore,
     children: Array<Gd<Node>>,
     smooth: bool,
-    flush: bool,
 ) -> SaveFlushOutcome {
     let mut outcome = SaveFlushOutcome {
         total_tasks: 0,
         succeeded: true,
     };
     let edits = core.take_edited_surface_blocks();
-    if edits.is_empty() && !flush {
-        return outcome;
-    }
     for child in children.iter_shared() {
         let Ok(mut instancer) = child.try_cast::<crate::instancer::VoxelInstancerGD>() else {
             continue;
         };
         let mut instancer = instancer.bind_mut();
         instancer.capture_surface_edits(core, smooth, &edits);
-        if flush {
-            let instances = instancer.flush_instance_saves();
-            outcome.total_tasks += instances.total_tasks;
-            outcome.succeeded &= instances.succeeded;
-        }
+        let instances = instancer.flush_instance_saves();
+        outcome.total_tasks += instances.total_tasks;
+        outcome.succeeded &= instances.succeeded;
     }
     outcome
 }
@@ -779,7 +842,7 @@ pub(crate) fn change_mesh_grid(
         godot_error!("Cannot change terrain mesh grid: {error}");
         return false;
     }
-    if !update_child_instance_saves(core, children.clone(), smooth, true).succeeded {
+    if !update_child_instance_saves(core, children.clone(), smooth).succeeded {
         return false;
     }
     // Every instancer saves before any of them lets go of its blocks: a
@@ -897,7 +960,7 @@ pub(crate) fn save_tracker(
     let Some(core) = core else {
         return tracker;
     };
-    let mut instances = update_child_instance_saves(core, children, smooth, true);
+    let mut instances = update_child_instance_saves(core, children, smooth);
     let progress = match core.queue_modified_blocks() {
         Ok(progress) => Some(progress),
         Err(error) => {
@@ -935,19 +998,97 @@ pub(crate) fn data_block_enter_info(
     )
 }
 
-/// What a terrain needs to know of a viewer beyond what the core takes.
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct ViewerScript {
-    /// The network peer the viewer stands for.
-    pub(crate) network_peer_id: i32,
-    /// Whether the viewer asks to be told of the data blocks entering its
-    /// reach.
-    pub(crate) requires_data_block_notifications: bool,
+#[derive(Default)]
+struct TrackedTerrainChildren {
+    viewers: HashMap<InstanceId, (ViewerId, Gd<VoxelViewer>)>,
+    instancers: HashMap<InstanceId, Gd<crate::instancer::VoxelInstancerGD>>,
 }
 
-/// The viewers among `children` for the core, each with its
-/// [`ViewerScript`] at the same index.
-pub(crate) fn collect_child_viewers_with_scripts<I>(
+/// Track the direct children that paging uses. Meshes remain direct children
+/// and never enter either map. The callbacks do not borrow the terrain, which
+/// can be publishing a mesh or running a script callback at the time.
+pub(crate) struct TerrainChildren(Rc<RefCell<TrackedTerrainChildren>>);
+
+impl TerrainChildren {
+    pub(crate) fn watch(base: &Base<Node3D>) -> Self {
+        let node = base.to_init_gd().upcast::<Node>();
+        let children = Rc::new(RefCell::new(TrackedTerrainChildren::default()));
+        let entering = children.clone();
+        let terrain_id = node.instance_id();
+        node.signals()
+            .child_entered_tree()
+            .connect(move |child: Gd<Node>| {
+                let id = child.instance_id();
+                let viewer = child.clone().try_cast::<VoxelViewer>().ok();
+                let instancer = child.try_cast::<crate::instancer::VoxelInstancerGD>().ok();
+                if viewer.is_none() && instancer.is_none() {
+                    return;
+                }
+                let Ok(terrain) = Gd::<Node>::try_from_instance_id(terrain_id) else {
+                    return;
+                };
+                // Match get_children()'s exclusion of internal children. Only
+                // viewer and instancer arrivals need this check.
+                if !terrain
+                    .get_children()
+                    .iter_shared()
+                    .any(|child| child.instance_id() == id)
+                {
+                    return;
+                }
+                if let Some(viewer) = viewer {
+                    let viewer_id = viewer.bind().viewer_id;
+                    entering
+                        .borrow_mut()
+                        .viewers
+                        .insert(id, (viewer_id, viewer));
+                }
+                if let Some(instancer) = instancer {
+                    entering.borrow_mut().instancers.insert(id, instancer);
+                }
+            });
+        let exiting = children.clone();
+        node.signals()
+            .child_exiting_tree()
+            .connect(move |child: Gd<Node>| {
+                let id = child.instance_id();
+                let mut exiting = exiting.borrow_mut();
+                exiting.viewers.remove(&id);
+                exiting.instancers.remove(&id);
+            });
+        Self(children)
+    }
+
+    pub(crate) fn viewers(&self) -> Vec<Gd<VoxelViewer>> {
+        let mut viewers: Vec<_> = self.0.borrow().viewers.values().cloned().collect();
+        viewers.sort_unstable_by_key(|(id, _)| *id);
+        viewers.into_iter().map(|(_, viewer)| viewer).collect()
+    }
+
+    pub(crate) fn capture_instance_edits(&self, core: &mut VoxelTerrainCore, smooth: bool) {
+        let edits = core.take_edited_surface_blocks();
+        if edits.is_empty() {
+            return;
+        }
+        let instancers: Vec<_> = self.0.borrow().instancers.values().cloned().collect();
+        for mut instancer in instancers {
+            instancer
+                .bind_mut()
+                .capture_surface_edits(core, smooth, &edits);
+        }
+    }
+}
+
+/// The script notification requested by a viewer. The child determines
+/// priority if more than one viewer requests notification of the same block.
+struct ViewerScript {
+    viewer: Gd<VoxelViewer>,
+    update: ViewerUpdate,
+    network_peer_id: i32,
+}
+
+/// The viewers for the core, along with any notifications they requested.
+fn collect_child_viewers_with_scripts<I>(
     children: I,
     terrain_transform: Transform3D,
     log_prefix: &str,
@@ -955,7 +1096,7 @@ pub(crate) fn collect_child_viewers_with_scripts<I>(
     generate_collision: bool,
 ) -> (Vec<ViewerUpdate>, Vec<ViewerScript>)
 where
-    I: IntoIterator<Item = Gd<Node>>,
+    I: IntoIterator<Item = Gd<VoxelViewer>>,
 {
     let mut scripts = Vec::new();
     let viewers = collect_child_viewers_with(
@@ -1366,6 +1507,32 @@ pub(crate) fn shutdown_core_retaining_on_error<T, E>(
     Ok(true)
 }
 
+pub(crate) fn shutdown_terrain_core(
+    core: &mut Option<VoxelTerrainCore>,
+    class: &str,
+    children: Array<Gd<Node>>,
+    smooth: bool,
+) -> bool {
+    // An explicit stop can precede child exit notifications. Capture
+    // surface edits and preserve pending instance layers across retries.
+    if let Some(active) = core.as_mut() {
+        if !update_child_instance_saves(active, children, smooth).succeeded {
+            godot_error!("{class} shutdown failed: pending instance layers");
+            return false;
+        }
+    }
+    match shutdown_core_retaining_on_error(core, VoxelTerrainCore::shutdown_and_flush) {
+        Ok(_) => true,
+        Err(error) => {
+            godot_error!("{class} shutdown failed: {error}");
+            if let Some(core) = core.as_ref() {
+                log_save_failures(&format!("{class} shutdown retained save"), core);
+            }
+            false
+        }
+    }
+}
+
 pub(crate) fn format_save_failure(
     failure: &voxel_core::terrain::UnsavedBlockSaveDetails,
 ) -> String {
@@ -1409,7 +1576,9 @@ pub(crate) fn log_save_failures(context: &str, core: &VoxelTerrainCore) {
 #[class(base = Node3D, tool)]
 pub struct VoxelTerrain {
     base: Base<Node3D>,
+    terrain_children: TerrainChildren,
     core: Option<VoxelTerrainCore>,
+    shutdown_pending: bool,
     mesh_instances: HashMap<MeshBlockRenderId, RenderedMeshBlock>,
     render_state: RenderState,
     /// Monotonic counter bumped whenever a mesh block is created, updated,
@@ -1591,8 +1760,10 @@ pub struct VoxelTerrain {
 impl INode3D for VoxelTerrain {
     fn init(base: Base<Node3D>) -> Self {
         Self {
+            terrain_children: TerrainChildren::watch(&base),
             base,
             core: None,
+            shutdown_pending: false,
             mesh_instances: HashMap::new(),
             mesh_revision: 0,
             scene_generation: 0,
@@ -1651,6 +1822,12 @@ impl INode3D for VoxelTerrain {
             generator: PhantomVar::default(),
             mesher: PhantomVar::default(),
             format: PhantomVar::default(),
+        }
+    }
+
+    fn enter_tree(&mut self) {
+        if self.shutdown_pending {
+            self.shutdown_and_flush();
         }
     }
 
@@ -1713,16 +1890,15 @@ impl INode3D for VoxelTerrain {
     }
 
     fn process(&mut self, _delta: f64) {
-        if self.core.is_none() {
+        if self.shutdown_pending || self.core.is_none() {
             return;
         }
         // The node is in its tree here, and what this update makes is for
         // that scene. It is applied only while the node stayed there.
         let generation = self.scene_generation;
         let timed = self.update_timings.begin_update();
-        let children = self.base().get_children();
-        let (viewers, viewer_scripts) = collect_child_viewers_with_scripts(
-            children.iter_shared(),
+        let (viewers, mut viewer_scripts) = collect_child_viewers_with_scripts(
+            self.viewer_nodes(),
             self.base().get_global_transform(),
             "VoxelTerrain",
             |viewer_distance| clamp_view_distance(i64::from(viewer_distance)),
@@ -1734,12 +1910,8 @@ impl INode3D for VoxelTerrain {
             let Some(core) = self.core.as_mut() else {
                 return;
             };
-            update_child_instance_saves(
-                core,
-                children,
-                surface_is_smooth(self.mesher_resource.as_ref()),
-                false,
-            );
+            self.terrain_children
+                .capture_instance_edits(core, surface_is_smooth(self.mesher_resource.as_ref()));
             let edited_areas: Vec<_> = core
                 .take_edited_areas()
                 .into_iter()
@@ -1759,32 +1931,32 @@ impl INode3D for VoxelTerrain {
                     // block is within its reach.
                     let tell_all = self.block_enter_notification_enabled_value;
                     let block_size = i32::try_from(core.data().block_size()).unwrap_or(16);
-                    let asking_exists = viewer_scripts
-                        .iter()
-                        .any(|script| script.requires_data_block_notifications);
                     let mut told = Told::default();
-                    if tell_all || asking_exists {
+                    if tell_all || !viewer_scripts.is_empty() {
+                        // Paging uses ID order. Keep scene order for overlapping
+                        // requests and only consult it when there is a choice.
+                        if viewer_scripts.len() > 1
+                            && events
+                                .iter()
+                                .any(|event| matches!(event, VoxelTerrainEvent::DataBlockLoaded(_)))
+                        {
+                            viewer_scripts.sort_by_cached_key(|script| script.viewer.get_index());
+                        }
                         told.entered = events
                             .iter()
                             .filter_map(|event| match event {
                                 voxel_core::terrain::VoxelTerrainEvent::DataBlockLoaded(loc) => {
-                                    // The first viewer asking for it that watches the block.
-                                    let asking =
-                                        viewers.iter().enumerate().find(|(index, viewer)| {
-                                            viewer_scripts.get(*index).is_some_and(|script| {
-                                                script.requires_data_block_notifications
-                                            }) && viewer_watches_block(
-                                                viewer,
-                                                loc.position,
-                                                block_size,
-                                            )
-                                        });
+                                    let asking = viewer_scripts.iter().find(|script| {
+                                        viewer_watches_block(
+                                            &script.update,
+                                            loc.position,
+                                            block_size,
+                                        )
+                                    });
                                     if !tell_all && asking.is_none() {
                                         return None;
                                     }
-                                    let peer_id = asking
-                                        .and_then(|(index, _)| viewer_scripts.get(index))
-                                        .map_or(0, |script| script.network_peer_id);
+                                    let peer_id = asking.map_or(0, |script| script.network_peer_id);
                                     Some(data_block_enter_info(core, loc.position, peer_id))
                                 }
                                 _ => None,
@@ -1907,20 +2079,7 @@ impl INode3D for VoxelTerrain {
     }
 
     fn exit_tree(&mut self) {
-        self.scene_generation = self.scene_generation.wrapping_add(1);
-        match shutdown_core_retaining_on_error(&mut self.core, |core| core.shutdown_and_flush()) {
-            Ok(_) => {
-                // Godot calls `_ready` only once by default. A successfully
-                // torn-down node needs a new core if it is later re-added.
-                self.base_mut().request_ready();
-            }
-            Err(error) => {
-                godot_error!("VoxelTerrain shutdown failed: {error}");
-                if let Some(core) = self.core.as_ref() {
-                    log_save_failures("VoxelTerrain shutdown retained save", core);
-                }
-            }
-        }
+        self.shutdown_and_flush();
         for (_, mut rendered) in self.mesh_instances.drain() {
             rendered.instance.queue_free();
         }
@@ -3276,6 +3435,10 @@ impl VoxelTerrain {
         self.get_max_view_distance()
     }
 
+    pub(crate) fn viewer_nodes(&self) -> Vec<Gd<VoxelViewer>> {
+        self.terrain_children.viewers()
+    }
+
     /// Whether the surface of this terrain is made of distances rather than
     /// block models.
     pub(crate) fn surface_is_smooth(&self) -> bool {
@@ -3348,12 +3511,52 @@ impl VoxelTerrain {
             .is_some_and(|outcome| outcome.succeeded)
     }
 
+    /// The first ambiguous save or checkpoint, or an empty dictionary.
+    #[func]
+    fn get_indeterminate_persistence(&self) -> VarDictionary {
+        crate::terrain::persistence_info(
+            self.core.as_ref(),
+            self.base().instance_id(),
+            self.scene_generation,
+        )
+    }
+
+    /// Resolve only after verifying the store. A stale ticket is rejected.
+    #[func]
+    fn resolve_indeterminate_persistence(&mut self, ticket: GString, decision: GString) -> bool {
+        let owner = self.base().instance_id();
+        crate::terrain::resolve_persistence(
+            self.core.as_mut(),
+            owner,
+            self.scene_generation,
+            ticket,
+            decision,
+        )
+    }
+
+    /// Stops paging and saves dirty blocks before removal. On failure the
+    /// journal remains available to retry this call after fixing the stream.
+    #[func]
+    fn shutdown_and_flush(&mut self) -> bool {
+        self.scene_generation = self.scene_generation.wrapping_add(1);
+        let children = self.base().get_children();
+        let smooth = self.surface_is_smooth();
+        let succeeded =
+            crate::terrain::shutdown_terrain_core(&mut self.core, "VoxelTerrain", children, smooth);
+        self.shutdown_pending = !succeeded;
+        if succeeded {
+            // This includes a successful manual retry while out of tree.
+            self.base_mut().request_ready();
+        }
+        succeeded
+    }
+
     /// The flush, with how many blocks it had to save. `None` when the
     /// terrain is not ready, so that it has nothing to save.
     fn flush_saves_counted(&mut self) -> Option<SaveFlushOutcome> {
         let children = self.base().get_children();
         let smooth = self.surface_is_smooth();
-        let instances = update_child_instance_saves(self.core.as_mut()?, children, smooth, true);
+        let instances = update_child_instance_saves(self.core.as_mut()?, children, smooth);
         let mut pending_ops = Vec::new();
         let mut total_tasks = 0;
         let result: Result<bool, SaveFlushError> = {
@@ -3824,7 +4027,9 @@ impl VoxelTerrain {
             dir_z,
             max_distance,
         ]) else {
-            godot_error!("VoxelTerrain.raycast: inputs must be finite, f32-representable, and non-negative in distance");
+            godot_error!(
+                "VoxelTerrain.raycast: inputs must be finite, f32-representable, and non-negative in distance"
+            );
             return PackedFloat32Array::new();
         };
         let missed = PackedFloat32Array::from(&[0.0, 0.0, 0.0, 0.0]);
@@ -3908,7 +4113,9 @@ impl VoxelTerrain {
     #[func]
     fn voxel_to_data_block(&self, voxel_pos: Vector3) -> Vector3iGd {
         let Some(pos) = cells_from(voxel_pos) else {
-            godot_error!("VoxelTerrain.voxel_to_data_block: position must be finite and within the voxel range");
+            godot_error!(
+                "VoxelTerrain.voxel_to_data_block: position must be finite and within the voxel range"
+            );
             return Vector3iGd::ZERO;
         };
         let block_size = self.get_data_block_size();
@@ -4791,7 +4998,7 @@ pub(crate) fn collect_child_viewers<I>(
     generate_collision: bool,
 ) -> Vec<ViewerUpdate>
 where
-    I: IntoIterator<Item = Gd<Node>>,
+    I: IntoIterator<Item = Gd<VoxelViewer>>,
 {
     collect_child_viewers_with(
         children,
@@ -4803,8 +5010,8 @@ where
     )
 }
 
-/// [`collect_child_viewers`], also filling `scripts`, when given, with one
-/// [`ViewerScript`] per viewer it keeps.
+/// [`collect_child_viewers`], also recording requests for script
+/// notifications when `scripts` is given.
 fn collect_child_viewers_with<I>(
     children: I,
     terrain_transform: Transform3D,
@@ -4814,51 +5021,51 @@ fn collect_child_viewers_with<I>(
     mut scripts: Option<&mut Vec<ViewerScript>>,
 ) -> Vec<ViewerUpdate>
 where
-    I: IntoIterator<Item = Gd<Node>>,
+    I: IntoIterator<Item = Gd<VoxelViewer>>,
 {
     let mut viewers = Vec::new();
-    let mut id = 1u32;
     let editor_hint = godot::classes::Engine::singleton().is_editor_hint();
-    for child in children {
-        if let Ok(viewer) = child.try_cast::<VoxelViewer>() {
-            let viewer = viewer.bind();
-            if !viewer_streams(editor_hint, viewer.enabled_in_editor) {
-                continue;
-            }
-            let horizontal = viewer.view_distance_voxels();
-            let vertical =
-                viewer_vertical_distance(horizontal, viewer.get_view_distance_vertical_ratio());
-            let Ok((world_position_voxels, horizontal, vertical)) = viewer_in_terrain_space(
-                terrain_transform,
-                viewer.get_world_position(),
-                horizontal,
-                vertical,
-            ) else {
-                godot_error!("{log_prefix}.process: terrain transform/viewer must be finite, invertible and within coordinate range");
-                continue;
-            };
-            if let Some(scripts) = scripts.as_deref_mut() {
-                scripts.push(ViewerScript {
-                    network_peer_id: viewer.get_network_peer_id(),
-                    requires_data_block_notifications: viewer
-                        .is_requiring_data_block_notifications(),
-                });
-            }
-            let view_distance = distance(horizontal);
-            let vertical = distance(vertical);
-            viewers.push(ViewerUpdate {
-                id,
-                world_position_voxels,
-                horizontal_view_distance_voxels: view_distance,
-                vertical_view_distance_voxels: vertical,
-                demand: viewer_mesh_demand(
-                    generate_collision,
-                    viewer.is_requiring_visuals(),
-                    viewer.is_requiring_collisions(),
-                ),
-            });
-            id += 1;
+    for node in children {
+        let viewer = node.bind();
+        if !viewer_streams(editor_hint, viewer.enabled_in_editor) {
+            continue;
         }
+        let horizontal = viewer.view_distance_voxels();
+        let vertical =
+            viewer_vertical_distance(horizontal, viewer.get_view_distance_vertical_ratio());
+        let Ok((world_position_voxels, horizontal, vertical)) = viewer_in_terrain_space(
+            terrain_transform,
+            viewer.get_world_position(),
+            horizontal,
+            vertical,
+        ) else {
+            godot_error!(
+                "{log_prefix}.process: terrain transform/viewer must be finite, invertible and within coordinate range"
+            );
+            continue;
+        };
+        let update = ViewerUpdate {
+            id: viewer.viewer_id,
+            world_position_voxels,
+            horizontal_view_distance_voxels: distance(horizontal),
+            vertical_view_distance_voxels: distance(vertical),
+            demand: viewer_mesh_demand(
+                generate_collision,
+                viewer.is_requiring_visuals(),
+                viewer.is_requiring_collisions(),
+            ),
+        };
+        if let Some(scripts) = scripts
+            .as_deref_mut()
+            .filter(|_| viewer.is_requiring_data_block_notifications())
+        {
+            scripts.push(ViewerScript {
+                viewer: node.clone(),
+                update,
+                network_peer_id: viewer.get_network_peer_id(),
+            });
+        }
+        viewers.push(update);
     }
     viewers
 }
@@ -5523,6 +5730,7 @@ pub(crate) fn viewer_streams(editor_hint: bool, enabled_in_editor: bool) -> bool
 #[class(base = Node3D, tool)]
 pub struct VoxelViewer {
     base: Base<Node3D>,
+    viewer_id: ViewerId,
     /// View distance in voxels (horizontal and vertical).
     #[export]
     #[var(get = get_view_distance, set = set_view_distance)]
@@ -5556,8 +5764,15 @@ pub struct VoxelViewer {
 #[godot_api]
 impl INode3D for VoxelViewer {
     fn init(base: Base<Node3D>) -> Self {
+        // The core uses u32 IDs. Never narrow a Godot instance ID or reuse
+        // a paging identity after a viewer has been removed.
+        static NEXT_VIEWER_ID: AtomicU32 = AtomicU32::new(1);
+        let viewer_id = NEXT_VIEWER_ID
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1))
+            .unwrap_or_else(|_| panic!("VoxelViewer identity space exhausted"));
         Self {
             base,
+            viewer_id,
             network_peer_id: 0,
             view_distance: 128,
             view_distance_vertical_ratio: 1.0,
@@ -5800,7 +6015,9 @@ impl VoxelTerrainReplicatorGD {
             return;
         }
         let Some((area, view_distance)) = peer_area(&terrain, center, radius_blocks) else {
-            godot_error!("VoxelTerrainReplicator.set_peer_area: the terrain transform and the center must be finite, and the center within the coordinate range");
+            godot_error!(
+                "VoxelTerrainReplicator.set_peer_area: the terrain transform and the center must be finite, and the center within the coordinate range"
+            );
             return;
         };
         if let Err(error) = self.server.set_peer_area(peer, area) {
@@ -5899,7 +6116,10 @@ impl VoxelTerrainReplicatorGD {
         if u64::from(self.role) == Self::ROLE_SERVER as u64 {
             true
         } else {
-            godot_error!("VoxelTerrainReplicator.{method}: only a server does that, and this one has role {}", self.role);
+            godot_error!(
+                "VoxelTerrainReplicator.{method}: only a server does that, and this one has role {}",
+                self.role
+            );
             false
         }
     }
@@ -5908,7 +6128,10 @@ impl VoxelTerrainReplicatorGD {
         if u64::from(self.role) == Self::ROLE_CLIENT as u64 {
             true
         } else {
-            godot_error!("VoxelTerrainReplicator.{method}: only a client does that, and this one has role {}", self.role);
+            godot_error!(
+                "VoxelTerrainReplicator.{method}: only a client does that, and this one has role {}",
+                self.role
+            );
             false
         }
     }

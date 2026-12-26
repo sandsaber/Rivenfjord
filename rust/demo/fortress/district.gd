@@ -74,6 +74,7 @@ var _next_overloads := {}
 var _last_failure := {}
 var _saved := {}
 var _resident := true
+var _snapshot_blocker := ""
 var _loading_error := false
 var _planned := false
 var _selected := {}
@@ -958,10 +959,15 @@ func snapshot() -> Dictionary:
 		return {}
 	var objects := {}
 	for id in _edited:
-		var data := actor(id).snapshot()
+		var part := actor(id)
+		var data := part.snapshot() if part else {}
 		if data.is_empty():
+			if _snapshot_blocker != str(id):
+				_snapshot_blocker = str(id)
+				push_warning("District snapshot waiting for edited object " + _snapshot_blocker)
 			return {}
 		objects[id] = data
+	_snapshot_blocker = ""
 	return {"version":1, "layout":_layout, "fracture_version":1, "fracture_seed":_pattern_seed,
 		"fires":fire.active.duplicate(true), "objects":objects, "bodies":debris.snapshot(), "generation": _generation}
 
@@ -1110,9 +1116,10 @@ func stream(eye: Vector3, aimed_collider: Variant = null) -> void:
 		return
 	var distance := eye.distance_squared_to(CENTER)
 	if _resident and distance > 435.0 * 435.0:
-		_saved = snapshot()
-		if _saved.is_empty():
+		var complete := snapshot()
+		if complete.is_empty():
 			return
+		_saved = complete
 		_resident = false
 		fire.clear()
 		if feedback:

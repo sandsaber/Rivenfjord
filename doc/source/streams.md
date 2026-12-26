@@ -83,6 +83,23 @@ It returns `false` on failure. Exiting the tree also attempts to drain
 queued writes. To test a save, reopen the directory using a new terrain and
 read a known [edited voxel](editing.md#editing-the-live-terrain) once loaded.
 
+### Uncertain writes
+
+A panic after entering a storage call can leave its result unknown.
+Both terrain nodes expose `get_indeterminate_persistence()`. An empty
+dictionary means there is no such call. Otherwise it contains a temporary
+`ticket`, an `operation` (`save` or `flush`) and a decimal string
+`generation`. A save also reports block `position`, `lod` and `revision`.
+
+Check the backing store before calling
+`resolve_indeterminate_persistence(ticket, decision)`. Use `"retry"` if
+the operation did not happen or can be safely repeated. Use `"confirm"`
+only with independent evidence that this write or checkpoint succeeded.
+A missing undo record alone proves neither outcome. A wrong confirmation
+can lose data. A stale ticket returns false. After resolution, check for
+other uncertain operations and repeat the original `flush_pending_saves()`
+or `shutdown_and_flush()`. Keep the terrain alive until that succeeds.
+
 ## VoxelStreamMemory
 
 Keep a reference to the stream when replacing a terrain. The resource
@@ -377,6 +394,16 @@ Build with `cargo build -p voxel-gdext --features script-callbacks` in
 Paging workers can access the same dictionary concurrently. Lock both reads
 and writes, key entries by block coordinates **and LOD**, and treat stored
 buffers as immutable.
+
+The terrain refuses to acknowledge writes without a `_save_voxel_block`
+implementation. Its upstream return type is `void`. A synchronous writer
+must finish before it returns. A buffered or fallible writer should also
+implement the Rivenfjord callback `func _flush() -> bool`. Return `true`
+only after committing the pending writes. On failure retain the pending
+data for retry and return `false`. A terrain checkpoint can run on a worker.
+Do not access scene nodes or wait for the main thread in either callback.
+The public `flush()` wrapper calls `_flush()` when present. Its own return
+type remains `void`.
 
 This in-memory example saves just the SDF channel. Add the other channels
 and metadata your game needs before using it for a complete world.

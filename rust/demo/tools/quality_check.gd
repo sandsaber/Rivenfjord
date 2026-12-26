@@ -330,7 +330,9 @@ func _run() -> void:
 	_check(Quality.castle_profile("auto",true,"SM-A166B","Mali-G68") == "low", "A16 low")
 	_check(Quality.castle_profile("auto",true,"SM-S948B","SwiftShader") == "low", "GPU mismatch")
 	_check(Quality.castle_profile("auto",true,"other",ultra) == "low", "unknown phone")
-	_check(Quality.castle_profile("auto",false,"","") == "high", "castle desktop")
+	var android := OS.has_feature("android")
+	_check(Quality.castle_profile("auto", android, OS.get_model_name() if android else "",
+		RenderingServer.get_video_adapter_name()) == Quality.resolve("auto"), "shared automatic profile")
 	for choice in Quality.PROFILES:
 		_check(Quality.castle_profile(choice,true,"SM-S948B",ultra) == choice, "explicit " + choice)
 	_read_back()

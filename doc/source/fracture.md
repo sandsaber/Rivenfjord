@@ -722,7 +722,7 @@ drain the fragment list. After a quiet period, poll on the main thread.
 func refine(volume: RivenVolume, views: Dictionary) -> bool:
     var reply := volume.reduce_cuts(4)
     if reply.failed:
-        return true  # Keep the existing visuals.
+        return reply.done  # Keep the existing visuals and retry a refused batch later.
     for tile in reply.tiles:
         var view: MeshInstance3D = views.get(tile.coord)
         if is_instance_valid(view):
@@ -734,7 +734,9 @@ The first call submits retained tiles to the Rust pool. Each call uploads
 at most the requested number of smaller meshes. Keep the existing body,
 surface overrides and colliders. Pass a positive limit and wait until the
 volume is idle and drained. A busy volume or a queue failure sets
-`failed`. A new publication drops the old ticket. An in-place revision
+`failed`. A queue refusal leaves `done` false and `bytes` at zero.
+Retry on a later frame. The volume retains the same batch until its
+revision changes. A new publication drops the old ticket. An in-place revision
 change invalidates it. Apply results immediately to the matching views.
 
 Retention is optional and bounded to 32 MiB of logical vertex and UV
