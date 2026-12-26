@@ -207,16 +207,16 @@ impl VoxelMeshSDFGD {
         *locked_mut(&self.voxel_buffer) = None;
     }
 
-    /// Take over the result of a finished asynchronous bake. Returns whether
-    /// one completed.
+    /// Take over the result of a successful asynchronous bake. The caller
+    /// announces it once it can let signal handlers re-enter the resource.
     fn collect_bake(&self) -> bool {
-        let finished = locked_mutex(&self.pending)
-            .as_ref()
-            .is_some_and(|pending| pending.handle.is_finished());
-        if !finished {
-            return false;
-        }
-        let pending = locked_mutex(&self.pending).take();
+        let pending = {
+            let mut slot = locked_mutex(&self.pending);
+            if !slot.as_ref().is_some_and(|bake| bake.handle.is_finished()) {
+                return false;
+            }
+            slot.take()
+        };
         let Some(pending) = pending else {
             return false;
         };
@@ -224,21 +224,23 @@ impl VoxelMeshSDFGD {
         match pending.handle.join() {
             Ok(Ok(baked)) => {
                 self.store_baked(baked);
-                // Signals need exclusive access, which a shared one can only
-                // get through the engine's own handle.
-                self.to_gd().signals().baked().emit();
+                return true;
             }
             Ok(Err(error)) => report_bake_error(error),
             Err(_) => {
                 godot_error!("VoxelMeshSDF: the asynchronous bake panicked");
             }
         }
-        true
+        false
     }
 
     /// The baked field, collecting a finished asynchronous bake first.
     pub(crate) fn baked_sdf(&self) -> Option<Arc<MeshSdf>> {
-        self.collect_bake();
+        if self.collect_bake() {
+            // A tool or modifier may also be bound while it reads the field.
+            self.to_gd()
+                .call_deferred("emit_signal", &[StringName::from("baked").to_variant()]);
+        }
         locked(&self.baked).clone()
     }
 }
@@ -315,13 +317,13 @@ impl VoxelMeshSDFGD {
     /// Takes over a finished asynchronous bake on the main thread, or asks
     /// to be called again on the next frame until it is. Connected to
     /// `process_frame` by `bake_async` and by itself.
-    #[func]
-    fn _poll_bake(&self) {
-        if self.collect_bake() {
-            return;
-        }
-        if self.is_baking() {
-            self.poll_next_frame();
+    #[func(gd_self)]
+    fn _poll_bake(this: Gd<Self>) {
+        let completed = this.bind().collect_bake();
+        if completed {
+            this.signals().baked().emit();
+        } else {
+            this.bind().poll_next_frame();
         }
     }
 

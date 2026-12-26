@@ -83,6 +83,15 @@ once, including the self-weight of the structure.
    publication, memory and frame-time tails on Mac, A16 and S26 Ultra.
    Report mismatches and separate solver time from presentation time.
 
+**Three-seat control.** Place a rigid beam on equal vertical springs at
+`x/L = 0, 0.5, 1`. Apply a total downward force `F` with its resultant at
+`0.85 L`. Equal area shares fail moment balance. With bilateral springs,
+the reference reactions in units of `F` are `(-1/60, 1/3, 41/60)`.
+For compression-only contacts release the left seat and solve again.
+Expect `(0, 0.30, 0.70)`. With the centre removed expect `(0.15, 0, 0.85)`.
+Force and moment balance alone cannot determine three active reactions
+on this line. Vary stiffness separately before moving to a floor in 3D.
+
 **Exit check.** The same remaining geometry survives a lighter load
 and fails under a heavier one while still connected. The reference
 and candidate agree within declared tolerances, give the same failure
@@ -117,6 +126,12 @@ their behaviour belongs to the host.
 | H4 · Coupled matter | Test pressure, reverse flow, sealed pockets, wet grains, erosion, clogging and reopening. Account for transferred mass, explicit sources, sinks and phase changes. Compare a local MPM sand experiment with the granular grid. |
 | H5 · Integration | Run mixed scenes across streamed regions, including actor contacts, mining drops and environmental triggers. Compare authoritative results, late joins, mobile cost and pack compatibility. Close every inventory gap or keep it visible. |
 
+**Migration control.** Keep a saved world and its original ID-to-key
+mapping. Permute the incoming pack, remove an alias and try to reuse
+its numeric ID. Verify the identity of every restored material or reject
+the migration before changing the save. An unresolved key must never
+silently become air, the default material or a different species.
+
 **Wood example.** A wood family supplies shared behaviours. A species
 profile supplies density, directional strength, fracture work and wet
 response. A beam supplies shape, grain axis, joints and applied load.
@@ -137,7 +152,8 @@ A reference key alone does not establish a working interaction.
 
 ## I–N · Questions to retain
 
-- **I.** Exchange water between independently sleeping regions, move
+- **I.** Specify the Rust ownership, cancellation and retry rules from M
+  before moving state across regions. Exchange water between independently sleeping regions, move
   bodies across ownership boundaries and bound catch-up work. Test
   concurrent regions, interrupted saves, delayed readers, late players
   and packet loss. Use the mine bypass to test a miner and cart. Keep
@@ -153,7 +169,11 @@ A reference key alone does not establish a working interaction.
   after a second consumer and independent benchmarks.
 - **L.** Hold changed volume fixed while varying reader count and lag.
   Compare independent updates, a transient shared list and a retained
-  journal. Hold output volume constant before testing partial publication.
+  journal. Add an independent control with the same batching and tick
+  cadence as the grouped run. Match final state and work per reader.
+  Measure tracking costs, median time and p99 frame time at 1, 2, 4 and
+  8 readers. Set a practical improvement threshold before each run.
+  Hold output volume constant before testing partial publication.
   Include moving debris, sediment, streaming and repeated cuts. Check
   prior art beyond voxel engines. Record negative findings alongside
   improvements. A general speedup or novelty claim still needs evidence.

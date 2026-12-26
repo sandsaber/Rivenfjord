@@ -608,7 +608,8 @@ func stop(code: int) -> void:
 	await get_tree().create_timer(.40,true,false,true).timeout
 	# After the last recorded frame a fixed-step capture can run the
 	# entire timer before the audio thread has retired the two loops.
-	while demo_mode == "capture" and Time.get_ticks_msec() < audio_deadline:
+	# The expedition gets the CLI flag. Capture routes set the mode directly.
+	while demo_mode in ["capture", "--capture"] and Time.get_ticks_msec() < audio_deadline:
 		OS.delay_msec(4)
 		await get_tree().process_frame
 	print("Leaving scene")

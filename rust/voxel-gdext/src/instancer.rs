@@ -1876,13 +1876,17 @@ impl VoxelInstancerGD {
                     if surface.contains(&instance_position_key(instance.position)) {
                         return true;
                     }
-                    let ground = &self.item_ground[instance.item_index as usize];
                     smooth
-                        && crate::terrain::interpolated_sdf(
-                            &data,
-                            instance.position + instance.up_axis() * ground.offset,
-                        )
-                        .is_none_or(|sdf| sdf <= ground.threshold)
+                        && self
+                            .item_ground
+                            .get(instance.item_index as usize)
+                            .is_none_or(|ground| {
+                                crate::terrain::interpolated_sdf(
+                                    &data,
+                                    instance.position + instance.up_axis() * ground.offset,
+                                )
+                                .is_none_or(|sdf| sdf <= ground.threshold)
+                            })
                 },
             );
             match result {

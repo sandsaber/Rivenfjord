@@ -19,7 +19,7 @@ cargo-fuzz = true
 # Each target feeds the fuzzer-supplied byte slice into a parser entry point
 # and asserts no panic / UB (errors are expected and ignored).
 [dependencies]
-voxel-core = { path = "../voxel-core" }
+voxel-core = { path = "../voxel-core", features = ["zstd"] }
 libfuzzer-sys = "0.4"
 lz4_flex = "0.11"
 
@@ -44,6 +44,36 @@ doc = false
 [[bin]]
 name = "destruction_archive"
 path = "fuzz_targets/destruction_archive.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "replication"
+path = "fuzz_targets/replication.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "instance_data"
+path = "fuzz_targets/instance_data.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "expression_parser"
+path = "fuzz_targets/expression_parser.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "forest_meta"
+path = "fuzz_targets/forest_meta.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "blocky_id"
+path = "fuzz_targets/blocky_id.rs"
 test = false
 doc = false
 

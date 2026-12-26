@@ -13,7 +13,7 @@
 #                  pinned upstream, which fails the run where a declaration
 #                  differs while compare_upstream.py takes --fail-on-differ
 #   --with-tsan    the TSan tests, on nightly
-#   --with-audit   cargo audit of both lockfiles; [skip] with the reason where
+#   --with-audit   cargo audit of all five lockfiles; [skip] with the reason where
 #                  cargo-audit is not installed or the network is down
 # A step left out prints [skip] with the reason. --skip-build leaves out the two
 # `cargo build` steps. --dry-run prints the commands and runs none.
@@ -111,10 +111,16 @@ if [[ -n "$WITH_API" ]]; then
 fi
 
 # The `verify` job of .github/workflows/rust.yml, in its order.
-run cargo fmt --check
+run cargo fmt -p voxel-core -p voxel-gdext -p voxel-rapier -p riven-crowd -p tsan --check
 run cargo fmt --manifest-path standalone-world/Cargo.toml --check
 run cargo test --locked --manifest-path standalone-world/Cargo.toml
 run cargo clippy --locked --manifest-path standalone-world/Cargo.toml --all-targets -- -D warnings
+run cargo fmt --manifest-path riven-host/Cargo.toml --check
+run cargo test --locked --release --manifest-path riven-host/Cargo.toml
+run cargo clippy --locked --release --manifest-path riven-host/Cargo.toml --all-targets -- -D warnings
+run cargo fmt --manifest-path voxel-jolt/Cargo.toml --check
+run cargo test --locked --release --manifest-path voxel-jolt/Cargo.toml
+run cargo clippy --locked --release --manifest-path voxel-jolt/Cargo.toml --all-targets -- -D warnings
 run cargo test --locked --workspace
 run cargo clippy --locked --workspace --all-targets -- -D warnings
 run cargo clippy --locked -p voxel-gdext --all-targets --features script-callbacks -- -D warnings
@@ -123,7 +129,7 @@ run cargo clippy --locked --workspace --all-targets --all-features -- -D warning
 run cargo test --locked --workspace --all-features
 build_or_skip cargo build --locked --workspace --release
 run cargo test --locked -p voxel-gdext --test port_status
-build_or_skip cargo build --workspace
+build_or_skip cargo build --locked --workspace
 run python3 -m unittest discover -s scripts/tests
 
 if [[ -n "$WITH_GODOT" ]]; then
@@ -156,8 +162,10 @@ fi
 if [[ -n "$WITH_TSAN" ]]; then
     # As the TSan workflow runs it: the first race ends the run, and not with
     # incremental compilation, which -Zbuild-std mixes with another ABI.
+    host="$(rustc -vV | sed -n 's/^host: //p')"
+    [[ -n "$host" ]] || die "cannot determine the Rust host target"
     run env TSAN_OPTIONS="halt_on_error=1 exitcode=66" CARGO_INCREMENTAL=0 RUSTFLAGS="-Zsanitizer=thread" \
-        cargo +nightly test -p tsan -Zbuild-std --target x86_64-unknown-linux-gnu --lib --tests
+        cargo +nightly test -p tsan -Zbuild-std --target "$host" --lib --tests -- --test-threads=1
 else
     skip "ThreadSanitizer tests" "--with-tsan not given"
 fi
@@ -174,6 +182,9 @@ if [[ -n "$WITH_AUDIT" ]]; then
     else
         run cargo audit --deny warnings --file Cargo.lock
         run cargo audit --deny warnings --file fuzz/Cargo.lock
+        run cargo audit --deny warnings --file standalone-world/Cargo.lock
+        run cargo audit --deny warnings --file riven-host/Cargo.lock
+        run cargo audit --deny warnings --file voxel-jolt/Cargo.lock
     fi
 else
     skip "cargo audit" "--with-audit not given"

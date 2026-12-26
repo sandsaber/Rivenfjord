@@ -838,9 +838,9 @@ mod lod_transition_parity {
 
     /// Golden test: a flat half-space ground plane (y < 8 solid) produces a
     /// fixed, reproducible vertex count, and `lod_hint=true` adds a fixed
-    /// number of transition-cell vertices on the +X/+Z seam faces. These
-    /// golden values are pinned against the current transvoxel + transition
-    /// table implementation; a regression in either will flip the count.
+    /// number of transition-cell vertices on the four vertical faces.
+    /// The pre-reuse mesh had 120 seam vertices. Sharing identical seam
+    /// attributes changes that count while preserving all 72 triangles.
     #[test]
     fn lod_transition_vertex_count_golden() {
         let mesher = TransvoxelMesher::new();
@@ -875,13 +875,17 @@ mod lod_transition_parity {
             "regular-cell vertex count regressed: {verts_no_lod}"
         );
         assert_eq!(
-            verts_lod, 796,
+            verts_lod, 760,
             "lod_hint vertex count regressed: {verts_lod}"
         );
-        // Transition cells contribute exactly 120 extra vertices on the seam.
+        assert_eq!(out_no_lod.total_triangle_count(), 338);
+        assert_eq!(
+            out_lod.total_triangle_count() - out_no_lod.total_triangle_count(),
+            72
+        );
         assert_eq!(
             verts_lod - verts_no_lod,
-            120,
+            84,
             "transition-cell vertex delta regressed: {}",
             verts_lod - verts_no_lod
         );

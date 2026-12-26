@@ -456,7 +456,7 @@ impl VoxelToolAccess for VoxelTerrainToolAccess<'_> {
     }
 
     fn get_voxel(&mut self, pos: Vector3i, channel: usize) -> Option<u64> {
-        if !self.bounds.contains_point(pos) {
+        if channel >= self.format.depths.len() || !self.bounds.contains_point(pos) {
             return None;
         }
         let (block_pos, local) = self.split(pos);
@@ -466,7 +466,7 @@ impl VoxelToolAccess for VoxelTerrainToolAccess<'_> {
     }
 
     fn set_voxel(&mut self, pos: Vector3i, channel: usize, value: u64) -> bool {
-        if !self.bounds.contains_point(pos) {
+        if channel >= self.format.depths.len() || !self.bounds.contains_point(pos) {
             return false;
         }
         let (block_pos, local) = self.split(pos);
@@ -921,6 +921,17 @@ mod tests {
 
     fn block_count(core: &VoxelTerrainCore) -> usize {
         core.data().resident_block_count(0)
+    }
+
+    #[test]
+    fn invalid_channels_are_unreadable_and_cannot_start_a_draft() {
+        let mut core = fixed_lod_core();
+        load_around_origin(&mut core);
+        let mut access = VoxelTerrainToolAccess::new(&mut core);
+        assert_eq!(access.get_voxel(Vector3i::zero(), 8), None);
+        assert_eq!(access.get_voxel_f(Vector3i::zero(), 8), SDF_FAR_OUTSIDE);
+        assert!(!access.set_voxel(Vector3i::zero(), usize::MAX, 1));
+        assert!(access.drafts.is_empty());
     }
 
     /// Prints brush timings. Run with

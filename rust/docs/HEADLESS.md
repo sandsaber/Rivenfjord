@@ -221,8 +221,9 @@ the task a leaving thread is running. Zero returns every pool to the
 automatic count. A server that shares its host with other servers can
 take a count of its own, one or two, when half of what the standard
 library finds is more than its share. `set_task_thread_count` on the
-terrain is the same resize with another reading of zero: there it pauses
-the pool.
+terrain resizes the pool immediately, and zero pauses it. The next terrain
+process tick follows the engine's thread count again. An explicit flush or
+shutdown temporarily starts a worker when it needs to drain a paused pool.
 
 **The frame is the server's.** `try_process` bounds the work it starts,
 but applying the output of a pool that finished a thousand meshes takes

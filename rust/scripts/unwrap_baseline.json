@@ -17,13 +17,13 @@
     "memory.rs": 0,
     "meshers": 2,
     "modifiers": 0,
-    "storage": 43,
+    "storage": 35,
     "streams": 12,
     "streams/region/region_file.rs": 0,
     "string": 2,
     "string/expression_parser.rs": 0,
-    "tasks": 7,
-    "terrain": 91,
+    "tasks": 4,
+    "terrain": 90,
     "testing.rs": 1,
     "thread": 4
   }

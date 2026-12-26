@@ -1,6 +1,6 @@
 //! ThreadSanitizer target for `ThreadedTaskRunner`.
 //!
-//! Stresses the runner's enqueue path (staging queue + semaphore wakeup),
+//! Stresses the runner's enqueue path (staging queue + generation wakeup),
 //! worker pop/sort, and the completed-task drain. Several producer threads
 //! enqueue while workers execute tasks that touch a shared counter under the
 //! runner's own scheduling — TSan verifies the runner's internal atomics and
@@ -80,8 +80,43 @@ fn task_runner_concurrent_enqueue_and_completion_stays_race_free() {
     assert_eq!(counter.load(Ordering::SeqCst), expected);
 }
 
+#[test]
+fn resizing_a_busy_pool_while_observing_runner_stats() {
+    let mut runner = ThreadedTaskRunner::new(0);
+    let counter = Arc::new(AtomicUsize::new(0));
+    let start = Barrier::new(2);
+    thread::scope(|scope| {
+        scope.spawn(|| {
+            start.wait();
+            for _ in 0..256 {
+                std::hint::black_box(voxel_core::tasks::runners_stats());
+                thread::yield_now();
+            }
+        });
+        start.wait();
+        for workers in [2, 1, 0, 4, 2, 0, 1] {
+            runner.enqueue_many(
+                (0..32)
+                    .map(|_| {
+                        ScheduledTask::new(
+                            Box::new(CounterTask {
+                                counter: counter.clone(),
+                            }),
+                            TaskLane::Parallel,
+                        )
+                    })
+                    .collect::<Vec<_>>(),
+            );
+            runner.set_thread_count(workers);
+        }
+    });
+    runner.wait_for_all_tasks();
+    runner.shutdown();
+    assert_eq!(counter.load(Ordering::SeqCst), 7 * 32);
+}
+
 /// Tasks that postpone themselves once exercise the requeue path (separate
-/// enqueue lock + semaphore post). A postponed task re-enters the staging
+/// enqueue lock + generation change). A postponed task re-enters the staging
 /// queue from a worker thread while producers may still be enqueueing fresh
 /// work. Each task carries its own once-flag so the test deterministically
 /// expects every task to run exactly twice (once postponed, once complete).

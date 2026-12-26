@@ -56,7 +56,7 @@ pub struct BlockToSave {
 
 /// Position of a block affected by a LOD update pass.
 /// Matches `VoxelData::BlockLocation` in C++.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct BlockLocation {
     pub position: Vector3i,
     pub lod_index: u8,
@@ -2937,7 +2937,9 @@ impl SharedVoxelData {
     }
 
     pub fn locked_region_count(&self, lod_index: usize) -> usize {
-        self.spatial_lock(lod_index).locked_boxes_count()
+        self.spatial_locks
+            .get(lod_index)
+            .map_or(0, SpatialLock3D::locked_boxes_count)
     }
 
     fn spatial_lock(&self, lod_index: usize) -> &SpatialLock3D {
@@ -3808,6 +3810,7 @@ impl PreparedSharedVoxelDataTransaction {
                         .get_block_mut(expectation.location.position)
                         .expect("validated replacement block remains present");
                     let retired = std::mem::replace(resident, replacement);
+                    state.map.note_retired_payload(&retired);
                     removed_blocks.push(RemovedSharedVoxelDataBlock {
                         location: expectation.location,
                         block: retired,
@@ -4257,7 +4260,9 @@ impl VoxelDataMutation<'_> {
                 let replacement =
                     std::mem::replace(&mut change.block, VoxelDataBlock::empty(lod_index as u8));
                 if let Some(resident) = state.map.get_block_mut(change.position) {
-                    retired.push(std::mem::replace(resident, replacement));
+                    let old = std::mem::replace(resident, replacement);
+                    state.map.note_retired_payload(&old);
+                    retired.push(old);
                 } else {
                     state.map.set_block(change.position, replacement, false);
                 }

@@ -104,7 +104,7 @@ fn get_face_index(cube_dir: u8) -> u8 {
 #[inline]
 fn normalized_not_null(n: Vector3f) -> Vector3f {
     let lsq = n.x * n.x + n.y * n.y + n.z * n.z;
-    if lsq == 0.0 {
+    if lsq == 0.0 || !lsq.is_finite() {
         Vector3f::new(0.0, 1.0, 0.0)
     } else {
         let l = funcs::sqrt_f32(lsq);
@@ -238,7 +238,18 @@ pub fn build_transition_mesh(
 }
 
 pub(crate) fn build_transition_mesh_with_textures<T: TextureSampler>(
-    input: &dyn RegularMesherInput,
+    input: &(impl RegularMesherInput + ?Sized),
+    params: &BuildRegularMeshParams,
+    direction: u8,
+    cache: &mut Cache,
+    output: &mut MeshArrays,
+    textures: &T,
+) {
+    build_face::<T, true>(input, params, direction, cache, output, textures);
+}
+
+fn build_face<T: TextureSampler, const REUSE: bool>(
+    input: &(impl RegularMesherInput + ?Sized),
     params: &BuildRegularMeshParams,
     direction: u8,
     cache: &mut Cache,
@@ -278,8 +289,8 @@ pub(crate) fn build_transition_mesh_with_textures<T: TextureSampler>(
 
     let (axis_x, axis_y) = get_face_axes(direction);
     cache.reset_reuse_cells_2d(Vector3i::new(
-        block_size_with_padding[axis_x],
-        block_size_with_padding[axis_y],
+        block_size_without_padding[axis_x] / 2,
+        block_size_without_padding[axis_y] / 2,
         1,
     ));
     let min_fpos_x = min_pos[axis_x];
@@ -409,6 +420,9 @@ pub(crate) fn build_transition_mesh_with_textures<T: TextureSampler>(
 
             debug_assert!(case_code <= 511);
 
+            // The cache counts cells, while face coordinates count samples.
+            let cx = ((fx - min_fpos_x) / 2) as usize;
+            let cy = ((fy - min_fpos_y) / 2) as usize;
             let cell_textures = T::ENABLED.then(|| {
                 // Texture samples use row order on the face. The lookup
                 // table's case code uses a different order and all nine bits.
@@ -417,9 +431,7 @@ pub(crate) fn build_transition_mesh_with_textures<T: TextureSampler>(
                     air_mask |= u16::from(sign_f(sample)) << i;
                 }
                 let cell = textures.select(cell_data_indices, air_mask);
-                cache
-                    .get_reuse_cell_2d_mut(fx as usize, fy as usize)
-                    .packed_texture_indices = cell.packed_indices;
+                cache.get_reuse_cell_2d_mut(cx, cy).packed_texture_indices = cell.packed_indices;
                 cell
             });
 
@@ -512,190 +524,114 @@ pub(crate) fn build_transition_mesh_with_textures<T: TextureSampler>(
                     edge_clamp_margin_max,
                 );
 
-                if t > 0.0 && t < 1.0 {
-                    // Vertex lies in the interior of the edge.
-                    let vertex_index_to_reuse_or_create = ((edge_code >> 8) & 0xf) as usize;
-                    // Bit 0 (0x1): need to subtract one to X
-                    // Bit 1 (0x2): need to subtract one to Y
-                    // Bit 2 (0x4): vertex is on an interior edge, won't be reused
-                    // Bit 3 (0x8): vertex is on a maximal edge, it can be reused
-                    let reuse_direction = ((edge_code >> 12) & 0xf) as u8;
-
-                    let present = (reuse_direction & direction_validity_mask) == reuse_direction;
-
-                    if present {
-                        let prev = cache.get_reuse_cell_2d(
-                            (fx - (reuse_direction & 1) as i32) as usize,
-                            (fy - ((reuse_direction >> 1) & 1) as i32) as usize,
-                        );
-                        if cell_textures
-                            .as_ref()
-                            .is_none_or(|cell| prev.packed_texture_indices == cell.packed_indices)
-                        {
-                            cell_vertex_indices[vertex_index] =
-                                prev.vertices[vertex_index_to_reuse_or_create];
-                        }
-                    }
-
-                    if !present || cell_vertex_indices[vertex_index] == -1 {
-                        let p0 = cell_positions[index_vertex_a];
-                        let p1 = cell_positions[index_vertex_b];
-                        let n0 = cell_gradients[index_vertex_a];
-                        let n1 = cell_gradients[index_vertex_b];
-
-                        let t0 = t;
-                        let t1 = 1.0 - t;
-                        let primaryf = to_vec3f(p0) * t0 + to_vec3f(p1) * t1;
-                        let normal = normalized_not_null(n0 * t0 + n1 * t1);
-
-                        // A vertex is on the "full-resolution" side if either
-                        // endpoint is one of the 9 full-res samples (<9). The
-                        // half-res side (9..C) is the side of the block where
-                        // we don't want vertices to move.
-                        let fullres_side = index_vertex_a < 9 || index_vertex_b < 9;
-
-                        let (secondary, vertex_border_mask, cell_border_mask2): (Vector3f, u8, u8) =
-                            if fullres_side {
-                                let sec = get_secondary_position(
-                                    primaryf,
-                                    normal,
-                                    lod_index,
-                                    block_size_without_padding,
-                                );
-                                let vbm = get_border_mask(p0, block_size_scaled)
-                                    & get_border_mask(p1, block_size_scaled);
-                                (sec, vbm, cell_border_mask)
-                            } else {
-                                // Half-res side: don't move the vertex, and clear
-                                // cell_border_mask so the regular-mesh skinning
-                                // does not pull these vertices either.
-                                (Vector3f::zero(), 0u8, 0u8)
-                            };
-
-                        let vi = output.add_vertex(
-                            primaryf,
-                            normal,
-                            cell_border_mask2,
-                            vertex_border_mask,
-                            transition_hint_mask,
-                            secondary,
-                        );
-                        cell_vertex_indices[vertex_index] = vi;
-                        if let Some(cell) = &cell_textures {
-                            output.texture_data.push(cell.vertex(
-                                transition_sample_index(index_vertex_a),
-                                transition_sample_index(index_vertex_b),
-                                t1,
-                            ));
-                        }
-
-                        if (reuse_direction & 0x8) != 0 {
-                            // The vertex can be re-used by later cells.
-                            let r = cache.get_reuse_cell_2d_mut(fx as usize, fy as usize);
-                            r.vertices[vertex_index_to_reuse_or_create] = vi;
-                        }
-                    }
+                let interior = t > 0.0 && t < 1.0;
+                let endpoint = if t == 0.0 {
+                    index_vertex_b
                 } else {
-                    // The vertex is exactly on one of the edge endpoints.
-                    // Use the reuse information in `transitionCornerData`.
-                    let cell_index = if t == 0.0 {
-                        index_vertex_b
-                    } else {
-                        index_vertex_a
-                    };
-                    debug_assert!(cell_index < 13);
+                    index_vertex_a
+                };
+                let reuse = if interior {
+                    (edge_code >> 8) as u8
+                } else {
+                    transition_tables::get_transition_corner_data(endpoint)
+                };
+                let slot = (reuse & 0xf) as usize;
+                let direction = reuse >> 4;
+                let full_res = if interior {
+                    index_vertex_a < 9 || index_vertex_b < 9
+                } else {
+                    endpoint < 9
+                };
+                let border = if full_res { cell_border_mask } else { 0 };
+                let texture = cell_textures.as_ref().map(|cell| {
+                    cell.vertex(
+                        transition_sample_index(index_vertex_a),
+                        transition_sample_index(index_vertex_b),
+                        1.0 - t,
+                    )
+                });
 
-                    let corner_data = transition_tables::get_transition_corner_data(cell_index);
-                    let vertex_index_to_reuse_or_create = (corner_data & 0x0f) as usize;
-                    let reuse_direction = (corner_data >> 4) & 0x0f;
-
-                    let present = (reuse_direction & direction_validity_mask) == reuse_direction;
-
-                    if present {
-                        let prev = cache.get_reuse_cell_2d(
-                            (fx - (reuse_direction & 1) as i32) as usize,
-                            (fy - ((reuse_direction >> 1) & 1) as i32) as usize,
-                        );
-                        if cell_textures
-                            .as_ref()
-                            .is_none_or(|cell| prev.packed_texture_indices == cell.packed_indices)
-                        {
-                            cell_vertex_indices[vertex_index] =
-                                prev.vertices[vertex_index_to_reuse_or_create];
-                        }
-                    }
-
-                    if !present || cell_vertex_indices[vertex_index] == -1 {
-                        let primary = cell_positions[cell_index];
-                        let primaryf = to_vec3f(primary);
-                        let normal = normalized_not_null(cell_gradients[cell_index]);
-
-                        let fullres_side = cell_index < 9;
-
-                        let (secondary, vertex_border_mask, cell_border_mask2): (Vector3f, u8, u8) =
-                            if fullres_side {
-                                let sec = get_secondary_position(
-                                    primaryf,
-                                    normal,
-                                    lod_index,
-                                    block_size_without_padding,
-                                );
-                                (
-                                    sec,
-                                    get_border_mask(primary, block_size_scaled),
-                                    cell_border_mask,
-                                )
-                            } else {
-                                (Vector3f::zero(), 0u8, 0u8)
-                            };
-
-                        let vi = output.add_vertex(
-                            primaryf,
-                            normal,
-                            cell_border_mask2,
-                            vertex_border_mask,
-                            transition_hint_mask,
-                            secondary,
-                        );
+                // Adjacent cells share the samples and gradients, but can
+                // select different materials or require different LOD motion.
+                if REUSE && direction & direction_validity_mask == direction {
+                    let prev = cache.get_reuse_cell_2d(
+                        cx - usize::from(direction & 1),
+                        cy - usize::from((direction >> 1) & 1),
+                    );
+                    let vi = prev.vertices[slot];
+                    if vi >= 0
+                        && output.lod_data[vi as usize].cell_border_mask == border
+                        && texture.is_none_or(|packed| {
+                            output.texture_data.get(vi as usize) == Some(&packed)
+                        })
+                    {
                         cell_vertex_indices[vertex_index] = vi;
-                        if let Some(cell) = &cell_textures {
-                            output.texture_data.push(cell.vertex(
-                                transition_sample_index(index_vertex_a),
-                                transition_sample_index(index_vertex_b),
-                                1.0 - t,
-                            ));
-                        }
-
-                        // We are on a corner so the vertex is always re-usable.
-                        let r = cache.get_reuse_cell_2d_mut(fx as usize, fy as usize);
-                        r.vertices[vertex_index_to_reuse_or_create] = vi;
+                        continue;
                     }
+                }
+
+                let (primary, normal, mask) = if interior {
+                    let p0 = cell_positions[index_vertex_a];
+                    let p1 = cell_positions[index_vertex_b];
+                    let n0 = cell_gradients[index_vertex_a];
+                    let n1 = cell_gradients[index_vertex_b];
+                    (
+                        to_vec3f(p0) * t + to_vec3f(p1) * (1.0 - t),
+                        normalized_not_null(n0 * t + n1 * (1.0 - t)),
+                        get_border_mask(p0, block_size_scaled)
+                            & get_border_mask(p1, block_size_scaled),
+                    )
+                } else {
+                    let p = cell_positions[endpoint];
+                    (
+                        to_vec3f(p),
+                        normalized_not_null(cell_gradients[endpoint]),
+                        get_border_mask(p, block_size_scaled),
+                    )
+                };
+                // The coarse side must never move with the regular skin.
+                let (secondary, vertex_border) = if full_res {
+                    (
+                        get_secondary_position(
+                            primary,
+                            normal,
+                            lod_index,
+                            block_size_without_padding,
+                        ),
+                        mask,
+                    )
+                } else {
+                    (Vector3f::zero(), 0)
+                };
+                let vi = output.add_vertex(
+                    primary,
+                    normal,
+                    border,
+                    vertex_border,
+                    transition_hint_mask,
+                    secondary,
+                );
+                cell_vertex_indices[vertex_index] = vi;
+                if let Some(texture) = texture {
+                    output.texture_data.push(texture);
+                }
+                // Interior corners share slot numbers with boundary corners.
+                // Only an owning edge/corner may publish to a neighbour.
+                if REUSE && direction & 8 != 0 {
+                    cache.get_reuse_cell_2d_mut(cx, cy).vertices[slot] = vi;
                 }
             } // for each cell vertex
 
             // ---- Emit triangles ----
             for ti in 0..triangle_count {
                 let base = ti * 3;
-                if flip_triangles {
-                    output
-                        .indices
-                        .push(cell_vertex_indices[cell_data.get_vertex_index(base) as usize]);
-                    output
-                        .indices
-                        .push(cell_vertex_indices[cell_data.get_vertex_index(base + 1) as usize]);
-                    output
-                        .indices
-                        .push(cell_vertex_indices[cell_data.get_vertex_index(base + 2) as usize]);
-                } else {
-                    output
-                        .indices
-                        .push(cell_vertex_indices[cell_data.get_vertex_index(base + 2) as usize]);
-                    output
-                        .indices
-                        .push(cell_vertex_indices[cell_data.get_vertex_index(base + 1) as usize]);
-                    output
-                        .indices
-                        .push(cell_vertex_indices[cell_data.get_vertex_index(base) as usize]);
+                let mut tri = [0, 1, 2]
+                    .map(|i| cell_vertex_indices[cell_data.get_vertex_index(base + i) as usize]);
+                if !flip_triangles {
+                    tri.reverse();
+                }
+                if tri.iter().all(|&i| i >= 0) {
+                    output.indices.extend_from_slice(&tri);
                 }
             }
 
@@ -777,6 +713,80 @@ mod tests {
         SIDE_NEGATIVE_Z,
         SIDE_POSITIVE_Z,
     ];
+
+    #[test]
+    fn every_referenced_transition_edge_crosses_the_surface() {
+        // Bit order of face samples 0..8 followed by coarse corners 9..C.
+        let bits = [0, 1, 2, 7, 8, 3, 6, 5, 4, 0, 2, 6, 4];
+        for case in 0..512 {
+            let class = transition_tables::get_transition_cell_class(case) & 0x7f;
+            let data = transition_tables::get_transition_cell_data(class as usize);
+            for i in 0..usize::from(data.triangle_count()) * 3 {
+                let v = data.get_vertex_index(i);
+                assert!(v < data.vertex_count());
+                let edge = transition_tables::get_transition_vertex_data(case, v as usize);
+                let a = bits[usize::from(edge >> 4 & 15)];
+                let b = bits[usize::from(edge & 15)];
+                assert_ne!((case >> a) & 1, (case >> b) & 1, "case {case}, vertex {v}");
+            }
+        }
+    }
+
+    #[test]
+    fn reuse_preserves_each_indexed_vertex_on_every_face() {
+        use super::super::texturing::{MaterialChannel, Textures};
+        let size = Vector3i::new(19, 15, 11);
+        let mut input = FlatSdfInput::new_uniform(size, 0.0);
+        // Include exact zero endpoints as well as interior crossings.
+        for (i, sample) in input.data.iter_mut().enumerate() {
+            *sample = ((i * 13 + i / 7) % 5) as f32 - 2.0;
+        }
+        let indices: Vec<_> = (0..input.len()).map(|i| (i % 3) as u8).collect();
+        let weights: Vec<_> = (0..input.len()).map(|i| i as u16).collect();
+        for textures in [
+            Textures::Single(MaterialChannel::Dense(&indices)),
+            Textures::Mixel4 {
+                indices: MaterialChannel::Uniform(0x3210),
+                weights: MaterialChannel::Dense(&weights),
+                ignore_air: true,
+            },
+        ] {
+            for margin in [0.0, 0.02] {
+                let params = BuildRegularMeshParams {
+                    edge_clamp_margin: margin,
+                    ..Default::default()
+                };
+                let mut cache = Cache::default();
+                for dir in ALL_DIRECTIONS {
+                    let mut before = MeshArrays::default();
+                    let mut after = MeshArrays::default();
+                    build_face::<_, false>(
+                        &input,
+                        &params,
+                        dir,
+                        &mut cache,
+                        &mut before,
+                        &textures,
+                    );
+                    build_transition_mesh_with_textures(
+                        &input, &params, dir, &mut cache, &mut after, &textures,
+                    );
+                    assert!(after.vertices.len() < before.vertices.len());
+                    assert_eq!(before.indices.len(), after.indices.len());
+                    for (&a, &b) in before.indices.iter().zip(&after.indices) {
+                        let (a, b) = (a as usize, b as usize);
+                        assert_eq!(before.vertices[a], after.vertices[b]);
+                        assert_eq!(before.normals[a], after.normals[b]);
+                        assert_eq!(
+                            before.lod_data[a].custom0_rgba().map(f32::to_bits),
+                            after.lod_data[b].custom0_rgba().map(f32::to_bits)
+                        );
+                        assert_eq!(before.texture_data[a], after.texture_data[b]);
+                    }
+                }
+            }
+        }
+    }
 
     #[test]
     fn uniform_air_produces_zero_triangles() {

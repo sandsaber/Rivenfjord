@@ -15,12 +15,16 @@ RUST = Path(__file__).resolve().parents[2]
 SCRIPT = RUST / "scripts" / "verify.sh"
 WORKFLOW = RUST.parent / ".github" / "workflows" / "rust.yml"
 PYTHON_TESTS = "python3 -m unittest discover -s scripts/tests"
-BUILDS = ["cargo build --locked --workspace --release", "cargo build --workspace"]
+BUILDS = ["cargo build --locked --workspace --release", "cargo build --locked --workspace"]
 DRIVER = "./voxel-gdext/smoke_test/run_smoke_test.sh --script-callbacks"
 PROBE = "git ls-remote --exit-code https://github.com/RustSec/advisory-db.git HEAD"
 AUDITS = ["cargo audit --deny warnings --file Cargo.lock",
-          "cargo audit --deny warnings --file fuzz/Cargo.lock"]
-TSAN = "cargo +nightly test -p tsan -Zbuild-std --target x86_64-unknown-linux-gnu --lib --tests"
+          "cargo audit --deny warnings --file fuzz/Cargo.lock",
+          "cargo audit --deny warnings --file standalone-world/Cargo.lock",
+          "cargo audit --deny warnings --file riven-host/Cargo.lock",
+          "cargo audit --deny warnings --file voxel-jolt/Cargo.lock"]
+HOST = "aarch64-apple-darwin"
+TSAN = f"cargo +nightly test -p tsan -Zbuild-std --target {HOST} --lib --tests -- --test-threads=1"
 NOT_GIVEN = ["[skip] Godot smoke driver: --with-godot not given",
              "[skip] API dumps and comparison: --with-api not given",
              "[skip] ThreadSanitizer tests: --with-tsan not given",
@@ -86,6 +90,9 @@ class VerifyScript(unittest.TestCase):
         self.log = self.work / "calls"
         self.bin = self.work / "bin"
         self.bin.mkdir()
+        rustc = self.bin / "rustc"
+        rustc.write_text(f"#!/bin/sh\necho 'host: {HOST}'\n")
+        rustc.chmod(0o755)
 
     def stub(self, *names):
         """Executables on PATH that log a call and answer as `verify` says."""
@@ -158,9 +165,9 @@ class VerifyScript(unittest.TestCase):
         # The comparison reads the API dump the step has just made.
         self.assertEqual(commands[5], "python3 voxel-gdext/api/compare_upstream.py --fail-on-differ "
                                        + commands[3].split(" -- ")[1])
-        self.assertEqual(commands[6].split("RUSTFLAGS=-Zsanitizer=thread ", 1)[1], documented_tsan())
+        self.assertEqual(commands[6].split("RUSTFLAGS=-Zsanitizer=thread ", 1)[1], documented_tsan().replace("x86_64-unknown-linux-gnu", HOST))
         self.assertEqual(commands[7:], AUDITS)
-        self.assertEqual(len(commands), 9)
+        self.assertEqual(len(commands), 7 + len(AUDITS))
         self.assertEqual(list(self.work.glob("voxel-verify-api.*")), [])
 
     def test_the_callers_godot_and_target_dir_do_not_change_the_printed_commands(self):
@@ -218,8 +225,8 @@ class VerifyScript(unittest.TestCase):
         self.stub("cargo", "python3")
         expected = workflow_cargo_commands() + [PYTHON_TESTS]
         clippy = "cargo clippy --locked -p voxel-gdext --all-targets --features script-callbacks -- -D warnings"
-        for failing, code in [(None, 0), ("cargo fmt --check", 101), (clippy, 1),
-                              ("cargo build --workspace", 2), (PYTHON_TESTS, 3)]:
+        for failing, code in [(None, 0), ("cargo fmt -p voxel-core -p voxel-gdext -p voxel-rapier -p riven-crowd -p tsan --check", 101), (clippy, 1),
+                              ("cargo build --locked --workspace", 2), (PYTHON_TESTS, 3)]:
             with self.subTest(failing=failing):
                 result = self.verify(fail=failing, code=code)
                 self.assertEqual(result.returncode, code, result.stderr)
@@ -249,7 +256,7 @@ class VerifyScript(unittest.TestCase):
         self.assertNotIn("cargo audit", "".join(self.skips(result)))
         result = self.verify("--with-audit", fail=AUDITS[1], code=5)
         self.assertEqual(result.returncode, 5)
-        self.assertEqual(self.calls()[-2:], AUDITS)
+        self.assertEqual(self.calls()[-2:], AUDITS[:2])
         self.assertEqual(result.stderr.strip(), f"verify: exited 5: {AUDITS[1]}")
 
     def test_tsan_needs_the_nightly_toolchain_unless_it_is_a_dry_run(self):

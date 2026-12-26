@@ -30,7 +30,7 @@ Run Cargo in `rust/` for the pinned toolchain.
 
 ```sh
 cd rust
-cargo fmt --check
+cargo fmt -p voxel-core -p voxel-gdext -p voxel-rapier -p riven-crowd -p tsan --check
 cargo fmt --manifest-path standalone-world/Cargo.toml --check
 cargo test --locked --manifest-path standalone-world/Cargo.toml
 cargo test --locked --workspace
@@ -38,6 +38,10 @@ cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo test --locked --workspace --all-features
 cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
 ```
+
+Run `scripts/verify.sh` for the full gate, including the independent host
+and Jolt packages. On macOS put Python 3.14 on PATH for the process tests
+that use `os.waitid`. The host needs loopback TCP for the Jolt tests.
 
 With Godot 4.7+ on PATH, run the binding tests from the same directory.
 Use the second command to exercise the two optional GDScript classes.

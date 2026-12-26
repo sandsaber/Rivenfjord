@@ -3,7 +3,7 @@
 use crate::constants::voxel_constants::{MAX_LOD, TASK_PRIORITY_BAND3_DEFAULT};
 use crate::math::funcs::arithmetic_rshift;
 use crate::math::vector3::math as v3;
-use crate::math::Vector3f;
+use crate::math::{Vector3f, Vector3i};
 use crate::tasks::TaskPriority;
 use std::sync::{Arc, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
@@ -108,6 +108,23 @@ pub struct PriorityDependency {
 }
 
 impl PriorityDependency {
+    /// Positions paging requests at a block center in terrain voxel space.
+    /// Residency and request identity determine cancellation separately.
+    pub(crate) fn for_paging_block(
+        viewers: Arc<PriorityViewersData>,
+        position: Vector3i,
+        block_size: i32,
+        lod_index: u8,
+    ) -> Self {
+        let stride = block_size as f32 * 2.0_f32.powi(i32::from(lod_index));
+        let world_position = Vector3f::new(
+            (position.x as f32 + 0.5) * stride,
+            (position.y as f32 + 0.5) * stride,
+            (position.z as f32 + 0.5) * stride,
+        );
+        Self::new(viewers, world_position, f32::INFINITY)
+    }
+
     pub fn new(
         viewers: Arc<PriorityViewersData>,
         world_position: Vector3f,
@@ -139,6 +156,13 @@ impl PriorityDependency {
 
     pub fn is_too_far(&self, closest_distance_squared: f32) -> bool {
         closest_distance_squared > self.drop_distance_squared
+    }
+
+    pub(crate) fn paging_priority(&self, lod_index: u8, band2_priority: u8) -> TaskPriority {
+        let mut priority = self.evaluate(lod_index, band2_priority).priority;
+        // Keep terrain checkpoint/save work ahead of paging under load.
+        priority.set_band3(0);
+        priority
     }
 
     pub fn viewers(&self) -> &Arc<PriorityViewersData> {

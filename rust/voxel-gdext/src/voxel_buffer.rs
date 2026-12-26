@@ -931,6 +931,9 @@ impl VoxelBufferGD {
             godot_error!("VoxelBuffer.copy_channel_from: invalid channel");
             return;
         };
+        if self.base().instance_id() == other.instance_id() {
+            return;
+        }
         let bound = other.bind();
         if bound.buffer.size() != self.buffer.size() {
             godot_error!("VoxelBuffer.copy_channel_from: buffer sizes must match");
@@ -958,38 +961,42 @@ impl VoxelBufferGD {
             godot_error!("VoxelBuffer.copy_channel_from_area: invalid channel");
             return;
         };
-        let bound = other.bind();
-        if bound.buffer.channel_depth(channel) != self.buffer.channel_depth(channel) {
-            godot_error!("VoxelBuffer.copy_channel_from_area: channel depths must match");
-            return;
-        }
-        self.buffer.copy_channel_from_area(
-            &bound.buffer,
-            Vector3i::new(src_min.x, src_min.y, src_min.z),
-            Vector3i::new(src_max.x, src_max.y, src_max.z),
-            Vector3i::new(dst_min.x, dst_min.y, dst_min.z),
-            channel,
-        );
+        self.with_source(other, |buffer, source| {
+            if source.channel_depth(channel) != buffer.channel_depth(channel) {
+                godot_error!("VoxelBuffer.copy_channel_from_area: channel depths must match");
+                return;
+            }
+            buffer.copy_channel_from_area(
+                source,
+                Vector3i::new(src_min.x, src_min.y, src_min.z),
+                Vector3i::new(src_max.x, src_max.y, src_max.z),
+                Vector3i::new(dst_min.x, dst_min.y, dst_min.z),
+                channel,
+            );
+        });
     }
 
     /// Nearest-neighbor 2:1 downscale of all channels from a region of `self`
     /// into a region of `dst`. Matches the C++ `downscale_to(dst, src_min, src_max, dst_min)` overload.
-    #[func]
+    #[func(gd_self)]
     fn downscale_to(
-        &self,
-        dst: Gd<Self>,
+        this: Gd<Self>,
+        mut dst: Gd<Self>,
         src_min: godot::builtin::Vector3i,
         src_max: godot::builtin::Vector3i,
         dst_min: godot::builtin::Vector3i,
     ) {
-        let mut dst_gd = dst;
-        let mut bound = dst_gd.bind_mut();
-        self.buffer.downscale_to(
-            &mut bound.buffer,
-            Vector3i::new(src_min.x, src_min.y, src_min.z),
-            Vector3i::new(src_max.x, src_max.y, src_max.z),
-            Vector3i::new(dst_min.x, dst_min.y, dst_min.z),
-        );
+        let src_min = Vector3i::new(src_min.x, src_min.y, src_min.z);
+        let src_max = Vector3i::new(src_max.x, src_max.y, src_max.z);
+        let dst_min = Vector3i::new(dst_min.x, dst_min.y, dst_min.z);
+        if this.instance_id() == dst.instance_id() {
+            let source = this.bind().buffer.copy_to_owned();
+            source.downscale_to(&mut dst.bind_mut().buffer, src_min, src_max, dst_min);
+        } else {
+            this.bind()
+                .buffer
+                .downscale_to(&mut dst.bind_mut().buffer, src_min, src_max, dst_min);
+        }
     }
 
     /// Gets voxel data from a channel as uncompressed raw bytes. A channel
@@ -1131,20 +1138,21 @@ impl VoxelBufferGD {
         );
         Vector3i::sort_min_max(&mut min, &mut max);
         let dst_origin = Vector3i::new(dst_min_pos.x, dst_min_pos.y, dst_min_pos.z) - min;
-        let src_buffer = src_buffer.bind().core_buffer().copy_to_owned();
-        self.buffer.copy_voxel_metadata_in_area(
-            &src_buffer,
-            Box3i::from_min_max(min, max + Vector3i::splat(1)),
-            dst_origin,
-        );
+        self.with_source(src_buffer, |buffer, source| {
+            buffer.copy_voxel_metadata_in_area(
+                source,
+                Box3i::from_min_max(min, max + Vector3i::splat(1)),
+                dst_origin,
+            );
+        });
     }
 
     /// Call `callback(position: Vector3i, metadata: Variant)` for every voxel
     /// carrying metadata within `min_pos..max_pos` (inclusive), in position
-    /// order. Editing metadata from the callback is not allowed.
-    #[func]
+    /// order. The entries are captured before invoking the callback.
+    #[func(gd_self)]
     fn for_each_voxel_metadata_in_area(
-        &mut self,
+        this: Gd<Self>,
         callback: Callable,
         min_pos: godot::builtin::Vector3i,
         max_pos: godot::builtin::Vector3i,
@@ -1155,26 +1163,15 @@ impl VoxelBufferGD {
         );
         Vector3i::sort_min_max(&mut min, &mut max);
         let area = Box3i::from_min_max(min, max + Vector3i::splat(1));
-        let mut entries: Vec<(Vector3i, MetadataValue)> = self
-            .buffer
-            .voxel_metadata_entries()
-            .filter(|(position, _)| area.contains_point(*position))
-            .map(|(position, value)| (position, value.clone()))
-            .collect();
-        entries.sort_by_key(|(position, _)| (position.x, position.y, position.z));
+        let entries = this.bind().metadata_snapshot(Some(area));
         Self::invoke_metadata_callback(&callback, entries);
     }
 
     /// Call `callback(position: Vector3i, metadata: Variant)` for every voxel
-    /// carrying metadata, in position order.
-    #[func]
-    fn for_each_voxel_metadata(&mut self, callback: Callable) {
-        let mut entries: Vec<(Vector3i, MetadataValue)> = self
-            .buffer
-            .voxel_metadata_entries()
-            .map(|(position, value)| (position, value.clone()))
-            .collect();
-        entries.sort_by_key(|(position, _)| (position.x, position.y, position.z));
+    /// carrying metadata, in position order, from a snapshot of the entries.
+    #[func(gd_self)]
+    fn for_each_voxel_metadata(this: Gd<Self>, callback: Callable) {
+        let entries = this.bind().metadata_snapshot(None);
         Self::invoke_metadata_callback(&callback, entries);
     }
 
@@ -1298,22 +1295,19 @@ impl VoxelBufferGD {
     /// Set-difference: this = min(this, other) (SDF convention).
     #[func]
     fn op_difference(&mut self, other: Gd<Self>, channel: i32, _other_channel: i32) {
-        let bound = other.bind();
-        self.buffer.op_min_buffer_f(&bound.buffer, channel as usize);
+        self.with_channel_source(other, channel, VoxelBuffer::op_min_buffer_f);
     }
 
     /// Set-intersection: this = max(this, other) (SDF convention).
     #[func]
     fn op_intersection(&mut self, other: Gd<Self>, channel: i32, _other_channel: i32) {
-        let bound = other.bind();
-        self.buffer.op_max_buffer_f(&bound.buffer, channel as usize);
+        self.with_channel_source(other, channel, VoxelBuffer::op_max_buffer_f);
     }
 
     /// Set-union: this = min(this, other) (SDF union = min).
     #[func]
     fn op_union(&mut self, other: Gd<Self>, channel: i32, _other_channel: i32) {
-        let bound = other.bind();
-        self.buffer.op_min_buffer_f(&bound.buffer, channel as usize);
+        self.with_channel_source(other, channel, VoxelBuffer::op_min_buffer_f);
     }
 
     /// `this = this + other`, voxel by voxel, reading both as floats.
@@ -1398,27 +1392,29 @@ impl VoxelBufferGD {
             godot_error!("VoxelBuffer.op_select_less_src_f_dst_i_values: threshold must be finite");
             return;
         }
-        let bound = src.bind();
-        self.buffer.op_select_less_src_f_dst_i_values(
-            &bound.buffer,
-            src_channel,
-            threshold,
-            value_if_less,
-            value_if_more,
-            dst_channel,
-        );
+        self.with_source(src, |buffer, source| {
+            buffer.op_select_less_src_f_dst_i_values(
+                source,
+                src_channel,
+                threshold,
+                value_if_less,
+                value_if_more,
+                dst_channel,
+            );
+        });
     }
 
     /// Paste another buffer's channels into this one at an offset.
     #[func]
     fn paste(&mut self, other: Gd<Self>, min: godot::builtin::Vector3i, channel_mask: i64) {
-        let bound = other.bind();
-        self.buffer.paste(
-            &bound.buffer,
-            Vector3i::zero(),
-            Vector3i::new(min.x, min.y, min.z),
-            channel_mask as u8,
-        );
+        self.with_source(other, |buffer, source| {
+            buffer.paste(
+                source,
+                Vector3i::zero(),
+                Vector3i::new(min.x, min.y, min.z),
+                channel_mask as u8,
+            );
+        });
     }
 }
 
@@ -1527,9 +1523,22 @@ impl IRefCounted for VoxelRaycastResultGD {
 }
 
 impl VoxelBufferGD {
-    /// Shared checks of the two-buffer float operations: a valid channel,
-    /// a `VoxelBuffer` of the same size and channel depth.
-    fn buffer_op(
+    /// Keep a snapshot only when the operation reads and writes this buffer.
+    /// Overlapping regions always read their original source values.
+    fn with_source(
+        &mut self,
+        source: Gd<Self>,
+        operation: impl FnOnce(&mut VoxelBuffer, &VoxelBuffer),
+    ) {
+        if self.base().instance_id() == source.instance_id() {
+            let snapshot = self.buffer.copy_to_owned();
+            operation(&mut self.buffer, &snapshot);
+        } else {
+            operation(&mut self.buffer, &source.bind().buffer);
+        }
+    }
+
+    fn with_channel_source(
         &mut self,
         other: Gd<Self>,
         channel: i32,
@@ -1539,21 +1548,47 @@ impl VoxelBufferGD {
             godot_error!("VoxelBuffer: invalid channel");
             return;
         };
-        let bound = other.bind();
-        if self.buffer.size() != bound.buffer.size() {
-            godot_error!("VoxelBuffer: both buffers must have the same size");
-            return;
-        }
-        if self.buffer.channel_depth(channel) != bound.buffer.channel_depth(channel) {
-            godot_error!("VoxelBuffer: both buffers must have the same channel depth");
-            return;
-        }
-        operation(&mut self.buffer, &bound.buffer, channel);
+        self.with_source(other, |buffer, source| operation(buffer, source, channel));
+    }
+
+    /// Shared checks of the two-buffer float operations: a valid channel,
+    /// a `VoxelBuffer` of the same size and channel depth.
+    fn buffer_op(
+        &mut self,
+        other: Gd<Self>,
+        channel: i32,
+        operation: impl FnOnce(&mut VoxelBuffer, &VoxelBuffer, usize),
+    ) {
+        self.with_channel_source(other, channel, |buffer, source, channel| {
+            if buffer.size() != source.size() {
+                godot_error!("VoxelBuffer: both buffers must have the same size");
+                return;
+            }
+            if buffer.channel_depth(channel) != source.channel_depth(channel) {
+                godot_error!("VoxelBuffer: both buffers must have the same channel depth");
+                return;
+            }
+            operation(buffer, source, channel);
+        });
+    }
+
+    fn metadata_snapshot(&self, area: Option<Box3i>) -> Vec<(Vector3i, MetadataValue)> {
+        let mut entries: Vec<_> = self
+            .buffer
+            .voxel_metadata_entries()
+            .filter(|(position, _)| area.is_none_or(|area| area.contains_point(*position)))
+            .map(|(position, value)| (position, value.clone()))
+            .collect();
+        entries.sort_by_key(|(position, _)| (position.x, position.y, position.z));
+        entries
     }
 
     /// Call `callback(position: Vector3i, metadata)` for each entry, in the
     /// order given.
-    fn invoke_metadata_callback(callback: &Callable, entries: Vec<(Vector3i, MetadataValue)>) {
+    pub(crate) fn invoke_metadata_callback(
+        callback: &Callable,
+        entries: Vec<(Vector3i, MetadataValue)>,
+    ) {
         if !callback.is_valid() {
             godot_error!("VoxelBuffer metadata iteration: callback is null");
             return;

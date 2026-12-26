@@ -1,7 +1,10 @@
 name: Rust Audit
 
 # Phase E: scheduled dependency audit for known vulnerabilities.
-# Check both dependency sets on changes and weekly.
+# Check all five dependency sets on changes and weekly.
+permissions:
+  contents: read
+
 on:
   schedule:
     # Weekly, Saturday 03:00 UTC.
@@ -12,7 +15,7 @@ on:
       - ".github/workflows/audit.yml"
       - "rust/**/Cargo.toml"
       - "rust/Cargo.lock"
-      - "rust/fuzz/Cargo.lock"
+      - "rust/**/Cargo.lock"
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -39,3 +42,6 @@ jobs:
         run: |
           cargo audit --deny warnings --file Cargo.lock
           cargo audit --deny warnings --file fuzz/Cargo.lock
+          cargo audit --deny warnings --file standalone-world/Cargo.lock
+          cargo audit --deny warnings --file riven-host/Cargo.lock
+          cargo audit --deny warnings --file voxel-jolt/Cargo.lock

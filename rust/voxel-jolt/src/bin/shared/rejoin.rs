@@ -1,7 +1,10 @@
 //! Lockstep transport for trusted loopback recovery experiments.
+#[path = "hello.rs"]
+mod hello;
+
 use std::io::{Read, Write};
-use std::net::{TcpListener, TcpStream};
-use std::time::{Duration, Instant};
+use std::net::TcpStream;
+use std::time::Duration;
 use voxel_jolt::Result;
 
 fn read_word(c: &mut TcpStream) -> Result<u32> {
@@ -17,32 +20,11 @@ pub fn peers(
     tick: u64,
     mut accept: impl FnMut(u32, u32, u32, u32, u32) -> Result<bool>,
 ) -> Result<Vec<TcpStream>> {
-    let listener = TcpListener::bind(("127.0.0.1", port))?;
-    listener.set_nonblocking(true)?;
+    let mut hellos = hello::Hellos::bind(port, Duration::from_secs(15))?;
     let mut joined = std::collections::BTreeMap::new();
-    let start = Instant::now();
     println!("ready {epoch} {tick}");
     while joined.len() < count {
-        if start.elapsed() > Duration::from_secs(90) {
-            return Err("join timeout".into());
-        }
-        let (mut client, _) = match listener.accept() {
-            Ok(c) => c,
-            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                std::thread::sleep(Duration::from_millis(3));
-                continue;
-            }
-            Err(e) => return Err(e.into()),
-        };
-        client.set_nonblocking(false)?;
-        client.set_nodelay(true)?;
-        client.set_read_timeout(Some(Duration::from_secs(15)))?;
-        client.set_write_timeout(Some(Duration::from_secs(15)))?;
-        let role = read_word(&mut client)?;
-        let world = read_word(&mut client)?;
-        let previous = read_word(&mut client)?;
-        let cursor = read_word(&mut client)?;
-        let pending = read_word(&mut client)?;
+        let ([role, world, previous, cursor, pending], client) = hellos.next()?;
         if role == 0
             || role as usize > count
             || joined.contains_key(&role)

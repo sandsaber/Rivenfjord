@@ -133,13 +133,15 @@ func nodes_and_wires() -> void:
 		"and is moved and sized"
 	)
 
-	# A handler of either signal may read the function and the generator
-	# while the rename is announced.
+	# The generator's handler can also change the generator while the rename
+	# is announced.
 	var renamed: Array = []
 	var function_renamed := func(node_id: int) -> void: renamed.append(String(function.get_node_name(node_id)))
 	function.node_name_changed.connect(function_renamed)
 	var generator_renamed: Array = []
-	var generator_renamed_handler := func(node_id: int) -> void: generator_renamed.append([generator.get_node_count(), String(function.get_node_name(node_id))])
+	var generator_renamed_handler := func(node_id: int) -> void:
+		generator.set_sdf_clip_threshold(2.0)
+		generator_renamed.append([generator.get_node_count(), String(function.get_node_name(node_id))])
 	generator.node_name_changed.connect(generator_renamed_handler)
 	function.set_node_name(sphere, "ball")
 	_ok(
@@ -149,7 +151,8 @@ func nodes_and_wires() -> void:
 		"a node is named, and found by its name"
 	)
 	_ok(renamed == ["ball"], "naming a node emits node_name_changed, whose handler may read the name")
-	_ok(generator_renamed == [[4, "ball"]], "and the generator whose main function it is says so too, and may be read")
+	_ok(generator_renamed == [[4, "ball"]] and generator.get_sdf_clip_threshold() == 2.0,
+		"the generator announces the rename and its handler can change it")
 	function.set_node_name(sphere, "ball")
 	_ok(renamed.size() == 1, "the same name again emits nothing")
 
@@ -1582,21 +1585,7 @@ func first_model() -> void:
 	function.remove_node(typed)
 	_ok(generator.get_graph_node_count() == 8, "and taken out the same way")
 
-	var json: String = generator.get_graph_json()
-	var loaded := VoxelGeneratorGraph.new()
-	loaded.set_graph_json(json)
-	_ok(loaded.get_graph_json() == json, "the interchange reads back what it wrote")
-	_ok(
-		_near(loaded.compile_and_sample(0.0, 0.0, 0.0), -1.0)
-		and _near(loaded.compile_and_sample(0.5, 0.0, 0.0), -0.5),
-		"and the graph it read makes the same thing"
-	)
-	var before: int = loaded.get_graph_node_count()
-	loaded.set_graph_json("{\"nodes\":[{\"kind\":\"Nope\"}]}")
-	_ok(loaded.get_graph_node_count() == before, "one that cannot be read leaves the graph as it was")
-	loaded.clear()
-	_ok(loaded.get_graph_node_count() == 0 and loaded.get_graph_json() == "{}", "clear empties the graph")
-	_ok(loaded.compile_graph(), "an empty graph compiles, to nothing")
+	graph_json_round_trip(generator)
 
 	var waves := VoxelGeneratorGraph.new()
 	waves.debug_load_waves_preset()
@@ -1611,3 +1600,34 @@ func first_model() -> void:
 	var hit: float = waves.raycast_sdf_approx(Vector3(20, 0, 5.0 * PI), Vector3(50, 0, 5.0 * PI), 0.1)
 	_ok(_near(hit, 10.0 * PI - 20.0, 0.2), "a ray finds where the preset turns negative (%f)" % hit)
 	_ok(is_nan(VoxelGeneratorGraph.new().compile_and_sample(0.0, 0.0, 0.0)), "an empty graph samples nothing")
+
+
+func graph_json_round_trip(generator: VoxelGeneratorGraph) -> void:
+	var json: String = generator.get_graph_json()
+	var loaded := VoxelGeneratorGraph.new()
+	loaded.set_graph_json(json)
+	_ok(loaded.get_graph_json() == json, "the interchange reads back what it wrote")
+	_ok(
+		_near(loaded.compile_and_sample(0.0, 0.0, 0.0), -1.0)
+		and _near(loaded.compile_and_sample(0.5, 0.0, 0.0), -0.5),
+		"and the graph it read makes the same thing"
+	)
+	var before: int = loaded.get_graph_node_count()
+	loaded.set_graph_json("{\"nodes\":[{\"kind\":\"Nope\"}]}")
+	_ok(loaded.get_graph_node_count() == before, "one that cannot be read leaves the graph as it was")
+	loaded.set_graph_json(json + " trailing text")
+	_ok(loaded.get_graph_json() == json, "malformed JSON leaves the graph as it was")
+	loaded.clear()
+	_ok(loaded.get_graph_node_count() == 0 and loaded.get_graph_json() == "{}", "clear empties the graph")
+	_ok(loaded.compile_graph(), "an empty graph compiles, to nothing")
+	var escaped := VoxelGeneratorGraph.new()
+	escaped.set_graph_json("""{"note":"a \\"quote\\" and a } brace","nodes":[
+		{"kind":"InputX"},
+		{"kind":"Expression","a":0,"expr":"\\u0078\\t+ 1"},
+		{"kind":"OutputSdf","a":1}
+	]}""")
+	var escaped_json: String = escaped.get_graph_json()
+	loaded.set_graph_json(escaped_json)
+	_ok(escaped_json.contains("x\\t") and loaded.get_graph_json() == escaped_json
+		and _near(loaded.compile_and_sample(2.0, 0.0, 0.0), 3.0),
+		"JSON escapes survive the expression interchange")

@@ -24,6 +24,12 @@ pub trait TerrainCollisionSink {
 
     /// Accepted revision of a nonempty collider currently in this namespace.
     fn terrain_revision(&self, id: u64) -> Option<u64>;
+
+    /// Accepted revision of a reserved ID, even if the solver cooked it to
+    /// an empty mesh. Sinks that can cook an upload to empty override this.
+    fn terrain_record_revision(&self, id: u64) -> Option<u64> {
+        self.terrain_revision(id)
+    }
 }
 
 /// Portable bookkeeping for reattaching a bridge to matching saved colliders.
@@ -108,7 +114,7 @@ impl TerrainSync {
             {
                 return Err("invalid terrain sync chunk mapping".into());
             }
-            if server.terrain_revision(chunk.id) != Some(chunk.revision) {
+            if server.terrain_record_revision(chunk.id) != Some(chunk.revision) {
                 return Err("terrain sync revision does not match server collider".into());
             }
         }

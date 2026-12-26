@@ -21,6 +21,7 @@ func _ready() -> void:
 	await cube_tiles_through_the_terrain()
 	await library_conventions()
 	await model_round_trip()
+	mesh_without_uvs()
 	await raycasts()
 	await surface_materials()
 	fluid_surfaces()
@@ -33,6 +34,32 @@ func _ready() -> void:
 func settle(frames: int = 240) -> void:
 	for i in frames:
 		await get_tree().process_frame
+
+
+func mesh_without_uvs() -> void:
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = PackedVector3Array([
+		Vector3(0.25, 0.5, 0.25), Vector3(0.75, 0.5, 0.25), Vector3(0.25, 0.5, 0.75),
+	])
+	arrays[Mesh.ARRAY_NORMAL] = PackedVector3Array([Vector3.UP, Vector3.UP, Vector3.UP])
+	arrays[Mesh.ARRAY_INDEX] = PackedInt32Array([0, 1, 2])
+	var source := ArrayMesh.new()
+	source.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	var model := VoxelBlockyModelMesh.new()
+	model.mesh = source
+	var library := VoxelBlockyLibrary.new()
+	library.models = [VoxelBlockyModelEmpty.new(), model]
+	library.bake()
+	var mesher := VoxelMesherBlocky.new()
+	mesher.library = library
+	var buffer := VoxelBuffer.new()
+	buffer.create(3, 3, 3)
+	buffer.set_voxel(1, 1, 1, 1, VoxelBuffer.CHANNEL_TYPE)
+	var baked: Mesh = mesher.build_mesh(buffer, [], {})
+	_ok(baked != null and baked.get_surface_count() == 1
+		and baked.surface_get_arrays(0)[Mesh.ARRAY_TEX_UV] == PackedVector2Array([Vector2.ZERO, Vector2.ZERO, Vector2.ZERO]),
+		"an indexed model without UVs bakes with zero UVs")
 
 
 func flat_terrain(height: float = 8.0) -> Resource:

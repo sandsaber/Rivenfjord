@@ -1,8 +1,11 @@
 name: Rust Fuzz
 
 # Phase E: scheduled bounded fuzzing of voxel-core's byte-level parsers
-# (region_file, block_serializer, vox_parser, fastnoise2_tree, destruction_archive).
+# including typed identifiers, region metadata and replication frames.
 # Catches malformed-input panics/UB without requiring a full run-to-completion.
+permissions:
+  contents: read
+
 on:
   schedule:
     # Weekly, Sunday 03:00 UTC.
@@ -22,7 +25,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [region_file, block_serializer, vox_parser, fastnoise2_tree]
+        target: [region_file, block_serializer, vox_parser, fastnoise2_tree, replication, instance_data, expression_parser, forest_meta, blocky_id]
         # A destruction archive holds whole meshes, and its target reads up to
         # 64 KiB of a record; the other parsers are bounded well below 4 KiB.
         include:

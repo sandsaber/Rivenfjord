@@ -71,6 +71,32 @@ fn replacement_is_atomic_at_capacity_even_on_native_rejection() -> Result<()> {
 }
 
 #[test]
+fn malformed_rigid_and_terrain_transforms_leave_the_world_unchanged() -> Result<()> {
+    let mut server = Server::new(1, 1)?;
+    let mutations: [fn(&mut Body); 6] = [
+        |body| body.position[0] = f32::INFINITY,
+        |body| body.rotation[3] = 2.,
+        |body| body.inertia[0] = 0.,
+        |body| body.members[0].rotation = [0.; 4],
+        |body| body.members[0].offset[0] = f32::NAN,
+        |body| body.center[0] = f32::INFINITY,
+    ];
+    for mutate in mutations {
+        let mut body = cube(1);
+        mutate(&mut body);
+        assert!(server.replace(&[], vec![body]).is_err());
+        assert_eq!(server.collider_count(), 0);
+    }
+    server.replace(&[], vec![cube(1)])?;
+    server.replace_terrain(1, 1, [0.; 3], ground())?;
+    assert!(server
+        .replace_terrain(1, 2, [f32::NAN, 0., 0.], vec![])
+        .is_err());
+    assert_eq!(server.terrain_revision(1), Some(1));
+    Ok(())
+}
+
+#[test]
 fn rotated_member_box_supports_a_displaced_model_origin() -> Result<()> {
     let mut body = cube(1);
     let member = &mut body.members[0];

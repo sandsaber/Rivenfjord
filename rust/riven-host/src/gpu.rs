@@ -16,12 +16,37 @@ const SIZE: Extent3d = Extent3d {
 const FORMAT: TextureFormat = TextureFormat::Rgba8Unorm;
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
+struct ReadbackMapping<'a>(&'a Buffer);
+
+impl Drop for ReadbackMapping<'_> {
+    fn drop(&mut self) {
+        self.0.unmap();
+    }
+}
+
+fn water_cells(resident: u16) -> std::ops::Range<u32> {
+    if resident == 0 {
+        return 0..0;
+    }
+    let first = resident.trailing_zeros() / 2;
+    let end = 8 - resident.leading_zeros() / 2;
+    first * 512..end * 512
+}
+
+#[test]
+fn water_covers_only_the_resident_bands() {
+    assert_eq!(water_cells(0), 0..0);
+    assert_eq!(water_cells(0b1100), 512..1024);
+    assert_eq!(water_cells(u16::MAX), 0..4096);
+}
+
 pub struct Renderer {
     pub window: Arc<Window>,
     pub backend: String,
     surface: Surface<'static>,
     config: SurfaceConfiguration,
     device: Device,
+    gpu_errors: std::sync::mpsc::Receiver<Error>,
     queue: Queue,
     uniforms: Buffer,
     scene: RenderPipeline,
@@ -124,6 +149,10 @@ impl Renderer {
                 ..Default::default()
             })
             .await?;
+        let (errors, gpu_errors) = std::sync::mpsc::sync_channel(1);
+        device.on_uncaptured_error(Arc::new(move |error| {
+            let _ = errors.try_send(error);
+        }));
         let size = window.inner_size();
         let mut config = surface
             .get_default_config(&adapter, size.width.max(1), size.height.max(1))
@@ -223,6 +252,7 @@ impl Renderer {
             surface,
             config,
             device,
+            gpu_errors,
             queue,
             uniforms,
             scene,
@@ -310,9 +340,7 @@ impl Renderer {
     pub fn sync_chunks(&mut self, m: &mut Gallery) -> Result<()> {
         if let Some(w) = &mut self.water {
             // Both X chunks of each contiguous 16-row band travel together.
-            let first = m.resident.trailing_zeros() / 2;
-            let end = 8 - m.resident.leading_zeros() / 2;
-            w.cells = first * 512..end * 512;
+            w.cells = water_cells(m.resident);
             if w.tick != Some(m.tick()) {
                 self.queue
                     .write_buffer(&w.levels, 0, bytemuck::cast_slice(m.surface()));
@@ -422,7 +450,7 @@ impl Renderer {
                 pass.set_vertex_buffer(0, sight.slice(..));
                 pass.draw(0..6, 0..1);
             }
-            if let Some(w) = &self.water {
+            if let Some(w) = self.water.as_ref().filter(|w| !w.cells.is_empty()) {
                 pass.set_pipeline(&w.pipeline);
                 pass.set_bind_group(0, &w.group, &[]);
                 pass.draw(0..6, w.cells.clone());
@@ -448,7 +476,7 @@ impl Renderer {
             pass.set_bind_group(0, &self.image, &[]);
             pass.draw(0..3, 0..1);
         }
-        if let Some(buffer) = &self.readback {
+        if let (Some(buffer), Some(_)) = (&self.readback, save) {
             encoder.copy_texture_to_buffer(
                 self.frame.as_image_copy(),
                 TexelCopyBufferInfo {
@@ -463,6 +491,9 @@ impl Renderer {
             );
         }
         self.queue.submit([encoder.finish()]);
+        if let Ok(error) = self.gpu_errors.try_recv() {
+            return Err(error.into());
+        }
         if let Some(target) = target {
             self.window.pre_present_notify();
             target.present();
@@ -473,6 +504,7 @@ impl Renderer {
             slice.map_async(MapMode::Read, move |r| {
                 let _ = tx.send(r);
             });
+            let _mapping = ReadbackMapping(buffer);
             self.device.poll(PollType::Wait {
                 submission_index: None,
                 timeout: Some(std::time::Duration::from_secs(10)),
@@ -485,7 +517,6 @@ impl Renderer {
                 SIZE.height as u16,
                 jpeg_encoder::ColorType::Rgba,
             )?;
-            buffer.unmap();
             io::Write::flush(&mut file)?;
         }
         Ok(())

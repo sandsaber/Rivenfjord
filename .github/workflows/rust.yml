@@ -3,6 +3,9 @@ name: Rust
 # A push to a working branch, or a pull request, runs the cheap workspace
 # gate. The Godot smoke tests, the API comparison with the pinned upstream and
 # the Android build run from Actions → "Rust" → Run workflow.
+permissions:
+  contents: read
+
 on:
   push:
     branches: [master, "hardening/**"]
@@ -45,13 +48,22 @@ jobs:
 
       # --all follows local dependencies into the unformatted vendor source.
       - name: Check workspace formatting
-        run: cargo fmt --check
+        run: cargo fmt -p voxel-core -p voxel-gdext -p voxel-rapier -p riven-crowd -p tsan --check
 
       - name: Verify the independent world client
         run: |
           cargo fmt --manifest-path standalone-world/Cargo.toml --check
           cargo test --locked --manifest-path standalone-world/Cargo.toml
           cargo clippy --locked --manifest-path standalone-world/Cargo.toml --all-targets -- -D warnings
+
+      - name: Verify the native host and Jolt adapter
+        run: |
+          cargo fmt --manifest-path riven-host/Cargo.toml --check
+          cargo test --locked --release --manifest-path riven-host/Cargo.toml
+          cargo clippy --locked --release --manifest-path riven-host/Cargo.toml --all-targets -- -D warnings
+          cargo fmt --manifest-path voxel-jolt/Cargo.toml --check
+          cargo test --locked --release --manifest-path voxel-jolt/Cargo.toml
+          cargo clippy --locked --release --manifest-path voxel-jolt/Cargo.toml --all-targets -- -D warnings
 
       - name: Run tests
         run: cargo test --locked --workspace
@@ -78,7 +90,7 @@ jobs:
         run: cargo test --locked -p voxel-gdext --test port_status
 
       - name: Build workspace
-        run: cargo build --workspace
+        run: cargo build --locked --workspace
 
       - name: Python tests (scripts/tests)
         run: python3 -m unittest discover -s scripts/tests

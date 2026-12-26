@@ -16,7 +16,8 @@
 //! covers eight blocks and reads up to 4×4×4 blocks including the halo.
 //! [`gather_voxels_cpu`] keeps its single-block interface.
 
-use crate::engine::MeshingDependency;
+use crate::constants::voxel_constants::TASK_PRIORITY_MESH_BAND2;
+use crate::engine::{MeshingDependency, PriorityDependency, PriorityViewersData};
 use crate::generators::base::{VoxelGenerator, VoxelQueryData};
 use crate::math::{Box3i, Vector3i};
 use crate::meshers::{MeshArraysPool, MesherInput, MesherOutput, VoxelMesher};
@@ -373,6 +374,7 @@ pub struct MeshBlockTask {
     collision_hint: bool,
     lod_hint: bool,
     mesh_arrays_pool: Option<Arc<MeshArraysPool>>,
+    priority_dependency: Option<PriorityDependency>,
     request_tag: Option<TaskRequestTag>,
     request_cancellation: Option<Arc<RequestCancellation>>,
     edited: bool,
@@ -390,6 +392,7 @@ impl MeshBlockTask {
             collision_hint: params.collision_hint,
             lod_hint: params.lod_hint,
             mesh_arrays_pool: params.mesh_arrays_pool,
+            priority_dependency: None,
             request_tag: None,
             request_cancellation: None,
             edited: false,
@@ -410,6 +413,16 @@ impl MeshBlockTask {
     /// combinations produce a dropped task before any generator or mesher runs.
     pub fn with_mesh_block_size(mut self, mesh_block_size: i32) -> Self {
         self.mesh_block_size = mesh_block_size;
+        self
+    }
+
+    pub(crate) fn with_priority_viewers(mut self, viewers: Arc<PriorityViewersData>) -> Self {
+        self.priority_dependency = Some(PriorityDependency::for_paging_block(
+            viewers,
+            self.position_in_blocks(),
+            self.mesh_block_size,
+            self.lod_index(),
+        ));
         self
     }
 
@@ -599,15 +612,9 @@ impl ThreadedTask for MeshBlockTask {
     }
 
     fn priority(&mut self) -> TaskPriority {
-        // TASK-1 parity: use the same band-2 base as C++
-        // (TASK_PRIORITY_MESH_BAND2 = 10) instead of the previous minimum
-        // (0,0,0,0). This lets load and mesh tasks compete on equal footing
-        // in the runner's priority queue rather than mesh being starved.
-        TaskPriority::new(
-            0,
-            0,
-            crate::constants::voxel_constants::TASK_PRIORITY_MESH_BAND2,
-            0,
+        self.priority_dependency.as_ref().map_or_else(
+            || TaskPriority::new(0, 0, TASK_PRIORITY_MESH_BAND2, 0),
+            |dependency| dependency.paging_priority(self.lod_index(), TASK_PRIORITY_MESH_BAND2),
         )
     }
 

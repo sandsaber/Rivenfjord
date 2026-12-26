@@ -1014,9 +1014,6 @@ impl FastNoiseLiteGradientGD {
                 RotationType3D::ImproveXYPlanes => Self::ROTATION_3D_IMPROVE_XY_PLANES,
                 RotationType3D::ImproveXZPlanes => Self::ROTATION_3D_IMPROVE_XZ_PLANES,
             } as i32;
-            // The properties were set past their setters: no sampler was built
-            // for them.
-            *bound.sampler_cache.get_mut().unwrap() = None;
         }
         resource
     }

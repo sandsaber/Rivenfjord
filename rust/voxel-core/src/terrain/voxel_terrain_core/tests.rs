@@ -9393,6 +9393,75 @@ fn a_terrain_gives_its_pool_the_thread_count_it_is_told() {
 }
 
 #[test]
+fn terrain_loads_prioritize_the_latest_committed_viewer_position() {
+    #[derive(Default)]
+    struct RecordingStream(Mutex<Vec<Vector3i>>);
+
+    impl VoxelStream for RecordingStream {
+        fn load_voxel_block(
+            &self,
+            query: crate::streams::VoxelLoadQuery<'_>,
+        ) -> crate::streams::StreamResult<crate::streams::LoadResult> {
+            self.0.lock().unwrap().push(query.position_in_blocks);
+            Ok(crate::streams::LoadResult::Found)
+        }
+    }
+
+    let stream = Arc::new(RecordingStream::default());
+    let mut core = build_core_with_stream(stream.clone());
+    core.set_task_thread_count(0);
+    let mut viewer = fixed_zero_distance_viewer(80, Vector3i::zero(), MeshDemand::default());
+    viewer.world_position_voxels = Vector3i::splat(8);
+    viewer.horizontal_view_distance_voxels = 48;
+    viewer.vertical_view_distance_voxels = 48;
+    core.try_run_fixed_transaction(&[viewer], true, true)
+        .unwrap();
+    viewer.world_position_voxels.x += 32;
+    core.try_run_fixed_transaction(&[viewer], true, true)
+        .unwrap();
+    core.fail_fixed_capacity_for_test(FixedCapacityDestination::PreparedTaskBatch, 1);
+    viewer.world_position_voxels.x += 32;
+    assert!(matches!(
+        core.try_run_fixed_transaction(&[viewer], true, true),
+        Err(VoxelTerrainRuntimeError::CompletionDrainCapacityFailed)
+    ));
+    assert!(stream.0.lock().unwrap().is_empty());
+
+    core.set_task_thread_count(1);
+    core.wait_for_pending_tasks();
+    let loads = stream.0.lock().unwrap();
+    assert!(loads.len() > 1);
+    assert_eq!(loads[0], Vector3i::new(2, 0, 0));
+}
+
+#[test]
+fn explicit_persistence_drains_and_restores_a_paused_pool() {
+    for shutdown in [false, true] {
+        let stream = Arc::new(PersistencePhaseStream::healthy());
+        let mut core = build_core_with_stream(stream.clone());
+        core.set_task_thread_count(0);
+        core.try_enqueue_data_save(BlockToSave {
+            voxels: Some(VoxelBuffer::with_size(Vector3i::splat(2))),
+            position: Vector3i::zero(),
+            lod_index: 0,
+            block_revision: 0,
+        })
+        .unwrap();
+        assert_eq!(stream.save_calls.load(Ordering::SeqCst), 0);
+
+        if shutdown {
+            core.shutdown_and_flush().unwrap();
+        } else {
+            core.flush_pending_saves().unwrap();
+        }
+        assert_eq!(core.task_thread_count(), 0);
+        assert_eq!(core.pending_save_block_count(), 0);
+        assert_eq!(stream.save_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(stream.flush_calls.load(Ordering::SeqCst), 1);
+    }
+}
+
+#[test]
 fn an_explicit_flush_reports_the_blocks_it_had_to_save_and_those_left() {
     let stream = Arc::new(PersistencePhaseStream::healthy());
     let mut core = build_core_with_stream(stream.clone());
@@ -16530,6 +16599,37 @@ fn refresh_of_a_large_area_spreads_over_updates() {
 }
 
 #[test]
+fn generated_refresh_charges_saved_candidates_to_the_stream_budget() {
+    #[derive(Default)]
+    struct Stored(std::sync::atomic::AtomicUsize);
+    impl crate::streams::VoxelStream for Stored {
+        fn load_voxel_block(
+            &self,
+            _: crate::streams::VoxelLoadQuery<'_>,
+        ) -> crate::streams::StreamResult<crate::streams::LoadResult> {
+            self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            Ok(crate::streams::LoadResult::Found)
+        }
+    }
+    let stream = Arc::new(Stored::default());
+    let (mut core, _) = refresh_terrain(stream.clone());
+    for x in 0..4 {
+        load_generated(&core, Vector3i::new(x, 0, 0), 0);
+    }
+    let area = Box3i::new(Vector3i::zero(), Vector3i::new(64, 16, 16));
+    for (budget, reads) in [(0, 0), (1, 1)] {
+        assert!(core
+            .try_refresh_generated_area(&area, budget)
+            .unwrap()
+            .is_none());
+        assert_eq!(stream.0.load(std::sync::atomic::Ordering::Relaxed), reads);
+        assert_eq!(core.pending_generated_refresh_count(), 4 - reads);
+    }
+    core.try_flush_generated_refresh().unwrap();
+    assert_eq!(stream.0.load(std::sync::atomic::Ordering::Relaxed), 4);
+}
+
+#[test]
 fn refresh_reaches_blocks_of_level_one_and_leaves_saved_data_alone() {
     use crate::streams::{VoxelSaveQuery, VoxelStream};
     let stream = Arc::new(MemoryStream::new());
@@ -16556,8 +16656,8 @@ fn refresh_reaches_blocks_of_level_one_and_leaves_saved_data_alone() {
     assert_eq!(core.try_refresh_generated_area(&area, 0).unwrap(), None);
     assert_eq!(
         core.pending_generated_refresh_count(),
-        1,
-        "only the generated block follows the generator"
+        2,
+        "a zero budget defers the stream check for both candidates"
     );
     core.try_process(&[]).unwrap();
     assert_eq!(core.pending_generated_refresh_count(), 0);

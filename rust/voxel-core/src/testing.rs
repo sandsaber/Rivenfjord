@@ -32,9 +32,14 @@ pub struct TestDirectory {
 impl TestDirectory {
     /// Create a fresh, empty temp directory.
     pub fn new() -> std::io::Result<Self> {
-        let path = std::env::temp_dir().join(unique_dir_name());
-        std::fs::create_dir(&path)?;
-        Ok(Self { path, valid: true })
+        loop {
+            let path = std::env::temp_dir().join(unique_dir_name());
+            match std::fs::create_dir(&path) {
+                Ok(()) => return Ok(Self { path, valid: true }),
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(error) => return Err(error),
+            }
+        }
     }
 
     /// Whether the directory was successfully created.

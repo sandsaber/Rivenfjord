@@ -1,7 +1,7 @@
 //! The Deep Shift slot format, shared with demo/mine/shift_store.gd.
 use std::{
     fs,
-    io::{self, Write},
+    io::{self, Read, Write},
     path::Path,
 };
 use voxel_core::destruction::mine::Mine;
@@ -39,10 +39,13 @@ pub(super) fn load_slots(dir: &Path, newest_first: bool) -> io::Result<Option<(M
             continue;
         }
         found = true;
-        if fs::metadata(&path)?.len() > LIMIT {
+        let mut data = Vec::new();
+        fs::File::open(path)?
+            .take(LIMIT + 1)
+            .read_to_end(&mut data)?;
+        if data.len() as u64 > LIMIT {
             continue;
         }
-        let data = fs::read(path)?;
         let tick = if newest_first {
             let Some((size, rest)) = data.split_first_chunk::<4>() else {
                 continue;
@@ -90,6 +93,14 @@ pub(super) fn write_parts(
     parts: Vec<Vec<u8>>,
     interrupt: bool,
 ) -> io::Result<()> {
+    // Crash replay reads shift.tmp after interruption. Serialize publishers
+    // on a separate inode that survives the rename.
+    let lock = fs::File::options()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(dir.join("shift.lock"))?;
+    lock.try_lock()?;
     let tmp = dir.join("shift.tmp");
     let mut file = fs::File::create(&tmp)?;
     for id in ORDER {

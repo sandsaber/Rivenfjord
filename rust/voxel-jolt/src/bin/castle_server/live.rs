@@ -22,6 +22,11 @@ const ROUND_TICKS: u64 = 780;
 const MAX_RECEIPTS: usize = 128;
 const MAX_PEERS: usize = 8;
 const MAX_COMMAND: usize = 1024;
+// Bound parsing work per poll and disconnect peers that repeatedly send
+// rejected commands. Valid receipts do not use the rejection budget.
+const MAX_COMMANDS_PER_POLL: usize = 64;
+const MAX_REJECTIONS: usize = 16;
+const REJECTION_WINDOW: Duration = Duration::from_secs(1);
 const MAX_PENDING: usize = 256 * 1024;
 const JOIN_TIMEOUT: Duration = Duration::from_secs(5);
 const LOBBY_TIMEOUT: Duration = Duration::from_secs(300);
@@ -214,16 +219,19 @@ struct Peer {
     previous: Option<Rc<Snapshot>>,
     up_bytes: usize,
     expired: usize,
+    rejections: usize,
+    rejection_window: Instant,
 }
 
 impl Peer {
     fn new(stream: TcpStream, id: u64) -> io::Result<Self> {
         stream.set_nonblocking(true)?;
         stream.set_nodelay(true)?;
+        let connected = Instant::now();
         Ok(Self {
             stream,
             id,
-            connected: Instant::now(),
+            connected,
             name: None,
             seq: 0,
             input: Vec::new(),
@@ -243,6 +251,8 @@ impl Peer {
             previous: None,
             up_bytes: 0,
             expired: 0,
+            rejections: 0,
+            rejection_window: connected,
         })
     }
 
@@ -259,7 +269,7 @@ impl Peer {
         }
         let mut commands = Vec::new();
         while let Some(end) = self.input.iter().position(|&b| b == b'\n') {
-            if end > MAX_COMMAND {
+            if end > MAX_COMMAND || commands.len() == MAX_COMMANDS_PER_POLL {
                 return Err(io::ErrorKind::InvalidData.into());
             }
             commands.push(self.input.drain(..=end).collect());
@@ -312,7 +322,13 @@ impl Peer {
         Ok(())
     }
 
-    fn reject(&self, reason: &str) {
+    fn reject(&mut self, reason: &str) {
+        let now = Instant::now();
+        if now.duration_since(self.rejection_window) >= REJECTION_WINDOW {
+            self.rejection_window = now;
+            self.rejections = 0;
+        }
+        self.rejections += 1;
         println!("REJECT peer={} reason={reason}", self.id);
     }
 
@@ -880,7 +896,7 @@ impl Session {
                     generation,
                 };
                 // An old process must not consume the new connection's sequence.
-                if self.world.is_some() && epoch != Some(self.epoch) {
+                if epoch.map_or(self.world.is_some(), |epoch| epoch != self.epoch) {
                     p.reject("split from another session");
                 } else if p.fresh(seq)
                     && (!p.editable
@@ -1016,6 +1032,7 @@ impl Session {
         });
         for (id, command) in commands {
             self.command(id, &command)?;
+            self.peers.retain(|p| p.rejections < MAX_REJECTIONS);
         }
         self.peers.retain_mut(|p| p.flush().is_ok());
         Ok(())
@@ -1390,6 +1407,66 @@ mod tests {
         assert!(
             matches!(serde_json::from_str::<Command>(r#"{"type":"join","name":"Mac","codec":"packed1"}"#), Ok(Command::Join { codec: Some(codec), .. }) if codec == "packed1")
         );
+    }
+
+    #[test]
+    fn stale_split_epoch_does_not_consume_a_sequence() -> Result<()> {
+        let mut server = Server::new(2, 1)?;
+        let mut body = Body::cuboid(
+            Key {
+                id: 1,
+                generation: 1,
+            },
+            0,
+            [0.; 3],
+            [0.5; 3],
+            10.,
+        );
+        let mut other = body.members[0].clone();
+        other.key.id = 2;
+        other.offset = [1., 0., 0.];
+        body.members.push(other);
+        server.replace(&[], vec![body])?;
+        let mut session = Session::new(server, None, Mode::Soak(2), 0, 100)?;
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
+        let _client = TcpStream::connect(listener.local_addr()?)?;
+        session.peers.push(Peer::new(listener.accept()?.0, 1)?);
+        session.join(0, "controller".into(), Some("packed2".into()))?;
+        session.clock = Some(Instant::now());
+
+        session.command(
+            1,
+            br#"{"type":"split","epoch":99,"seq":1,"id":1,"generation":1,"member":2}"#,
+        )?;
+        assert_eq!(session.peers[0].seq, 0);
+        assert!(session.cuts.is_empty());
+        // Existing transient clients omit the optional epoch.
+        session.command(
+            1,
+            br#"{"type":"split","seq":1,"id":1,"generation":1,"member":2}"#,
+        )?;
+        assert_eq!(session.peers[0].seq, 1);
+        assert_eq!(session.cuts.len(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn repeated_rejections_drop_only_the_offending_peer() -> Result<()> {
+        let mut session = Session::new(Server::new(1, 1)?, None, Mode::Fixed, 0, 100)?;
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
+        let mut sender = TcpStream::connect(listener.local_addr()?)?;
+        let _observer = TcpStream::connect(listener.local_addr()?)?;
+        session.peers.push(Peer::new(listener.accept()?.0, 1)?);
+        session.peers.push(Peer::new(listener.accept()?.0, 2)?);
+        sender.write_all(&[b'\n'; MAX_REJECTIONS])?;
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while session.peers.len() == 2 && Instant::now() < deadline {
+            session.poll()?;
+            thread::sleep(Duration::from_millis(1));
+        }
+        assert_eq!(session.peers.len(), 1);
+        assert_eq!(session.peers[0].id, 2);
+        Ok(())
     }
 
     #[test]

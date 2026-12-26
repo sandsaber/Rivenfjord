@@ -1032,7 +1032,8 @@ fn mesh_surfaces(
             .unwrap_or_default();
         let mut geometry = voxel_core::meshers::blocky::MeshGeometry::default();
         for index in 0..vertices.len() {
-            let (vertex, normal, uv) = (vertices[index], normals[index], uvs[index]);
+            let (vertex, normal) = (vertices[index], normals[index]);
+            let uv = uvs.get(index).unwrap_or(Vector2::ZERO);
             geometry
                 .positions
                 .push(Vector3f::new(vertex.x, vertex.y, vertex.z));

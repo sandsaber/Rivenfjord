@@ -10,13 +10,12 @@ use super::{
     CompletedTask, ScheduledTask, TaskCompletionStatus, TaskLane, TaskPanicPhase, TaskPriority,
     TaskRunStatus, ThreadedTaskContext,
 };
-use crate::thread::Semaphore;
 use std::cmp::Reverse;
 use std::collections::TryReserveError;
 use std::collections::VecDeque;
 use std::error::Error;
 use std::fmt;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -46,8 +45,8 @@ fn task_name(task: &ScheduledTask) -> &'static str {
 
 /// Default priority-recompute period. Matches the C++ runner
 /// (`_priority_update_period_ms = 32`): cached priorities and cancellation
-/// drains run at most every 32 ms, so a worker wake does no per-task
-/// `priority()`/`is_cancelled()` virtual dispatches in the common case.
+/// drains for already queued tasks run at most every 32 ms. New tasks get
+/// their priorities before their first pick.
 const DEFAULT_PRIORITY_UPDATE_PERIOD: Duration = Duration::from_millis(32);
 
 /// Generic thread pool for owned [`ThreadedTask`] objects.
@@ -94,7 +93,7 @@ pub(crate) enum PreparedTaskBatchError {
 
 #[must_use = "dropping the wake token publishes its already-linked task batch"]
 pub(crate) struct PreparedTaskWake<'runner> {
-    permit_count: usize,
+    has_tasks: bool,
     ready: Arc<AtomicBool>,
     shared: &'runner Shared,
     published: bool,
@@ -195,8 +194,8 @@ impl PreparedTaskWake<'_> {
             return;
         }
         self.ready.store(true, Ordering::Release);
-        for _ in 0..self.permit_count {
-            self.shared.work_semaphore.post();
+        if self.has_tasks {
+            self.shared.work.notify();
         }
         self.published = true;
     }
@@ -209,8 +208,8 @@ impl PreparedTaskWake<'_> {
 impl Drop for PreparedTaskWake<'_> {
     fn drop(&mut self) {
         // Once linked, a batch must eventually become runnable. Making the
-        // token source-bound and wake-on-drop prevents both cross-runner permit
-        // injection and a forgotten token from stranding shutdown forever.
+        // token source-bound and wake-on-drop ensures a forgotten token
+        // cannot strand shutdown.
         self.publish();
     }
 }
@@ -235,7 +234,7 @@ impl ThreadedTaskRunner {
     /// Smaller periods make the runner more responsive to priority changes
     /// (e.g. a moving viewer); larger periods reduce per-task virtual
     /// dispatches under heavy queue pressure. Setting to `Duration::ZERO`
-    /// disables throttling and recomputes on every worker wake.
+    /// disables throttling and recomputes before each pick.
     pub fn set_priority_update_period(&self, period: Duration) {
         self.shared.lock_state().priority_update_period = period;
     }
@@ -247,36 +246,40 @@ impl ThreadedTaskRunner {
     /// waiting either.
     pub fn set_thread_count(&mut self, count: usize) {
         let count = count.min(Self::MAX_THREADS);
-        self.shared.thread_count.store(count, Ordering::SeqCst);
+        self.join_finished_threads();
 
-        if count == 0 {
-            // Pair the notification with the predicate under the same
-            // mutex. A stopped pool cannot drain queued work on its own.
-            let _state = self.shared.lock_state();
-            self.shared.cvar.notify_all();
-        }
-
-        // Threads that already left need no joining.
-        self.handles.retain(|handle| !handle.is_finished());
-
+        // A departure, the desired count, and matching worker starts are
+        // observed under the same lock, including by global idle waiters.
+        let mut state = self.shared.lock_state();
         let live = self.shared.live_workers.load(Ordering::SeqCst);
+        self.shared.thread_count.store(count, Ordering::SeqCst);
+        if count == 0 {
+            self.shared.cvar.notify_all();
+        } else {
+            state.stopping = false;
+        }
         if count > live {
-            self.shared.lock_state().stopping = false;
             self.handles.reserve(count - live);
             for _ in live..count {
                 let shared = self.shared.clone();
                 let index = shared.next_thread_index.fetch_add(1, Ordering::Relaxed) as u8;
-                // Counted before it starts, so that a resize right after sees it.
-                shared.live_workers.fetch_add(1, Ordering::SeqCst);
-                self.handles
-                    .push(thread::spawn(move || worker_loop(shared, index)));
+                self.handles.push(thread::spawn(move || {
+                    worker_loop(
+                        LiveWorker {
+                            shared,
+                            counted: true,
+                        },
+                        index,
+                    );
+                }));
+                // A successfully spawned worker cannot pick or leave before
+                // it acquires the state lock.
+                self.shared.live_workers.fetch_add(1, Ordering::SeqCst);
             }
-        } else if count < live {
-            // Wake as many as there are too many: a worker woken with no
-            // thread left for it leaves.
-            for _ in count..live {
-                self.shared.work_semaphore.post();
-            }
+        }
+        drop(state);
+        if count != live {
+            self.shared.work.notify();
         }
     }
 
@@ -354,15 +357,15 @@ impl ThreadedTaskRunner {
     }
 
     fn link_prepared_immediate(&self, mut batch: FilledPreparedTaskBatch) -> PreparedTaskWake<'_> {
-        let permit_count = batch.node.tasks.len();
+        let has_tasks = !batch.node.tasks.is_empty();
         let ready = batch.node.ready.clone();
-        if permit_count != 0 {
+        if has_tasks {
             let mut incoming = self.shared.lock_incoming_batches();
             batch.node.next = incoming.take();
             *incoming = Some(batch.node);
         }
         PreparedTaskWake {
-            permit_count,
+            has_tasks,
             ready,
             shared: self.shared.as_ref(),
             published: false,
@@ -480,21 +483,35 @@ impl ThreadedTaskRunner {
     }
 
     fn stop_threads(&mut self) {
-        let thread_count = self.handles.len();
-        self.shared.thread_count.store(0, Ordering::SeqCst);
         {
             let mut state = self.shared.lock_state();
+            self.shared.thread_count.store(0, Ordering::SeqCst);
             state.stopping = true;
             self.shared.cvar.notify_all();
         }
-
-        for _ in 0..thread_count {
-            self.shared.work_semaphore.post();
-        }
+        self.shared.work.notify();
 
         for handle in self.handles.drain(..) {
-            handle.join().expect("threaded task worker panicked");
+            join_worker(handle);
         }
+    }
+
+    fn join_finished_threads(&mut self) {
+        let mut index = self.handles.len();
+        while index > 0 {
+            index -= 1;
+            if self.handles[index].is_finished() {
+                join_worker(self.handles.swap_remove(index));
+            }
+        }
+    }
+}
+
+fn join_worker(handle: JoinHandle<()>) {
+    if let Err(payload) = handle.join() {
+        // The worker's panic hook already reported the error. Neither a
+        // second panic nor a payload destructor belongs on the shutdown path.
+        std::mem::forget(payload);
     }
 }
 
@@ -530,10 +547,9 @@ pub struct RunnersStats {
 static LIVE_RUNNERS: Mutex<Vec<std::sync::Weak<Shared>>> = Mutex::new(Vec::new());
 
 fn register_runner(shared: &Arc<Shared>) {
-    LIVE_RUNNERS
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .push(Arc::downgrade(shared));
+    let mut runners = LIVE_RUNNERS.lock().unwrap_or_else(PoisonError::into_inner);
+    runners.retain(|runner| runner.strong_count() > 0);
+    runners.push(Arc::downgrade(shared));
 }
 
 fn live_runners() -> Vec<Arc<Shared>> {
@@ -585,13 +601,54 @@ pub fn wait_for_all_runners() {
 impl Drop for ThreadedTaskRunner {
     fn drop(&mut self) {
         self.stop_threads();
+        let shared = Arc::downgrade(&self.shared);
+        LIVE_RUNNERS
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .retain(|runner| !runner.ptr_eq(&shared) && runner.strong_count() > 0);
+    }
+}
+
+/// Wakes a worker to recheck its queue. A version closes the gap between
+/// checking for work and waiting, without accumulating a credit per task.
+/// The separate mutex keeps ingress publication off the worker queue lock.
+#[derive(Default)]
+struct WorkNotification {
+    version: AtomicU64,
+    wait_lock: Mutex<()>,
+    changed: Condvar,
+}
+
+impl WorkNotification {
+    fn version(&self) -> u64 {
+        self.version.load(Ordering::Acquire)
+    }
+
+    fn lock(&self) -> MutexGuard<'_, ()> {
+        self.wait_lock
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn notify(&self) {
+        let _guard = self.lock();
+        self.version.fetch_add(1, Ordering::Release);
+        self.changed.notify_all();
+    }
+
+    fn wait_if_unchanged(&self, observed: u64) {
+        drop(
+            self.changed
+                .wait_while(self.lock(), |_| self.version() == observed)
+                .unwrap_or_else(PoisonError::into_inner),
+        );
     }
 }
 
 struct Shared {
     state: Mutex<RunnerState>,
     incoming_batches: Mutex<Option<Box<StagedTaskBatchNode>>>,
-    work_semaphore: Semaphore,
+    work: WorkNotification,
     cvar: Condvar,
     /// Threads wanted: what the runner last set.
     thread_count: AtomicUsize,
@@ -610,7 +667,7 @@ impl Default for Shared {
         Self {
             state: Mutex::new(RunnerState::default()),
             incoming_batches: Mutex::new(None),
-            work_semaphore: Semaphore::new(),
+            work: WorkNotification::default(),
             cvar: Condvar::new(),
             thread_count: AtomicUsize::new(0),
             live_workers: AtomicUsize::new(0),
@@ -626,11 +683,12 @@ impl Default for Shared {
 impl Shared {
     fn wait_until_idle(&self) {
         let mut state = self.lock_state();
-        while state.running_count != 0
-            || state.refreshing_count != 0
-            || (!state.stopping
-                && self.thread_count.load(Ordering::SeqCst) != 0
-                && (state.has_queued_tasks() || self.has_staged_tasks()))
+        while self.live_workers.load(Ordering::SeqCst) != 0
+            && (state.running_count != 0
+                || state.refreshing_count != 0
+                || (!state.stopping
+                    && self.thread_count.load(Ordering::SeqCst) != 0
+                    && (state.has_queued_tasks() || self.has_staged_tasks())))
         {
             state = self.wait(state);
         }
@@ -671,7 +729,6 @@ impl Shared {
 #[derive(Default)]
 struct RunnerState {
     tasks: Vec<TaskItem>,
-    tasks_sorted: bool,
     spinning_tasks: VecDeque<TaskItem>,
     completed_tasks: VecDeque<CompletedTask>,
     stopping: bool,
@@ -698,6 +755,16 @@ struct RunnerState {
 impl RunnerState {
     fn has_queued_tasks(&self) -> bool {
         !self.tasks.is_empty() || !self.spinning_tasks.is_empty()
+    }
+
+    fn has_runnable_prioritized_tasks(&self) -> bool {
+        if self.serial_running {
+            self.tasks
+                .iter()
+                .any(|item| item.task.lane() == TaskLane::Parallel)
+        } else {
+            !self.tasks.is_empty()
+        }
     }
 
     /// Returns true when the throttle window has elapsed since the last
@@ -729,110 +796,86 @@ fn runner_task_observable(
     }
 }
 
-fn worker_loop(shared: Arc<Shared>, thread_index: u8) {
+struct LiveWorker {
+    shared: Arc<Shared>,
+    counted: bool,
+}
+
+impl Drop for LiveWorker {
+    fn drop(&mut self) {
+        if self.counted {
+            let _state = self.shared.lock_state();
+            self.shared.live_workers.fetch_sub(1, Ordering::SeqCst);
+            self.shared.cvar.notify_all();
+        }
+    }
+}
+
+fn worker_loop(mut worker: LiveWorker, thread_index: u8) {
+    let shared = &worker.shared;
     loop {
-        shared.work_semaphore.wait();
-        if shared.worker_is_spare() {
+        let observed = shared.work.version();
+        let mut state = shared.lock_state();
+        if state.stopping || shared.worker_is_spare() {
+            shared.live_workers.fetch_sub(1, Ordering::SeqCst);
+            worker.counted = false;
+            shared.cvar.notify_all();
             return;
         }
 
-        let (item, refresh_items) = {
-            let mut state = shared.lock_state();
-            if state.stopping {
-                shared.live_workers.fetch_sub(1, Ordering::SeqCst);
-                return;
-            }
-
-            if drain_staged_tasks(&shared, &mut state) {
-                state.tasks_sorted = false;
-            }
-
-            let now = Instant::now();
-            let refresh_items = if (!state.tasks_sorted || state.priority_refresh_due(now))
-                && !state.tasks.is_empty()
-            {
-                let count = state.tasks.len();
-                if let Some(next) = state.refreshing_count.checked_add(count) {
-                    state.refreshing_count = next;
-                    state.last_priority_update = Some(now);
-                    let items = std::mem::take(&mut state.tasks);
-                    #[cfg(test)]
-                    state
-                        .refreshing_tasks_for_test
-                        .extend(items.iter().map(|item| {
-                            runner_task_observable(
-                                &item.task,
-                                RunnerTaskObservablePhase::Refreshing,
-                            )
-                        }));
-                    Some(items)
-                } else {
-                    None
-                }
+        // Only one worker detaches the queue. While it recalculates
+        // priorities, other workers can pick postponed tasks and producers
+        // can stage new batches independently.
+        let priority_refresh_due = state.priority_refresh_due(Instant::now());
+        let prioritized_count = state.tasks.len();
+        if state.refreshing_count == 0
+            && (drain_staged_tasks(shared, &mut state)
+                || (priority_refresh_due && state.has_runnable_prioritized_tasks()))
+        {
+            let items = std::mem::take(&mut state.tasks);
+            state.refreshing_count = items.len();
+            #[cfg(test)]
+            state
+                .refreshing_tasks_for_test
+                .extend(items.iter().map(|item| {
+                    runner_task_observable(&item.task, RunnerTaskObservablePhase::Refreshing)
+                }));
+            drop(state);
+            let refresh_from = if priority_refresh_due {
+                0
             } else {
-                None
+                prioritized_count
             };
-
-            let item = if refresh_items.is_none() {
-                pick_next_task(&mut state)
-            } else {
-                None
-            };
-            if item.is_some() {
-                state.running_count = state
-                    .running_count
-                    .checked_add(1)
-                    .expect("runner running count overflow");
-                #[cfg(test)]
-                if let Some(item) = item.as_ref() {
-                    state.running_tasks_for_test.push(runner_task_observable(
-                        &item.task,
-                        RunnerTaskObservablePhase::Running,
-                    ));
-                }
+            state = refresh_task_items(shared, items, refresh_from);
+            // Take a task from the refreshed queue before admitting another
+            // refresh, so continuous ingress or a zero period cannot starve
+            // execution. A resize may have happened while we were sorting.
+            if state.stopping || shared.worker_is_spare() {
+                continue;
             }
-            (item, refresh_items)
-        };
-
-        if let Some(items) = refresh_items {
-            refresh_task_items(&shared, items);
-            continue;
         }
-        if let Some(item) = item {
-            run_task_item(&shared, thread_index, item);
-            // A worker more than the count wanted leaves once its task is done.
-            if shared.worker_is_spare() {
-                return;
-            }
+
+        if let Some(item) = pick_next_task(&mut state) {
+            state.running_count += 1;
+            #[cfg(test)]
+            state.running_tasks_for_test.push(runner_task_observable(
+                &item.task,
+                RunnerTaskObservablePhase::Running,
+            ));
+            drop(state);
+            run_task_item(shared, thread_index, item);
+        } else {
+            drop(state);
+            shared.work.wait_if_unchanged(observed);
         }
     }
 }
 
 impl Shared {
-    /// Whether the calling worker is one too many, in which case it is no
-    /// longer counted among the live ones.
+    /// Called while holding the state lock, which also guards changes to the
+    /// desired count and decisions by other workers to give up their place.
     fn worker_is_spare(&self) -> bool {
-        loop {
-            let live = self.live_workers.load(Ordering::SeqCst);
-            if live <= self.thread_count.load(Ordering::SeqCst) {
-                return false;
-            }
-            if self
-                .live_workers
-                .compare_exchange_weak(live, live - 1, Ordering::SeqCst, Ordering::SeqCst)
-                .is_ok()
-            {
-                // The count read above may predate a raise. With every access
-                // sequentially consistent, a raise that stored a larger count
-                // before this second read finds the worker still missing and
-                // starts a replacement; one that stored it after is seen here.
-                if live - 1 < self.thread_count.load(Ordering::SeqCst) {
-                    self.live_workers.fetch_add(1, Ordering::SeqCst);
-                    return false;
-                }
-                return true;
-            }
-        }
+        self.live_workers.load(Ordering::SeqCst) > self.thread_count.load(Ordering::SeqCst)
     }
 }
 
@@ -883,16 +926,17 @@ fn drain_staged_tasks(shared: &Shared, state: &mut RunnerState) -> bool {
     changed
 }
 
-fn refresh_task_items(shared: &Shared, items: Vec<TaskItem>) {
+fn refresh_task_items(
+    shared: &Shared,
+    items: Vec<TaskItem>,
+    refresh_from: usize,
+) -> MutexGuard<'_, RunnerState> {
     let detached_count = items.len();
-    #[cfg(test)]
-    let detached_task_ptrs = items
-        .iter()
-        .map(|item| item.task.task() as *const dyn super::ThreadedTask as *const () as usize)
-        .collect::<Vec<_>>();
     let mut runnable = Vec::with_capacity(detached_count);
     let mut completed = Vec::new();
 
+    let mut items = items.into_iter();
+    runnable.extend(items.by_ref().take(refresh_from));
     for mut item in items {
         let priority = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             item.task.task_mut().priority()
@@ -925,28 +969,22 @@ fn refresh_task_items(shared: &Shared, items: Vec<TaskItem>) {
         }
     }
 
-    let runnable_count = runnable.len();
+    runnable.sort_unstable_by_key(|item| (item.cached_priority, Reverse(item.sequence)));
     let mut state = shared.lock_state();
     #[cfg(test)]
-    state
-        .refreshing_tasks_for_test
-        .retain(|observable| !detached_task_ptrs.contains(&observable.task_ptr));
-    state.refreshing_count = state
-        .refreshing_count
-        .checked_sub(detached_count)
-        .expect("runner refreshing count underflow");
-    state.completed_tasks.extend(completed);
-    state.tasks.extend(runnable);
-    state
-        .tasks
-        .sort_unstable_by_key(|item| (item.cached_priority, Reverse(item.sequence)));
-    state.tasks_sorted = true;
-    shared.cvar.notify_all();
-    drop(state);
-
-    for _ in 0..runnable_count {
-        shared.work_semaphore.post();
+    state.refreshing_tasks_for_test.clear();
+    debug_assert_eq!(state.refreshing_count, detached_count);
+    state.refreshing_count = 0;
+    if refresh_from == 0 {
+        state.last_priority_update = Some(Instant::now());
     }
+    state.completed_tasks.extend(completed);
+    debug_assert!(state.tasks.is_empty());
+    state.tasks = runnable;
+    shared.cvar.notify_all();
+    // New ingress may have been published while the queue was detached.
+    shared.work.notify();
+    state
 }
 
 fn pick_next_task(state: &mut RunnerState) -> Option<TaskItem> {
@@ -1051,7 +1089,6 @@ fn run_task_item(shared: &Shared, thread_index: u8, mut item: TaskItem) {
         state.serial_running = false;
     }
 
-    let mut should_post_work = false;
     match outcome {
         TaskExecutionOutcome::Completed(status, follow_up_tasks) => {
             state
@@ -1060,16 +1097,15 @@ fn run_task_item(shared: &Shared, thread_index: u8, mut item: TaskItem) {
         }
         TaskExecutionOutcome::Postponed => {
             state.spinning_tasks.push_back(item);
-            should_post_work = true;
         }
     }
 
-    should_post_work |= is_serial && state.has_queued_tasks();
+    let serial_released_work = is_serial && state.has_queued_tasks();
     shared.cvar.notify_all();
     drop(state);
 
-    if should_post_work {
-        shared.work_semaphore.post();
+    if serial_released_work {
+        shared.work.notify();
     }
 }
 
@@ -1090,7 +1126,7 @@ fn complete_item(
 #[cfg(test)]
 mod tests {
     use super::{
-        runners_stats, wait_for_all_runners, PreparedTaskBatchError, RunnersStats,
+        runners_stats, wait_for_all_runners, LiveWorker, PreparedTaskBatchError, RunnersStats,
         ThreadedTaskRunner,
     };
     use crate::tasks::{
@@ -1872,15 +1908,15 @@ mod tests {
     }
 
     #[test]
-    fn prepared_batch_zero_count_links_and_completes_without_permit() {
+    fn prepared_batch_zero_count_links_and_completes_without_waking_workers() {
         let mut runner = ThreadedTaskRunner::new(0);
         let shared = runner.shared.clone();
-        assert_eq!(shared.work_semaphore.count(), 0);
+        let version = shared.work.version();
         let batch = runner.try_prepare_enqueue(0).unwrap();
         let wake = runner.link_prepared(batch.try_into_filled().ok().unwrap());
         assert!(!shared.has_staged_tasks());
         wake.wake();
-        assert_eq!(shared.work_semaphore.count(), 0);
+        assert_eq!(shared.work.version(), version);
         runner.wait_for_all_tasks();
         assert_eq!(runner.remaining_task_count(), 0);
     }
@@ -1976,7 +2012,7 @@ mod tests {
     #[test]
     fn prepared_batch_injected_failure_is_one_shot_before_ownership() {
         let runner = ThreadedTaskRunner::new(0);
-        let permits_before = runner.shared.work_semaphore.count();
+        let version_before = runner.shared.work.version();
         runner.fail_next_prepared_batch_reservation_for_test();
         assert!(matches!(
             runner.try_prepare_enqueue(1),
@@ -1984,7 +2020,7 @@ mod tests {
         ));
         assert!(!runner.shared.has_staged_tasks());
         assert_eq!(runner.remaining_task_count(), 0);
-        assert_eq!(runner.shared.work_semaphore.count(), permits_before);
+        assert_eq!(runner.shared.work.version(), version_before);
         assert!(runner.try_prepare_enqueue(1).is_ok());
     }
 
@@ -2006,7 +2042,7 @@ mod tests {
     }
 
     #[test]
-    fn prepared_runner_stale_permit_respects_wake_gate() {
+    fn worker_checking_the_queue_respects_the_prepared_wake_gate() {
         let mut runner = ThreadedTaskRunner::new(1);
         let shared = runner.shared.clone();
         let (blocker_entered_tx, blocker_entered_rx) = mpsc::channel();
@@ -2137,6 +2173,58 @@ mod tests {
             16,
             "throttled runner should call priority() exactly once per task"
         );
+    }
+
+    #[test]
+    fn a_zero_priority_update_period_still_runs_tasks() {
+        let runner = ThreadedTaskRunner::new(1);
+        runner.set_priority_update_period(Duration::ZERO);
+        let (finished_tx, finished_rx) = mpsc::channel();
+        runner.enqueue(scheduled(
+            Box::new(SignalTask {
+                finished: Some(finished_tx),
+                ran: None,
+            }),
+            TaskLane::Parallel,
+        ));
+        assert!(finished_rx.recv_timeout(Duration::from_secs(2)).is_ok());
+    }
+
+    #[test]
+    fn dropping_a_runner_unregisters_it_without_a_stats_poll() {
+        let runner = ThreadedTaskRunner::new(0);
+        let shared = runner.shared.clone();
+        assert_eq!(Arc::weak_count(&shared), 1);
+        drop(runner);
+        assert_eq!(Arc::weak_count(&shared), 0);
+    }
+
+    #[test]
+    fn a_panicked_worker_retires_and_does_not_panic_again_during_unwind() {
+        let mut runner = ThreadedTaskRunner::new(0);
+        runner.shared.live_workers.store(1, Ordering::SeqCst);
+        let worker = LiveWorker {
+            shared: runner.shared.clone(),
+            counted: true,
+        };
+        let (unwound_tx, unwound_rx) = mpsc::channel::<()>();
+        runner.handles.push(thread::spawn(move || {
+            // Locals unwind in reverse order, so the count is already fixed
+            // when the signal channel closes.
+            let _unwound = unwound_tx;
+            let _worker = worker;
+            panic!("test worker failed outside a task callback");
+        }));
+        assert!(matches!(
+            unwound_rx.recv_timeout(Duration::from_secs(2)),
+            Err(mpsc::RecvTimeoutError::Disconnected)
+        ));
+        assert_eq!(runner.shared.live_workers.load(Ordering::SeqCst), 0);
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+            let _runner = runner;
+            panic!("test caller failed");
+        }));
+        assert!(result.is_err());
     }
 
     /// A task of the name it is given, which waits until it is told to end.
@@ -2311,10 +2399,8 @@ mod tests {
         assert_eq!(drain(&mut runner).len(), 1);
     }
 
-    /// A worker woken to leave reads the wanted count a second time after it
-    /// gave up its place, so a raise stored in between keeps it. The interleaving
-    /// is too narrow to force from a test: this one pins what must hold after
-    /// many quick pauses and raises.
+    /// A worker leaving and a resize update the counts under the same lock.
+    /// Repeated quick pauses and raises must leave exactly the requested count.
     #[test]
     fn quick_pauses_and_raises_leave_the_wanted_workers() {
         let mut runner = ThreadedTaskRunner::new(6);

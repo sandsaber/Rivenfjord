@@ -1215,7 +1215,11 @@ impl<'a> VoxelToolOps<'a> {
         if self.channel_index() != ChannelId::Sdf.index() {
             return Err(ToolInputError::RequiresSdfChannel);
         }
-        if !graph.nodes().iter().any(|node| node.kind.is_output()) {
+        if !graph
+            .outputs()
+            .iter()
+            .any(|(kind, _)| matches!(kind, GraphOutput::Sdf))
+        {
             return Err(ToolInputError::GraphWithoutOutput);
         }
         // The box the shape covers once placed, however it is turned, and
@@ -4292,7 +4296,20 @@ mod tests {
             );
         }
         let mut outputless = Graph::new();
-        outputless.push(NodeKind::Constant(1.0));
+        let value = outputless.push(NodeKind::Constant(1.0));
+        let mut type_only = outputless.clone();
+        type_only.push(NodeKind::OutputType {
+            a: Some(crate::generators::graph::GraphPort::new(value)),
+        });
+        let mut access = BufferToolAccess::new(&mut buffer);
+        assert_eq!(
+            VoxelToolOps::new(&state, &mut access).do_graph(
+                &CompiledGraph::compile(&type_only).unwrap(),
+                transform(unit),
+                size
+            ),
+            Err(ToolInputError::GraphWithoutOutput)
+        );
         let outputless = CompiledGraph::compile(&outputless).unwrap();
         let mut access = BufferToolAccess::new(&mut buffer);
         assert_eq!(

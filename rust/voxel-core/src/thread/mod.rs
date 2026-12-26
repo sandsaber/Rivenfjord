@@ -326,6 +326,8 @@ enum SpatialLockEntry {
     Single {
         bounds: crate::math::BoxBounds3i,
         mode: SpatialLockMode,
+        // Bounds-based unlocks must never take a guard's slot.
+        guarded: bool,
     },
     WriteBatch {
         bounds: Vec<crate::math::BoxBounds3i>,
@@ -345,6 +347,7 @@ impl SpatialLockEntry {
             Self::Single {
                 bounds: held_bounds,
                 mode: held_mode,
+                ..
             } => spatial_regions_can_coexist(bounds, mode, *held_bounds, *held_mode),
             Self::WriteBatch {
                 bounds: held_bounds,
@@ -499,30 +502,11 @@ impl SpatialLock3D {
 
     /// Returns `false` if an overlapping box is currently held for writing.
     pub fn try_lock_read(&self, bounds: crate::math::BoxBounds3i) -> bool {
-        let mut entries = lock_unpoisoned(&self.state);
-        if entries.can_acquire(bounds, SpatialLockMode::Read) {
-            entries.reserve_slot();
-            entries.insert_reserved(SpatialLockEntry::Single {
-                bounds,
-                mode: SpatialLockMode::Read,
-            });
-            true
-        } else {
-            false
-        }
+        self.try_single(bounds, SpatialLockMode::Read)
     }
 
-    /// Block until no overlapping write lock exists.
     pub fn lock_read(&self, bounds: crate::math::BoxBounds3i) {
-        let mut entries = lock_unpoisoned(&self.state);
-        while !entries.can_acquire(bounds, SpatialLockMode::Read) {
-            entries = wait_unpoisoned(&self.cvar, entries);
-        }
-        entries.reserve_slot();
-        entries.insert_reserved(SpatialLockEntry::Single {
-            bounds,
-            mode: SpatialLockMode::Read,
-        });
+        self.acquire_single(bounds, SpatialLockMode::Read, false);
     }
 
     pub fn unlock_read(&self, bounds: crate::math::BoxBounds3i) {
@@ -531,36 +515,11 @@ impl SpatialLock3D {
 
     /// Returns `false` if any overlapping read or write lock exists.
     pub fn try_lock_write(&self, bounds: crate::math::BoxBounds3i) -> bool {
-        let mut entries = lock_unpoisoned(&self.state);
-        if entries.can_acquire(bounds, SpatialLockMode::Write) {
-            entries.reserve_slot();
-            entries.insert_reserved(SpatialLockEntry::Single {
-                bounds,
-                mode: SpatialLockMode::Write,
-            });
-            true
-        } else {
-            false
-        }
+        self.try_single(bounds, SpatialLockMode::Write)
     }
 
-    /// Block until no overlapping lock exists.
     pub fn lock_write(&self, bounds: crate::math::BoxBounds3i) {
-        let mut entries = lock_unpoisoned(&self.state);
-        while !entries.can_acquire(bounds, SpatialLockMode::Write) {
-            #[cfg(test)]
-            self.single_write_waiters
-                .fetch_add(1, AtomicOrdering::SeqCst);
-            entries = wait_unpoisoned(&self.cvar, entries);
-            #[cfg(test)]
-            self.single_write_waiters
-                .fetch_sub(1, AtomicOrdering::SeqCst);
-        }
-        entries.reserve_slot();
-        entries.insert_reserved(SpatialLockEntry::Single {
-            bounds,
-            mode: SpatialLockMode::Write,
-        });
+        self.acquire_single(bounds, SpatialLockMode::Write, false);
     }
 
     pub fn unlock_write(&self, bounds: crate::math::BoxBounds3i) {
@@ -571,58 +530,101 @@ impl SpatialLock3D {
         lock_unpoisoned(&self.state).locked_bounds
     }
 
+    fn try_single(&self, bounds: crate::math::BoxBounds3i, mode: SpatialLockMode) -> bool {
+        if bounds.is_empty() {
+            return true;
+        }
+        let mut entries = lock_unpoisoned(&self.state);
+        if !entries.can_acquire(bounds, mode) {
+            return false;
+        }
+        entries.reserve_slot();
+        entries.insert_reserved(SpatialLockEntry::Single {
+            bounds,
+            mode,
+            guarded: false,
+        });
+        true
+    }
+
+    fn acquire_single(
+        &self,
+        bounds: crate::math::BoxBounds3i,
+        mode: SpatialLockMode,
+        guarded: bool,
+    ) -> Option<usize> {
+        if bounds.is_empty() {
+            return None;
+        }
+        let mut entries = lock_unpoisoned(&self.state);
+        while !entries.can_acquire(bounds, mode) {
+            #[cfg(test)]
+            if mode == SpatialLockMode::Write {
+                self.single_write_waiters
+                    .fetch_add(1, AtomicOrdering::SeqCst);
+            }
+            entries = wait_unpoisoned(&self.cvar, entries);
+            #[cfg(test)]
+            if mode == SpatialLockMode::Write {
+                self.single_write_waiters
+                    .fetch_sub(1, AtomicOrdering::SeqCst);
+            }
+        }
+        entries.reserve_slot();
+        Some(entries.insert_reserved(SpatialLockEntry::Single {
+            bounds,
+            mode,
+            guarded,
+        }))
+    }
+
     fn unlock(&self, bounds: crate::math::BoxBounds3i, mode: SpatialLockMode) {
+        if bounds.is_empty() {
+            return;
+        }
         let mut entries = lock_unpoisoned(&self.state);
         let Some(index) = entries.active_slots.iter().copied().find(|slot| {
             matches!(
                 &entries.slots[*slot],
                 SpatialLockSlot::Occupied {
                     entry: SpatialLockEntry::Single {
-                        bounds: held_bounds,
-                        mode: held_mode,
+                        bounds: held_bounds, mode: held_mode, guarded: false,
                     },
                     ..
                 } if *held_bounds == bounds && *held_mode == mode
             )
         }) else {
-            debug_assert_eq!(
-                entries
-                    .active_slots
-                    .iter()
-                    .filter(|slot| {
-                        matches!(
-                            &entries.slots[**slot],
-                            SpatialLockSlot::Occupied {
-                                entry: SpatialLockEntry::Single {
-                                    bounds: held_bounds,
-                                    mode: held_mode,
-                                },
-                                ..
-                            } if *held_bounds == bounds && *held_mode == mode
-                        )
-                    })
-                    .count(),
-                1,
+            debug_assert!(
+                false,
                 "unlock called for a SpatialLock3D entry that is not held"
             );
             return;
         };
         entries.remove(index);
+        drop(entries);
         self.cvar.notify_all();
     }
 
-    /// Convenience: acquire a read lock for `bounds` and return an RAII guard.
-    /// Mirrors the C++ `SpatialLock3D::Read` nested type.
-    pub fn read(&self, bounds: crate::math::BoxBounds3i) -> SpatialLockReadGuard<'_> {
-        self.lock_read(bounds);
-        SpatialLockReadGuard { lock: self, bounds }
+    fn release_single(&self, slot: Option<usize>) {
+        if let Some(slot) = slot {
+            lock_unpoisoned(&self.state).remove(slot);
+            self.cvar.notify_all();
+        }
     }
 
-    /// Convenience: acquire a write lock for `bounds` and return an RAII guard.
-    /// Mirrors the C++ `SpatialLock3D::Write` nested type.
+    /// Acquire a guard whose drop releases its exact slot in constant time.
+    pub fn read(&self, bounds: crate::math::BoxBounds3i) -> SpatialLockReadGuard<'_> {
+        SpatialLockReadGuard {
+            lock: self,
+            slot: self.acquire_single(bounds, SpatialLockMode::Read, true),
+        }
+    }
+
     pub fn write(&self, bounds: crate::math::BoxBounds3i) -> SpatialLockWriteGuard<'_> {
-        self.lock_write(bounds);
-        SpatialLockWriteGuard { lock: self, bounds }
+        SpatialLockWriteGuard {
+            lock: self,
+            slot: self.acquire_single(bounds, SpatialLockMode::Write, true),
+        }
     }
 
     /// Acquires one logical write batch atomically.
@@ -791,12 +793,12 @@ impl SpatialLock3D {
 #[derive(Debug)]
 pub struct SpatialLockReadGuard<'a> {
     lock: &'a SpatialLock3D,
-    bounds: crate::math::BoxBounds3i,
+    slot: Option<usize>,
 }
 
 impl Drop for SpatialLockReadGuard<'_> {
     fn drop(&mut self) {
-        self.lock.unlock_read(self.bounds);
+        self.lock.release_single(self.slot);
     }
 }
 
@@ -804,12 +806,12 @@ impl Drop for SpatialLockReadGuard<'_> {
 #[derive(Debug)]
 pub struct SpatialLockWriteGuard<'a> {
     lock: &'a SpatialLock3D,
-    bounds: crate::math::BoxBounds3i,
+    slot: Option<usize>,
 }
 
 impl Drop for SpatialLockWriteGuard<'_> {
     fn drop(&mut self) {
-        self.lock.unlock_write(self.bounds);
+        self.lock.release_single(self.slot);
     }
 }
 
@@ -972,6 +974,7 @@ mod tests {
             return SpatialLockEntry::Single {
                 bounds: BoxBounds3i::new(min, min + Vector3i::splat(1)),
                 mode: super::SpatialLockMode::Read,
+                guarded: false,
             };
         }
         SpatialLockEntry::WriteBatch {
@@ -1053,6 +1056,28 @@ mod tests {
         std::thread::sleep(Duration::from_millis(20));
         sem.post();
         handle.join().expect("worker should unblock after post");
+    }
+
+    #[test]
+    fn spatial_guard_and_manual_read_of_the_same_box_have_separate_slots() {
+        use crate::math::{BoxBounds3i, Vector3i};
+        let lock = super::SpatialLock3D::new();
+        let bounds = BoxBounds3i::new(Vector3i::zero(), Vector3i::splat(1));
+        let empty = BoxBounds3i::new(Vector3i::zero(), Vector3i::zero());
+        let _empty = lock.write(empty);
+        assert!(lock.try_lock_read(empty));
+        lock.unlock_read(empty);
+        assert_eq!(lock.locked_boxes_count(), 0);
+        let guard = lock.read(bounds);
+        lock.lock_read(bounds);
+        lock.unlock_read(bounds);
+        let others: Vec<_> = (0..100).map(|_| lock.read(bounds)).collect();
+        lock.reset_test_release_indexed_slot_inspections();
+        drop(guard);
+        assert_eq!(lock.test_release_indexed_slot_inspections(), 2);
+        assert!(!lock.try_lock_write(bounds));
+        drop(others);
+        assert_eq!(lock.locked_boxes_count(), 0);
     }
 
     #[test]

@@ -664,6 +664,17 @@ impl CubesMesher {
 impl VoxelMesher for CubesMesher {
     fn build(&self, output: &mut MesherOutput, input: &MesherInput<'_>) {
         use crate::meshers::cubes::greedy::MATERIAL_COUNT;
+        // The channel includes the halo. A uniform value gives the same
+        // opacity on both sides of every face, even with a custom palette.
+        if input.voxels.is_uniform(self.type_channel) {
+            for material in 0..MATERIAL_COUNT {
+                output.surfaces.push(Surface::new(
+                    SurfaceArrays::Cubes(Default::default()),
+                    material as u16,
+                ));
+            }
+            return;
+        }
         let voxels = Self::voxel_slice(input.voxels, self.type_channel);
         let size = input.voxels.size();
         let block_size = [size.x, size.y, size.z];
@@ -671,7 +682,7 @@ impl VoxelMesher for CubesMesher {
         // CUBES-1 parity: dispatch color function by color_mode. C++ defaults
         // to COLOR_RAW which interprets the voxel value as packed RGBA.
         let depth = input.voxels.channel_depth(self.type_channel);
-        let palette = self.palette.clone();
+        let palette = &self.palette;
         let color_mode = self.color_mode;
         let color_func = move |raw: u32| match color_mode {
             CubesColorMode::Raw => match depth {
@@ -692,7 +703,7 @@ impl VoxelMesher for CubesMesher {
             Default::default();
         if self.greedy
             && self.packed_face_masks.unwrap_or_else(|| {
-                crate::meshers::cubes::greedy::prefer_packed(&voxels, block_size, &color_func)
+                crate::meshers::cubes::greedy::prefer_packed(&voxels, block_size, color_func)
             })
         {
             crate::meshers::cubes::greedy::build_packed_cubes(
@@ -1516,14 +1527,16 @@ mod tests {
     #[test]
     fn cubes_mesher_emits_empty_surfaces_for_air_block() {
         let mesher = CubesMesher::new();
-        // All-zero Type channel → no solid voxels → no faces.
-        let voxels = VoxelBuffer::with_size(Vector3i::splat(4));
-        let input = MesherInput::new(&voxels, Vector3i::zero(), 0);
-
-        let mut output = MesherOutput::default();
-        mesher.build(&mut output, &input);
-
-        assert_eq!(output.total_triangle_count(), 0);
+        let mut voxels = VoxelBuffer::with_size(Vector3i::splat(4));
+        for value in [0, 0xffff] {
+            voxels.clear_channel(mesher.type_channel, value);
+            let input = MesherInput::new(&voxels, Vector3i::zero(), 0);
+            let mut output = MesherOutput::default();
+            mesher.build(&mut output, &input);
+            assert_eq!(output.total_triangle_count(), 0);
+            assert_eq!(output.surfaces.len(), 2);
+            assert_eq!(output.surfaces[1].material_index, 1);
+        }
     }
 
     #[test]

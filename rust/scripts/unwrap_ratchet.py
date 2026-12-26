@@ -2,7 +2,9 @@
 """Ratchet on `.unwrap()` and `.expect()` in the code voxel-core ships.
 
 Usage:
-    python3 unwrap_ratchet.py [--update | --list]
+    python3 unwrap_ratchet.py [--gdext] [--update | --list]
+
+Use --gdext to check voxel-gdext/src against unwrap_gdext_baseline.json.
 
 Counts the `.unwrap()` and `.expect(` calls that the library `voxel-core`
 builds for its users, scope by scope, and compares them with
@@ -48,8 +50,8 @@ CALL = re.compile(r"\.\s*(unwrap|expect)\s*\(")
 TOKEN = re.compile(r"[A-Za-z_][A-Za-z0-9_]*|[][(){};,#!<>]")
 ATTRIBUTE = re.compile(r"\s*(#)\s*(!?)\s*\[")
 CODE = re.compile(r"[^\"'/]+")
-CHAR = re.compile(r"'(?:\\(?:u\{[0-9a-fA-F_]{1,6}\}|.)|[^'\\\n])'", re.S)
-STRING = re.compile(r"\"(?:[^\"\\\n]|\\.)*\"", re.S)
+CHAR = re.compile(r"'(?:\\(?:u\{[0-9a-fA-F_]{1,6}\}|x[0-9a-fA-F]{2}|.)|[^'\\\n])'", re.S)
+STRING = re.compile(r"\"(?:[^\"\\]|\\.)*\"", re.S)
 BLOCK = re.compile(r"/\*|\*/")
 NAME_CHARS = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_")
 ROOT_FILES = ("lib.rs", "main.rs", "mod.rs")
@@ -284,7 +286,8 @@ def _item_end(code, pos):
                 if text == "{":
                     block = True
                 else:
-                    # `mod name;` and `pub mod name;` declare a file of its own.
+                    if head[:2] == ["pub", "("] and ")" in head:
+                        head = head[head.index(")") + 1:]
                     prefix = ["mod"] if head[:1] == ["mod"] else \
                         ["pub", "mod"] if head[:2] == ["pub", "mod"] else []
                     name = head[len(prefix):len(prefix) + 1]
@@ -317,8 +320,21 @@ def test_regions(code):
         start = found.start(1)
         test_only, inner, pos = _attributes(code, found)
         if inner and test_only:
-            spans.append((start, len(code)))
-            return spans, modules
+            # An inner attribute covers the enclosing module only. The
+            # matching closing brace is at depth zero relative to here.
+            depth = 0
+            for brace in re.finditer(r"[{}]", code[pos:]):
+                if brace.group() == "{":
+                    depth += 1
+                elif depth:
+                    depth -= 1
+                else:
+                    pos += brace.end()
+                    break
+            else:
+                pos = len(code)
+            spans.append((start, pos))
+            continue
         if test_only:
             end, module = _item_end(code, pos)
             if module is not None:
@@ -462,7 +478,7 @@ def load(path):
 
 def write(path, entries):
     """The baseline at `path` with these entries, by scope name."""
-    document = {"comment": COMMENT, "scopes": dict(sorted(entries.items()))}
+    document = {"comment": COMMENT if path == BASELINE else "Production unwrap and expect counts under voxel-gdext/src. Run scripts/unwrap_ratchet.py --gdext.", "scopes": dict(sorted(entries.items()))}
     path.write_text(json.dumps(document, indent=2) + "\n", encoding="utf-8")
 
 
@@ -473,16 +489,19 @@ def main(argv=None):
                         help="write the lower counts and the missing modules into the baseline")
     parser.add_argument("--list", action="store_true",
                         help="print the count of every scope and the total")
+    parser.add_argument("--gdext", action="store_true", help="check the Godot library")
     args = parser.parse_args(argv)
-    calls, declared = count_tree(SRC)
+    src = RUST / "voxel-gdext/src" if args.gdext else SRC
+    baseline = BASELINE.with_name("unwrap_gdext_baseline.json") if args.gdext else BASELINE
+    calls, declared = count_tree(src)
     calls = library_calls(calls, declared)
-    entries, error = load(BASELINE)
+    entries, error = load(baseline)
     if entries is None:
-        if not (args.update and not BASELINE.exists()):
+        if not (args.update and not baseline.exists()):
             print(error, file=sys.stderr)
             return 2
         entries = {}
-    problems = differences(SRC, calls, entries)
+    problems = differences(src, calls, entries)
     if args.update:
         lowered = []
         for kind, scope, now, was in problems:
@@ -490,7 +509,7 @@ def main(argv=None):
                 entries[scope] = now
                 lowered.append(f"{scope}: {'-' if was is None else was} -> {now}")
         if lowered:
-            write(BASELINE, entries)
+            write(baseline, entries)
             print("\n".join(lowered))
         problems = [problem for problem in problems if problem[0] in (ABOVE, GONE)]
     if args.list:
@@ -499,7 +518,7 @@ def main(argv=None):
             print(f"{scope:<36} {count(calls, scope):>6}")
         modules = [scope for scope in scopes if "/" not in scope]
         print(f"{'total':<36} {sum(count(calls, scope) for scope in modules):>6}")
-    lines = report(problems, calls, BASELINE.name)
+    lines = report(problems, calls, baseline.name)
     if lines:
         print("\n".join(lines), file=sys.stderr if not args.list else sys.stdout)
     if any(kind in (GONE, UNLISTED) for kind, _, _, _ in problems):

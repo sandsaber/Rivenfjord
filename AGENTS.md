@@ -29,7 +29,7 @@ The main Cargo workspace and independent packages under `rust/` include the foll
 | [`voxel-rapier`](rust/voxel-rapier/) | Opt-in 60 Hz rigid server and fixed-LOD terrain adapter. | No. |
 | [`tsan`](rust/tsan/) | ThreadSanitizer tests (concurrency / paging / locks). | No. |
 | [`voxel-jolt`](rust/voxel-jolt/) | Opt-in Jolt server using Oxijolt. Separate workspace with a native C++ build. | No. |
-| [`fuzz`](rust/fuzz/) | `cargo-fuzz` / libFuzzer targets for byte-level parsers (vox_parser, block_serializer, region_file, fastnoise2_tree, destruction_archive); the three parser targets also write what they read and read it back, on real temporary files. Separate workspace. | No. |
+| [`fuzz`](rust/fuzz/) | `cargo-fuzz` / libFuzzer targets for byte-level parsers (vox_parser, block_serializer, region_file, fastnoise2_tree, destruction_archive, replication, instance_data, expression_parser, forest_meta, blocky_id); the three original parser targets also write what they read and read it back, on real temporary files. Separate workspace. | No. |
 | [`cpp-baseline`](rust/cpp-baseline/) | C++ reference harnesses that regenerate parity golden data from the pinned upstream sources: the transvoxel tables, the transvoxel mesher and the FastNoiseLite engine. Not part of the runtime. | — |
 | [`standalone-world`](rust/standalone-world/) | Independent Cargo workspace that edits and reopens a terrain through the public core API. | No. |
 | [`vendor/`](rust/vendor/) | Local dependencies kept as published except for documented patches. | — |
@@ -93,7 +93,7 @@ one:
 cargo build --workspace                 # build everything
 cargo test --workspace                  # run the current test inventory
 cargo clippy --workspace --all-targets  # must be warning-clean
-cargo fmt --check                       # must pass
+cargo fmt -p voxel-core -p voxel-gdext -p voxel-rapier -p riven-crowd -p tsan --check
 cargo build -p voxel-core --target aarch64-linux-android   # cross-compile (pure-Rust core)
 ```
 
@@ -109,7 +109,7 @@ scripts/verify.sh                # the job's Cargo commands and the Python tests
 scripts/verify.sh --with-godot   # and the smoke driver, with the two script classes
 scripts/verify.sh --with-api     # and the API dumps, compared with the pinned upstream
 scripts/verify.sh --with-tsan    # and the TSan tests, on nightly
-scripts/verify.sh --with-audit   # and cargo audit of both lockfiles
+scripts/verify.sh --with-audit   # and cargo audit of all five lockfiles
 scripts/verify.sh --skip-build   # without the two `cargo build` steps
 scripts/verify.sh --dry-run      # prints the commands and runs none
 ```
@@ -146,7 +146,7 @@ Toolchain is pinned in `rust/rust-toolchain.toml` (Rust 1.96.1).
   test.
 - **TSan** (`tsan/`) — data-race checks, on nightly with the standard library
   instrumented; the doctests are left out, which cannot take the flag:
-  `RUSTFLAGS="-Zsanitizer=thread" cargo +nightly test -p tsan -Zbuild-std --target x86_64-unknown-linux-gnu --lib --tests`.
+  `RUSTFLAGS="-Zsanitizer=thread" cargo +nightly test -p tsan -Zbuild-std --target x86_64-unknown-linux-gnu --lib --tests -- --test-threads=1`.
 - **voxel-gdext unit/manifest tests** and Godot behavioral smoke scenes.
 
 Test counts evolve during hardening. Trust current command output instead of a
@@ -355,16 +355,15 @@ driver runs.
   function under its own write lock: two functions each reading the other
   under their lock would wait forever.
 
-- **No `unsafe`** in `voxel-core` production code (`#![deny(unsafe_op_in_unsafe_fn)]`;
-  the only `unsafe` is in test helpers and `voxel-gdext`'s required
-  `ExtensionLibrary` impl).
+- **No `unsafe`** in `voxel-core` (`#![forbid(unsafe_code)]`), including tests.
 - Clippy clean, `cargo fmt` clean — enforced.
 - Prefer returning `Result`/`Option` over `unwrap`/`expect` in production paths.
   `scripts/unwrap_ratchet.py` counts the `.unwrap()` and `.expect()` calls of
   `voxel-core` per top-level module, outside `#[cfg(test)]`, against
   `scripts/unwrap_baseline.json`; the Python tests of `scripts/tests` run it.
   A count above its entry fails, and one below fails until the entry is
-  lowered (`python3 scripts/unwrap_ratchet.py --update`). The parsers of what
+  lowered (`python3 scripts/unwrap_ratchet.py --update`). Use `--gdext` for
+  the separate Godot binding baseline. The parsers of what
   a file or a user gives — `format/vox`, `streams/region/region_file.rs`,
   `string/expression_parser.rs` — are held at zero.
 - New Godot-exposed methods: `#[func]` in `voxel-gdext`, delegating to logic in

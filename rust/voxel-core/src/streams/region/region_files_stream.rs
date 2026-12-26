@@ -622,8 +622,8 @@ impl RegionFilesStream {
     }
 
     /// Construct a stream with inspector-configured region/sector sizes.
-    /// `region_size` is blocks per axis (clamped to `1..=255` to match the
-    /// on-disk `RegionFormat` byte field). `sector_size` is bytes.
+    /// `region_size` is blocks per axis (clamped to `1..=128` to match the
+    /// largest power of two in the on-disk byte field). `sector_size` is bytes.
     pub fn with_settings(directory: PathBuf, region_size: i32, sector_size: u32) -> Self {
         Self::with_block_size(directory, region_size, sector_size, 4)
     }
@@ -636,7 +636,7 @@ impl RegionFilesStream {
         sector_size: u32,
         block_size_po2: u8,
     ) -> Self {
-        let region_size = region_size.clamp(1, 255);
+        let region_size = region_size.clamp(1, 128);
         let block_size_po2 = block_size_po2.clamp(1, 8);
         let directory = normalize_directory(directory);
         let forest = forest_lock(directory.clone());

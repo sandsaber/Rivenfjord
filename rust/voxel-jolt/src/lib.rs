@@ -57,6 +57,10 @@ fn cook_compound(members: &[Member]) -> Result<(Shape, usize)> {
         }
         let rotation = Quat::from_array(member.rotation);
         let offset = Vec3::from_array(member.offset);
+        // Box centers are rotated here before Oxijolt can validate the child pose.
+        if !offset.is_finite() || !rotation.is_normalized() {
+            return Err("invalid member pose".into());
+        }
         for piece in &member.shapes {
             let (shape, position) = match piece {
                 Geometry::Box { center, half } => (
@@ -89,9 +93,12 @@ fn cook_compound(members: &[Member]) -> Result<(Shape, usize)> {
 /// Match a uniform compound's centre and model-axis moments to its collision
 /// geometry. The portable Body format stores only the diagonal inertia.
 pub fn fit_compound_mass(body: &mut Body) -> Result<()> {
+    if !body.mass.is_finite() || body.mass <= 0. {
+        return Err("invalid compound mass".into());
+    }
     let (shape, _) = cook_compound(&body.members)?;
     let props = shape.mass_properties();
-    if !(props.mass > 0. && body.mass.is_finite() && body.mass > 0.) {
+    if !props.mass.is_finite() || props.mass <= 0. {
         return Err("invalid compound mass".into());
     }
     let inertia = [0, 1, 2].map(|i| props.inertia[i][i] * (body.mass / props.mass));
@@ -216,9 +223,7 @@ impl Server {
             let handle = match self.world.create_body_detached(&shape, &settings) {
                 Ok(h) => h,
                 Err(err) => {
-                    for (a, _) in staged.drain(..) {
-                        self.world.destroy_body(a.handle)?;
-                    }
+                    self.discard_staged(staged.into_iter().map(|(a, _)| a.handle));
                     return Err(err.into());
                 }
             };
@@ -238,7 +243,10 @@ impl Server {
                 },
             ));
         }
-        self.world.remove_bodies(&retired)?;
+        if let Err(err) = self.world.remove_bodies(&retired) {
+            self.discard_staged(staged.into_iter().map(|(a, _)| a.handle));
+            return Err(err.into());
+        }
         for key in remove {
             if let Some(old) = self.bodies.remove(&key.id) {
                 for member in old.spec.members {
@@ -246,8 +254,16 @@ impl Server {
                 }
             }
         }
-        for (a, activation) in staged {
-            self.world.add_body(a.handle, activation)?;
+        for (a, activation) in &staged {
+            // These IDs belong to this world and are still detached. Add the
+            // bodies after retirement so it cannot wake fresh sleeping bodies.
+            if let Err(err) = self.world.add_body(a.handle, *activation) {
+                self.faulted = true;
+                self.discard_staged(staged.into_iter().map(|(a, _)| a.handle));
+                return Err(err.into());
+            }
+        }
+        for (a, _) in staged {
             self.generations
                 .insert(a.spec.key.id, a.spec.key.generation);
             for m in &a.spec.members {
@@ -256,6 +272,19 @@ impl Server {
             self.bodies.insert(a.spec.key.id, a);
         }
         Ok(())
+    }
+
+    fn discard_staged(&mut self, handles: impl IntoIterator<Item = BodyId>) {
+        for handle in handles {
+            let result = if self.world.contains_body(handle) {
+                self.world.remove_body(handle)
+            } else {
+                self.world.destroy_body(handle)
+            };
+            if result.is_err() {
+                self.faulted = true;
+            }
+        }
     }
 
     /// Faces use counter-clockwise front faces. Empty revisions retire a mesh.
@@ -269,30 +298,49 @@ impl Server {
         if self.ground.get(&id).is_some_and(|g| g.revision >= revision) {
             return Err("obsolete terrain revision".into());
         }
-        let next = if faces.is_empty() {
-            None
+        if !Vec3::from_array(origin).is_finite() {
+            return Err("invalid terrain origin".into());
+        }
+        let (next, dropped) = if faces.is_empty() {
+            (None, 0)
         } else {
             let (shape, dropped) = cook_mesh(&faces)?;
             let settings = BodySettings::new_static()
                 .position(origin.into())
                 .friction(0.6);
-            let handle = self.world.create_body(&shape, &settings)?;
-            self.dropped_triangles += dropped.count();
-            Some(handle)
+            let handle = self.world.create_body_detached(&shape, &settings)?;
+            (Some(handle), dropped.count())
         };
-        self.terrain_epoch += 1;
-        if let Some(old) = self.ground.insert(
-            id,
-            Ground {
-                revision,
-                origin,
-                faces,
-                handle: next,
-            },
-        ) {
-            if let Some(handle) = old.handle {
-                self.world.remove_body(handle)?;
+        if let Some(old) = self.ground.get(&id).and_then(|g| g.handle) {
+            if let Err(err) = self.world.remove_body(old) {
+                self.discard_staged(next);
+                return Err(err.into());
             }
+        }
+        if let Some(handle) = next {
+            if let Err(err) = self.world.add_body(handle, Activation::DontActivate) {
+                self.faulted = true;
+                self.ground.remove(&id);
+                self.impacts.unload(id);
+                self.discard_staged(next);
+                return Err(err.into());
+            }
+        }
+        self.dropped_triangles += dropped;
+        self.terrain_epoch += 1;
+        if self
+            .ground
+            .insert(
+                id,
+                Ground {
+                    revision,
+                    origin,
+                    faces,
+                    handle: next,
+                },
+            )
+            .is_some()
+        {
             self.impacts.unload(id);
         }
         Ok(())
@@ -337,7 +385,7 @@ impl Server {
 
     pub fn step_with_town(&mut self, mut town: Option<&mut town::Town>) -> Result<()> {
         if self.faulted {
-            return Err("failed step, reload the last checkpoint".into());
+            return Err("failed physics operation, reload the last checkpoint".into());
         }
         let prior = self.impacts.enabled.then(|| self.states()).transpose()?;
         self.faulted = true;
@@ -419,4 +467,68 @@ pub fn filter_mesh(faces: &mut Vec<Point>) -> Result<usize> {
         keep
     });
     Ok(dropped.count())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use oxijolt::{BodyError, PointConstraintSettings};
+
+    #[test]
+    fn refused_native_retirement_cleans_up_the_staged_replacements() -> Result<()> {
+        let mut server = Server::new(1, 1)?;
+        let key = Key {
+            id: 1,
+            generation: 1,
+        };
+        let body = Body::cuboid(key, 0, [0., 0.5, 0.], [0.5; 3], 10.);
+        server.replace(&[], vec![body.clone()])?;
+        let faces = vec![[-10., 0., -10.], [0., 0., 10.], [10., 0., -10.]];
+        server.replace_terrain(1, 1, [0.; 3], faces.clone())?;
+        let terrain_handle = server.ground[&1].handle.ok_or("missing ground body")?;
+        let constraint = server.world.create_constraint(
+            terrain_handle,
+            server.bodies[&1].handle,
+            &PointConstraintSettings::new([0.; 3].into()),
+        )?;
+
+        let mut replacement = body;
+        replacement.key.generation += 1;
+        replacement.members[0].key = replacement.key;
+        let before = server.states()?.remove(0);
+        let error = server
+            .replace(&[key], vec![replacement.clone()])
+            .expect_err("constraint must prevent replacing the body");
+        assert!(matches!(
+            error.downcast_ref::<BodyError>(),
+            Some(BodyError::UsedByConstraint(_))
+        ));
+        assert_eq!(server.world.body_count(), 2);
+        let after = server.states()?.remove(0);
+        assert_eq!(after.key, before.key);
+        assert_eq!(after.sleeping, before.sleeping);
+        assert_eq!(after.position, before.position);
+
+        let mut mesh = faces.clone();
+        mesh.extend([[0.; 3]; 3]);
+        let error = server
+            .replace_terrain(1, 2, [0.; 3], mesh)
+            .expect_err("constraint must prevent replacing the terrain");
+        assert!(matches!(
+            error.downcast_ref::<BodyError>(),
+            Some(BodyError::UsedByConstraint(_))
+        ));
+        assert_eq!(server.world.body_count(), 2);
+        assert_eq!(server.terrain_revision(1), Some(1));
+        assert_eq!(server.terrain_epoch(), 1);
+        assert_eq!(server.dropped_triangles(), 0);
+
+        server.world.remove_constraint(constraint)?;
+        server.replace(&[key], vec![replacement.clone()])?;
+        server.replace_terrain(1, 2, [0.; 3], faces)?;
+        assert_eq!(server.world.body_count(), 2);
+        assert_eq!(server.states()?[0].key, replacement.key);
+        assert_eq!(server.terrain_revision(1), Some(2));
+        Ok(())
+    }
 }

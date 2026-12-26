@@ -427,12 +427,25 @@ impl VoxelGenerator for ModifierGenerator {
             origin_in_voxels,
             lod,
         } = input;
-        let result = self.generator.generate_block(VoxelQueryData {
+        let mut result = self.generator.generate_block(VoxelQueryData {
             buffer: &mut *buffer,
             origin_in_voxels,
             lod,
         });
-        self.modifiers.apply_to_block(buffer, origin_in_voxels, lod);
+        // Use the same snapshot for the hint and the writes. A small shape
+        // can fall between coarse samples and still affect a finer LOD.
+        let modifiers = self.modifiers.read().modifiers.clone();
+        let stride = (1i32 << lod.min(30)) as f32;
+        if result.max_lod_hint
+            && modifiers.iter().any(|modifier| {
+                let (min, max) = modifier.aabb();
+                ModifierStack::voxel_range(min, max, origin_in_voxels, stride, buffer.size())
+                    .is_some()
+            })
+        {
+            result.max_lod_hint = false;
+        }
+        ModifierStack { modifiers }.apply_to_block(buffer, origin_in_voxels, lod);
         result
     }
 
@@ -760,7 +773,7 @@ mod tests {
         impl VoxelGenerator for Solid {
             fn generate_block(&self, input: VoxelQueryData<'_>) -> GenResult {
                 input.buffer.clear_channel_f(ChannelId::Sdf.index(), -100.0);
-                GenResult::default()
+                GenResult::max_lod()
             }
         }
         let stack = SharedModifierStack::new();
@@ -770,11 +783,20 @@ mod tests {
         let generator = ModifierGenerator::new(Arc::new(Solid), stack.clone());
         let mut voxels = VoxelBuffer::with_size(Vector3i::splat(16));
         voxels.set_channel_depth(ChannelId::Sdf.index(), ChannelDepth::Bit32);
-        generator.generate_block(VoxelQueryData {
+        for (x, expected) in [(1, true), (-7, false)] {
+            let result = generator.generate_block(VoxelQueryData {
+                buffer: &mut voxels,
+                origin_in_voxels: Vector3i::splat(x * 8 + 1),
+                lod: 4,
+            });
+            assert_eq!(result.max_lod_hint, expected);
+        }
+        let result = generator.generate_block(VoxelQueryData {
             buffer: &mut voxels,
             origin_in_voxels: Vector3i::splat(-8),
             lod: 0,
         });
+        assert!(!result.max_lod_hint);
         assert!(sdf_at(&voxels, 8, 8, 8) > 0.0, "carved by the modifier");
         assert_eq!(sdf_at(&voxels, 0, 0, 0), -100.0);
         assert_eq!(generator.used_channels_mask(), 1 << ChannelId::Sdf.index());

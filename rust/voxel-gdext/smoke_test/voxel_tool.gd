@@ -267,22 +267,31 @@ func _exercise_buffer_tool() -> void:
 	)
 	var visited := {}
 	var on_meta := func(position: Vector3i, meta: Variant) -> bool:
-		visited[position] = meta
+		visited[position] = [meta, buffer.get_voxel_metadata(position)]
 		return true
 	buffer.for_each_voxel_metadata(on_meta)
 	_ok(
-		visited.size() == 2 and visited.has(Vector3i(2, 2, 2)),
-		"for_each_voxel_metadata visits every voxel carrying metadata"
+		visited.size() == 2 and visited.get(Vector3i(2, 2, 2)) == [42, 42],
+		"for_each_voxel_metadata visits both entries and the callback can read the buffer"
 	)
 	var visited_area := {}
 	var on_meta_area := func(position: Vector3i, meta: Variant) -> bool:
 		visited_area[position] = meta
+		buffer.set_voxel_metadata(position, 3)
 		return true
 	buffer.for_each_voxel_metadata_in_area(on_meta_area, Vector3i(3, 3, 3), Vector3i(9, 9, 9))
 	_ok(
-		visited_area.size() == 1 and visited_area.has(Vector3i(3, 3, 3)),
-		"for_each_voxel_metadata_in_area only visits the requested area"
+		visited_area.size() == 1 and visited_area.get(Vector3i(3, 3, 3)) == Color(1.0, 0.0, 0.0)
+		and buffer.get_voxel_metadata(Vector3i(3, 3, 3)) == 3,
+		"for_each_voxel_metadata_in_area limits visits to the area and lets the callback write"
 	)
+	var tool_visited := {}
+	tool.for_each_voxel_metadata_in_area(AABB(Vector3.ZERO, Vector3(4, 4, 4)),
+		func(position: Vector3i, meta: Variant) -> void:
+			tool_visited[position] = [meta, tool.get_voxel_metadata(position)]
+			tool.set_voxel_metadata(position, meta))
+	_ok(tool_visited == {Vector3i(2, 2, 2): [42, 42], Vector3i(3, 3, 3): [3, 3]},
+		"the tool's callback can re-enter the tool and write to its buffer")
 	tool.set_voxel_metadata(Vector3i(4, 4, 4), [1, 2])
 	_ok(
 		tool.get_voxel_metadata(Vector3i(4, 4, 4)) == [1, 2],
@@ -471,6 +480,45 @@ func _sdf_at(buffer: RefCounted, pos: Vector3i) -> float:
 	return float(buffer.get_voxel_f(pos.x, pos.y, pos.z, VoxelBuffer.CHANNEL_SDF))
 
 
+func _exercise_buffer_aliasing() -> void:
+	var buffer := VoxelBuffer.new()
+	buffer.create(4, 4, 4)
+	var kind := VoxelBuffer.CHANNEL_TYPE
+	var sdf := VoxelBuffer.CHANNEL_SDF
+	for x in 4:
+		buffer.set_voxel(5 + x, x, 0, 0, kind)
+	buffer.copy_channel_from(buffer, kind)
+	_ok(buffer.get_voxel(1, 0, 0, kind) == 6, "copying a channel to itself leaves it intact")
+	buffer.copy_channel_from_area(buffer, Vector3i.ZERO, Vector3i(3, 1, 1), Vector3i(1, 0, 0), kind)
+	_ok(buffer.get_voxel(1, 0, 0, kind) == 5 and buffer.get_voxel(3, 0, 0, kind) == 7,
+		"an overlapping channel copy reads the original source voxels")
+	buffer.set_voxel_metadata(Vector3i(1, 0, 0), "first")
+	buffer.set_voxel_metadata(Vector3i(2, 0, 0), "second")
+	buffer.copy_voxel_metadata_in_area(buffer, Vector3i(1, 0, 0), Vector3i(2, 0, 0), Vector3i(2, 0, 0))
+	_ok(buffer.get_voxel_metadata(Vector3i(2, 0, 0)) == "first"
+		and buffer.get_voxel_metadata(Vector3i(3, 0, 0)) == "second",
+		"an overlapping metadata copy reads the original source entries")
+	buffer.paste(buffer, Vector3i(-1, 0, 0), 1 << kind)
+	_ok(buffer.get_voxel(1, 0, 0, kind) == 6 and buffer.get_voxel(2, 0, 0, kind) == 7
+		and buffer.get_voxel_metadata(Vector3i(2, 0, 0)) == "second",
+		"pasting to the same buffer moves both channel data and metadata")
+	buffer.downscale_to(buffer, Vector3i.ZERO, buffer.get_size(), Vector3i(2, 0, 0))
+	_ok(buffer.get_voxel(2, 0, 0, kind) == 5 and buffer.get_voxel(3, 0, 0, kind) == 7,
+		"downscaling to an overlapping region samples the original voxels")
+	buffer.set_channel_depth(sdf, VoxelBuffer.DEPTH_32_BIT)
+	buffer.fill_f(0.5, sdf)
+	buffer.op_add_buffer_f(buffer, sdf)
+	_ok(buffer.get_voxel_f(0, 0, 0, sdf) == 1.0, "a buffer can be added to itself")
+	buffer.op_union(buffer, sdf, sdf)
+	buffer.op_intersection(buffer, sdf, sdf)
+	buffer.op_difference(buffer, sdf, sdf)
+	_ok(buffer.get_voxel_f(0, 0, 0, sdf) == 1.0, "SDF operations accept the same buffer")
+	buffer.set_voxel_f(-1.0, 0, 0, 0, sdf)
+	buffer.op_select_less_src_f_dst_i_values(buffer, sdf, 0.0, 2, 3, kind)
+	_ok(buffer.get_voxel(0, 0, 0, kind) == 2 and buffer.get_voxel(1, 0, 0, kind) == 3,
+		"selection can read another channel of the destination buffer")
+
+
 ## `VoxelMeshSDF` on real Godot meshes, and `VoxelTool.do_mesh` on a buffer.
 func _exercise_mesh_sdf() -> void:
 	print("--- VoxelMeshSDF ---")
@@ -581,7 +629,10 @@ func _exercise_mesh_sdf() -> void:
 		asynchronous.set("mesh", sphere)
 		asynchronous.set("bake_mode", mode)
 		var told := [0]
-		asynchronous.connect("baked", func() -> void: told[0] += 1)
+		var on_baked := func() -> void:
+			asynchronous.set("cell_count", 32)
+			told[0] += 1
+		asynchronous.connect("baked", on_baked)
 		asynchronous.bake_async(get_tree())
 		for i in 600:
 			if not bool(asynchronous.is_baking()):
@@ -592,10 +643,31 @@ func _exercise_mesh_sdf() -> void:
 			not bool(asynchronous.is_baking())
 			and bool(asynchronous.is_baked())
 			and told[0] == 1
+			and int(asynchronous.get("cell_count")) == 32
 			and asynchronous.get("_data")["sdf_f32"] == _baked_sphere(mode).get("_data")["sdf_f32"],
 			"bake_async gives the field bake does in mode %d, and tells once it is done (%d)" % [mode, told[0]]
 		)
+		asynchronous.disconnect("baked", on_baked)
 	_ok(frames_while_baking > 0, "and the frames pass while it bakes (%d)" % frames_while_baking)
+	# Collect a finished bake through a getter before the frame poll runs.
+	var getter := VoxelMeshSDF.new()
+	getter.mesh = BoxMesh.new()
+	getter.cell_count = 8
+	var getter_signals := [0]
+	var getter_baked := func() -> void:
+		getter.cell_count = 12
+		getter_signals[0] += 1
+	getter.baked.connect(getter_baked)
+	getter.bake_async(get_tree())
+	var deadline := Time.get_ticks_msec() + 1000
+	while not getter.is_baked() and Time.get_ticks_msec() < deadline:
+		OS.delay_msec(1)
+	_ok(getter.is_baked() and not getter.is_baking(), "a getter takes over a finished bake between frames")
+	await get_tree().process_frame
+	await get_tree().process_frame
+	_ok(getter_signals == [1] and getter.cell_count == 12,
+		"the getter's bake signal is emitted once and its handler can edit the resource")
+	getter.baked.disconnect(getter_baked)
 	# Dropped while its bake runs: nothing is left waiting for it.
 	for i in 3:
 		var transient: RefCounted = _baked_sphere_async(0)
@@ -1409,6 +1481,7 @@ func _exercise_volume() -> void:
 func _run() -> void:
 	print("=== voxel tools: buffer, terrain, LOD terrain and blocky terrain ===")
 	_exercise_buffer_tool()
+	_exercise_buffer_aliasing()
 	_exercise_color_brush()
 	_exercise_volume()
 	_exercise_graph_sphere_bakes()

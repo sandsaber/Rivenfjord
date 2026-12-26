@@ -39,7 +39,7 @@ def dependency_notices(features):
     notices = ["FastNoise2\n" + scalar.read_text(encoding="utf-8").split("//!", 1)[0].strip()]
     for crate in metadata["packages"]:
         name, version = crate["name"], crate["version"]
-        if (name, "v" + version) not in selected or name.startswith("voxel-"):
+        if (name, "v" + version) not in selected or crate["id"] in metadata["workspace_members"]:
             continue
         root = Path(crate["manifest_path"]).parent
         license_field = crate.get("license") or "no license field"

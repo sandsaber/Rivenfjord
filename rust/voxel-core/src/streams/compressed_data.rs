@@ -207,26 +207,19 @@ fn decompress_zstd(
 
     let payload = src.get(SIZE_HEADER_LEN..).ok_or(Error::UnexpectedEof)?;
     prepare_output(dst, decompressed_size, limits)?;
-    let decoder =
+    let mut decoder =
         zstd::stream::read::Decoder::new(payload).map_err(|e| Error::Zstd(e.to_string()))?;
-    let mut limited = decoder.take(decompressed_size as u64 + 1);
-    let mut written = Vec::new();
-    reserve_vec(
-        &mut written,
-        "zstd decompressed bytes",
-        decompressed_size + 1,
-    )
-    .map_err(Error::Limit)?;
-    limited
-        .read_to_end(&mut written)
+    decoder
+        .read_exact(dst)
         .map_err(|e| Error::Zstd(e.to_string()))?;
-    if written.len() != decompressed_size {
-        return Err(Error::Zstd(format!(
-            "expected {decompressed_size} bytes, got {}",
-            written.len()
-        )));
+    // One further byte detects excess output and forces trailer validation.
+    if decoder
+        .read(&mut [0])
+        .map_err(|e| Error::Zstd(e.to_string()))?
+        != 0
+    {
+        return Err(Error::Zstd("output exceeds the declared length".into()));
     }
-    dst.copy_from_slice(&written);
     Ok(())
 }
 
@@ -292,6 +285,9 @@ fn compress_lz4(
 
 #[cfg(feature = "zstd")]
 fn compress_zstd(src: &[u8], dst: &mut Vec<u8>) -> Result<()> {
+    if src.len() > u32::MAX as usize {
+        return Err(Error::InvalidSize(src.len() as i64));
+    }
     dst.clear();
     {
         let mut w = MemoryWriter::little(dst);
@@ -528,6 +524,20 @@ mod tests {
             assert_eq!(c as u8, v);
         }
         assert!(Compression::from_u8(Compression::COUNT).is_none());
+    }
+
+    #[cfg(feature = "zstd")]
+    #[test]
+    fn zstd_rejects_both_kinds_of_size_mismatch() {
+        let mut frame = Vec::new();
+        compress(b"data", &mut frame, Compression::Zstd).unwrap();
+        for size in [0_u32, 3, 5] {
+            frame[1..5].copy_from_slice(&size.to_le_bytes());
+            assert!(matches!(
+                decompress(&frame, &mut Vec::new()),
+                Err(Error::Zstd(_))
+            ));
+        }
     }
 
     #[cfg(feature = "zstd")]

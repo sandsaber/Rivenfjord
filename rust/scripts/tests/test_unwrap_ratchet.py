@@ -246,6 +246,14 @@ class Scan(unittest.TestCase):
     def test_counts_the_calls_of_the_library_with_their_lines(self):
         self.assertEqual(self.calls(COUNTED)[0], [(2, "unwrap"), (4, "expect"), (5, "expect")])
 
+    def test_nested_inner_attribute_and_multiline_literals(self):
+        text = 'mod inner { #![cfg(test)] fn f(){ x.unwrap() } }\n'
+        text += 'let s = "foo\n a.unwrap()\n bar"; b.expect("ok");\n'
+        text += r"let c = '\x42'; c.unwrap();"
+        self.assertEqual(self.calls(text)[0], [(4, "expect"), (5, "unwrap")])
+        self.assertEqual(self.calls("#[cfg(test)] pub(crate) mod extras;")[1], ["extras"])
+        self.assertNotIn("x42", ratchet.blank(text))
+
     def test_leaves_out_comments_and_strings(self):
         self.assertEqual(self.calls(LEFT_OUT)[0], [])
         # A char literal is emptied like a string: nothing of it is left.
@@ -482,6 +490,9 @@ class Repository(unittest.TestCase):
         modules = [name if (ratchet.SRC / name).is_dir() else f"{name}.rs"
                    for name in re.findall(r"^pub mod (\w+);", lib, re.M)]
         return sorted(modules + ["lib.rs"])
+
+    def test_godot_library_is_at_its_baseline(self):
+        self.assertEqual(ratchet.main(["--gdext"]), 0)
 
     def test_the_tree_is_at_its_baseline(self):
         self.assertIsNone(self.error, self.error)
