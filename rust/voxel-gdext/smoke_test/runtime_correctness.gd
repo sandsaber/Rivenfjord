@@ -2920,6 +2920,26 @@ func _run_buffer_method_checks() -> void:
 		buffer.get_voxel(0, 0, 0, kind) == 10 and buffer.get_voxel(3, 0, 0, kind) == 13,
 		"remap_values replaces each value through a table"
 	)
+	buffer.set_voxel(200, 0, 0, 0, kind)
+	buffer.remap_values(kind, PackedInt32Array([0, 5]))
+	buffer.remap_values(kind, PackedInt32Array())
+	_ok(
+		buffer.get_voxel(0, 0, 0, kind) == 200 and buffer.get_voxel(3, 0, 0, kind) == 13,
+		"and leaves a value the table does not reach"
+	)
+
+	# Set operations, the other shape read from a channel of its own.
+	var other_sdf := int(VoxelBuffer.CHANNEL_DATA5)
+	one.create(4, 4, 4)
+	one.set_channel_depth(other_sdf, int(VoxelBuffer.DEPTH_32_BIT))
+	one.fill_f(-0.25, other_sdf)
+	buffer.set_channel_depth(sdf, int(VoxelBuffer.DEPTH_32_BIT))
+	results = []
+	for operation in ["op_union", "op_intersection", "op_difference"]:
+		buffer.fill_f(-0.5, sdf)
+		buffer.call(operation, one, sdf, other_sdf)
+		results.append(buffer.get_voxel_f(1, 1, 1, sdf))
+	_ok(results == [-0.5, -0.25, 0.25], "union, intersection and difference give %s" % [results])
 
 	# Voxel values moved by a box.
 	one.create(4, 4, 4)
@@ -2931,6 +2951,37 @@ func _run_buffer_method_checks() -> void:
 			and one.get_voxel_metadata(Vector3i(3, 1, 1)) == "two",
 		"copy_voxel_metadata_in_area moves a box of voxel values"
 	)
+
+
+## A material set, changed or taken away while blocks are on screen reaches
+## each of them, and not only the ones meshed after.
+func _run_material_checks() -> void:
+	print("=== runtime correctness: the material of loaded blocks ===")
+	for kind in ["VoxelTerrain", "VoxelLodTerrain"]:
+		var terrain := ClassDB.instantiate(kind) as Node3D
+		var generator := ClassDB.instantiate("VoxelGeneratorFlat") as Resource
+		generator.set("height", 10)
+		terrain.set_generator(generator)
+		var viewer := ClassDB.instantiate("VoxelViewer") as Node3D
+		viewer.set_view_distance(64)
+		terrain.add_child(viewer)
+		add_child(terrain)
+		await _wait_for_stable_mesh(terrain)
+		var blocks := _mesh_children(terrain)
+		var wrong := 0
+		for material: Material in [StandardMaterial3D.new(), StandardMaterial3D.new(), null]:
+			terrain.set_material_override(material)
+			for block in blocks:
+				wrong += int(block.material_override != material)
+		_ok(blocks.size() > 0 and wrong == 0,
+			"%s: %d loaded blocks take each new material (%d did not)" % [kind, blocks.size(), wrong])
+		await _queue_free_and_wait(terrain)
+	var lod := ClassDB.instantiate("VoxelLodTerrain") as Node3D
+	lod.set_lod_distance(2000.0)
+	lod.set_secondary_lod_distance(1.0)
+	_ok(lod.get_lod_distance() == 128.0 and lod.get_secondary_lod_distance() == 16.0,
+		"the LOD distances stay between 16 and 128")
+	lod.free()
 
 
 ## The SDF of a buffer as images: one per height, blue under the surface and
@@ -3031,6 +3082,7 @@ func _run() -> void:
 	_run_format_checks()
 	_run_buffer_method_checks()
 	_run_buffer_image_checks()
+	await _run_material_checks()
 	await _run_save_tracker_checks()
 	await _run_async_save_checks("VoxelTerrain")
 	await _run_async_save_checks("VoxelLodTerrain")

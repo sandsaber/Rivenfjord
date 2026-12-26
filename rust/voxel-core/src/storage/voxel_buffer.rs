@@ -1340,51 +1340,34 @@ impl VoxelBuffer {
 
     /// Buffer-level op: element-wise minimum.
     pub fn op_min_buffer_f(&mut self, other: &VoxelBuffer, channel_index: usize) {
-        if self.size != other.size {
-            return;
-        }
-        self.decompress_channel(channel_index);
-        let data = &mut self.channels[channel_index].data;
-        let depth = self.channels[channel_index].depth;
-        let (sx, sy, sz) = (
-            self.size.x as usize,
-            self.size.y as usize,
-            self.size.z as usize,
-        );
-        for z in 0..sz {
-            for y in 0..sy {
-                for x in 0..sx {
-                    let i = voxel_index(self.size, x, y, z);
-                    let a = raw_voxel_to_real(data.get_u64(i), depth);
-                    let b = other.get_voxel_f(x as i32, y as i32, z as i32, channel_index);
-                    data.set_u64(i, real_to_raw_voxel(a.min(b), depth));
-                }
-            }
-        }
+        self.combine_f(other, channel_index, channel_index, f32::min);
     }
 
     /// Buffer-level op: element-wise maximum.
     pub fn op_max_buffer_f(&mut self, other: &VoxelBuffer, channel_index: usize) {
+        self.combine_f(other, channel_index, channel_index, f32::max);
+    }
+
+    /// Write `combine(this, other)` into `channel_index`, reading
+    /// `other_channel_index` of a buffer of the same size as floats.
+    pub fn combine_f(
+        &mut self,
+        other: &VoxelBuffer,
+        channel_index: usize,
+        other_channel_index: usize,
+        combine: impl Fn(f32, f32) -> f32,
+    ) {
         if self.size != other.size {
             return;
         }
         self.decompress_channel(channel_index);
         let data = &mut self.channels[channel_index].data;
         let depth = self.channels[channel_index].depth;
-        let (sx, sy, sz) = (
-            self.size.x as usize,
-            self.size.y as usize,
-            self.size.z as usize,
-        );
-        for z in 0..sz {
-            for y in 0..sy {
-                for x in 0..sx {
-                    let i = voxel_index(self.size, x, y, z);
-                    let a = raw_voxel_to_real(data.get_u64(i), depth);
-                    let b = other.get_voxel_f(x as i32, y as i32, z as i32, channel_index);
-                    data.set_u64(i, real_to_raw_voxel(a.max(b), depth));
-                }
-            }
+        for p in Box3i::new(Vector3i::zero(), self.size).iter_cells_zxy() {
+            let i = voxel_index(self.size, p.x as usize, p.y as usize, p.z as usize);
+            let a = raw_voxel_to_real(data.get_u64(i), depth);
+            let b = other.get_voxel_f(p.x, p.y, p.z, other_channel_index);
+            data.set_u64(i, real_to_raw_voxel(combine(a, b), depth));
         }
     }
 

@@ -1259,7 +1259,8 @@ impl VoxelBufferGD {
         self.buffer.rotate_90_all(axis as usize, turns);
     }
 
-    /// Re-encode channel values via a lookup table.
+    /// Replace each value `v` of a channel by `map[v]`. A value past the end
+    /// of the map stays.
     #[func]
     fn remap_values(&mut self, channel: i32, map: PackedInt32Array) {
         let ch = channel as usize;
@@ -1278,10 +1279,11 @@ impl VoxelBufferGD {
                 (i / (size.x as usize * size.y as usize)) as i32,
                 ch,
             );
-            let idx = val.min(map.len() as u64 - 1) as usize;
-            let mapped = map.get(idx).unwrap_or(0).max(0) as u64;
+            let Some(mapped) = usize::try_from(val).ok().and_then(|at| map.get(at)) else {
+                continue;
+            };
             data.set_voxel(
-                mapped,
+                mapped.max(0) as u64,
                 (i % size.x as usize) as i32,
                 ((i / size.x as usize) % size.y as usize) as i32,
                 (i / (size.x as usize * size.y as usize)) as i32,
@@ -1292,22 +1294,23 @@ impl VoxelBufferGD {
 
     // ---- op_* family (channel-wide set operations) ----
 
-    /// Set-difference: this = min(this, other) (SDF convention).
+    /// Take the shape of `other` out of this one: `max(this, -other)`, this
+    /// buffer read from `channel` and the other from `other_channel`.
     #[func]
-    fn op_difference(&mut self, other: Gd<Self>, channel: i32, _other_channel: i32) {
-        self.with_channel_source(other, channel, VoxelBuffer::op_min_buffer_f);
+    fn op_difference(&mut self, other: Gd<Self>, channel: i32, other_channel: i32) {
+        self.combine_channels(other, channel, other_channel, |a, b| a.max(-b));
     }
 
-    /// Set-intersection: this = max(this, other) (SDF convention).
+    /// Keep what both shapes hold: `max(this, other)`.
     #[func]
-    fn op_intersection(&mut self, other: Gd<Self>, channel: i32, _other_channel: i32) {
-        self.with_channel_source(other, channel, VoxelBuffer::op_max_buffer_f);
+    fn op_intersection(&mut self, other: Gd<Self>, channel: i32, other_channel: i32) {
+        self.combine_channels(other, channel, other_channel, f32::max);
     }
 
-    /// Set-union: this = min(this, other) (SDF union = min).
+    /// Keep what either shape holds: `min(this, other)`.
     #[func]
-    fn op_union(&mut self, other: Gd<Self>, channel: i32, _other_channel: i32) {
-        self.with_channel_source(other, channel, VoxelBuffer::op_min_buffer_f);
+    fn op_union(&mut self, other: Gd<Self>, channel: i32, other_channel: i32) {
+        self.combine_channels(other, channel, other_channel, f32::min);
     }
 
     /// `this = this + other`, voxel by voxel, reading both as floats.
@@ -1549,6 +1552,26 @@ impl VoxelBufferGD {
             return;
         };
         self.with_source(other, |buffer, source| operation(buffer, source, channel));
+    }
+
+    fn combine_channels(
+        &mut self,
+        other: Gd<Self>,
+        channel: i32,
+        other_channel: i32,
+        combine: impl Fn(f32, f32) -> f32,
+    ) {
+        let Ok(other_channel) = validate_channel(other_channel) else {
+            godot_error!("VoxelBuffer: invalid channel of the other buffer");
+            return;
+        };
+        self.with_channel_source(other, channel, |buffer, source, channel| {
+            if buffer.size() != source.size() {
+                godot_error!("VoxelBuffer: both buffers must have the same size");
+                return;
+            }
+            buffer.combine_f(source, channel, other_channel, combine);
+        });
     }
 
     /// Shared checks of the two-buffer float operations: a valid channel,
