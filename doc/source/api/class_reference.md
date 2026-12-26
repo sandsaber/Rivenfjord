@@ -87,6 +87,8 @@ Prepares an editable mesh field. Use `rebuild_impact()` to transfer struck mater
 - `material_at(point: Vector3, substrate: int) -> int`
 - `material_density_scale(material: int) -> float`
 - `measure_contact(other: RivenVolume, transform: Transform3D, other_transform: Transform3D, materials: Vector2i, area: AABB, pitch: float)`
+- `overhangs(members: PackedVector4Array, links: PackedInt32Array, patches: PackedVector4Array, corners: PackedVector3Array, limits: PackedFloat32Array) -> PackedFloat32Array`
+- `parts(material: int, seats: Array) -> Array`
 - `plan_gpu(mesh: Mesh, scale: Vector3, pitch: float, margin: int, adaptive: bool) -> Dictionary`
 - `poll() -> int`
 - `poll_wait(timeout_us: int) -> int`

@@ -1,5 +1,6 @@
 //! Mesh-derived, editable objects. All positions are local metres unless noted.
 pub mod archive;
+pub mod balance;
 pub mod beam;
 pub mod bond_trial;
 pub mod catalogue;

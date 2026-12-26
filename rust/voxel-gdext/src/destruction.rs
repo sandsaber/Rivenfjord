@@ -13,6 +13,7 @@ use std::sync::{
 use std::time::{Duration, Instant};
 use voxel_core::destruction::{
     archive::fingerprint,
+    balance::overhangs,
     catalogue::Catalogue,
     contact::{contact_patches, ContactGeometry, ContactPose, ContactSolid},
     damage::carried_masses,
@@ -325,6 +326,51 @@ fn anchor_boxes(volume: &Volume, anchors: &[Aabb]) -> Result<Vec<Box3i>, &'stati
         boxes.push(Box3i::from_min_max(floor_to_int(lo), ceil_to_int(hi)));
     }
     Ok(boxes)
+}
+
+/// Cells in the space of the mesh. The box ends inside the outer ones, so
+/// that `anchor_boxes` gives the same cells back.
+fn cells(volume: &Volume, area: Box3i) -> Aabb {
+    let point = |p: voxel_core::math::Vector3i, inset: f32| {
+        let p = Vector3f::new(p.x as f32, p.y as f32, p.z as f32);
+        gd(volume.origin() + (p + Vector3f::splat(inset)) * volume.blueprint().pitch())
+    };
+    let lo = point(area.position, 0.25);
+    Aabb::new(lo, point(area.position + area.size, -0.25) - lo)
+}
+
+/// Bodies with their weight and the contacts between them.
+fn bearings(
+    members: &PackedVector4Array,
+    links: &PackedInt32Array,
+    patches: &PackedVector4Array,
+) -> Option<(Vec<Load>, Vec<Bearing>)> {
+    if members.len() > MAX_SUPPORT_NODES
+        || patches.len() > MAX_SUPPORT_LINKS
+        || links.len() != 2 * patches.len()
+    {
+        return None;
+    }
+    let bodies = members
+        .as_slice()
+        .iter()
+        .map(|p| Load {
+            kg: p.w,
+            point: Vector3f::new(p.x, p.y, p.z),
+        })
+        .collect();
+    let bed = links
+        .as_slice()
+        .chunks_exact(2)
+        .zip(patches.as_slice())
+        .map(|(edge, p)| Bearing {
+            support: edge[0] as usize,
+            member: edge[1] as usize,
+            point: Vector3f::new(p.x, p.y, p.z),
+            area: p.w,
+        })
+        .collect();
+    Some((bodies, bed))
 }
 
 impl RivenVolumeGD {
@@ -990,6 +1036,40 @@ impl RivenVolumeGD {
                 |count| count as i64,
             )
     }
+    /// The connected parts of the field. Each gives its `samples`, its relative
+    /// `mass` with the centre in the space of the mesh, the `seats` it touches
+    /// by their place in the array, and `cell`, a box that holds it alone. A
+    /// `detail` was apart from the main body in the intact field already.
+    #[func]
+    fn parts(&self, material: i32, seats: Array<Aabb>) -> Array<VarDictionary> {
+        let Some(volume) = self.volume() else {
+            return Array::new();
+        };
+        let seats: Vec<_> = seats.iter_shared().collect();
+        let parts = anchor_boxes(volume, &seats).and_then(|boxes| volume.parts(material, &boxes));
+        match parts {
+            Ok(parts) => parts
+                .into_iter()
+                .map(|part| {
+                    let mut out = VarDictionary::new();
+                    let c = part.center;
+                    let touches: PackedInt32Array =
+                        part.touches.iter().map(|&i| i as i32).collect();
+                    let cell = Box3i::new(part.cell, voxel_core::math::Vector3i::splat(1));
+                    out.set("samples", part.samples as i64);
+                    out.set("mass", Vector4::new(c.x, c.y, c.z, part.mass));
+                    out.set("seats", &touches);
+                    out.set("cell", cells(volume, cell));
+                    out.set("detail", part.detail);
+                    out
+                })
+                .collect(),
+            Err(message) => {
+                godot_error!("RivenVolume.parts: {message}");
+                Array::new()
+            }
+        }
+    }
     /// Boxes in the space of the mesh of the parts that the intact field held
     /// apart from what rests on `seats`, while they have a solid next to them.
     /// They belong to it, though no sample joins the two.
@@ -1001,21 +1081,7 @@ impl RivenVolumeGD {
         let seats: Vec<_> = seats.iter_shared().collect();
         let boxes = anchor_boxes(volume, &seats).and_then(|boxes| volume.unjoined(&boxes));
         match boxes {
-            Ok(boxes) => {
-                let (origin, pitch) = (volume.origin(), volume.blueprint().pitch());
-                let point = |p: voxel_core::math::Vector3i, inset: f32| {
-                    let p = Vector3f::new(p.x as f32, p.y as f32, p.z as f32);
-                    gd(origin + (p + Vector3f::splat(inset)) * pitch)
-                };
-                boxes
-                    .iter()
-                    .map(|b| {
-                        // Inside its outer cells, so that rounding adds none.
-                        let lo = point(b.position, 0.25);
-                        Aabb::new(lo, point(b.position + b.size, -0.25) - lo)
-                    })
-                    .collect()
-            }
+            Ok(boxes) => boxes.iter().map(|&b| cells(volume, b)).collect(),
             Err(message) => {
                 godot_error!("RivenVolume.unjoined: {message}");
                 Array::new()
@@ -2027,31 +2093,9 @@ impl RivenVolumeGD {
         links: PackedInt32Array,
         patches: PackedVector4Array,
     ) -> PackedVector4Array {
-        if members.len() > MAX_SUPPORT_NODES
-            || patches.len() > MAX_SUPPORT_LINKS
-            || links.len() != 2 * patches.len()
-        {
+        let Some((bodies, bed)) = bearings(&members, &links, &patches) else {
             return PackedVector4Array::new();
-        }
-        let bodies: Vec<_> = members
-            .as_slice()
-            .iter()
-            .map(|p| Load {
-                kg: p.w,
-                point: Vector3f::new(p.x, p.y, p.z),
-            })
-            .collect();
-        let bed: Vec<_> = links
-            .as_slice()
-            .chunks_exact(2)
-            .zip(patches.as_slice())
-            .map(|(edge, p)| Bearing {
-                support: edge[0] as usize,
-                member: edge[1] as usize,
-                point: Vector3f::new(p.x, p.y, p.z),
-                area: p.w,
-            })
-            .collect();
+        };
         bearing_loads(&bodies, &bed)
             .map(|loads| {
                 loads
@@ -2059,6 +2103,31 @@ impl RivenVolumeGD {
                     .map(|v| Vector4::new(v.point.x, v.point.y, v.point.z, v.kg))
                     .collect()
             })
+            .unwrap_or_default()
+    }
+
+    /// For each member how far its weight, with all it carries, lies outside
+    /// the area its patches span, seen from above. `corners` holds the two
+    /// ends of the box of each patch. A member without a patch gives -1. One
+    /// past its limit falls, and what is under it no longer carries it.
+    #[func]
+    fn overhangs(
+        members: PackedVector4Array,
+        links: PackedInt32Array,
+        patches: PackedVector4Array,
+        corners: PackedVector3Array,
+        limits: PackedFloat32Array,
+    ) -> PackedFloat32Array {
+        let Some((bodies, bed)) = bearings(&members, &links, &patches) else {
+            return PackedFloat32Array::new();
+        };
+        let seats: Vec<_> = corners
+            .as_slice()
+            .chunks_exact(2)
+            .map(|ends| (core(ends[0]), core(ends[1])))
+            .collect();
+        overhangs(&bodies, &bed, &seats, limits.as_slice())
+            .map(|all| all.into_iter().map(|d| d.unwrap_or(-1.)).collect())
             .unwrap_or_default()
     }
 

@@ -263,6 +263,16 @@ pub fn span_response(seats: [Seat; 2], loads: &[Load]) -> Result<SpanResponse, &
 /// exclude each member's own mass. Missing bearings transmit nothing.
 /// Cycles have no topological solution and return an error before publication.
 pub fn bearing_loads(bodies: &[Load], contacts: &[Bearing]) -> Result<Vec<Load>, &'static str> {
+    bearing_loads_while(bodies, contacts, |_, _| true)
+}
+
+/// The same, asking `stands` for each body with a bearing whether it holds
+/// under its whole load. One that does not falls and transmits nothing.
+pub(super) fn bearing_loads_while(
+    bodies: &[Load],
+    contacts: &[Bearing],
+    mut stands: impl FnMut(usize, Load) -> bool,
+) -> Result<Vec<Load>, &'static str> {
     let n = bodies.len();
     if n > MAX_SUPPORT_NODES
         || contacts.len() > MAX_SUPPORT_LINKS
@@ -312,7 +322,13 @@ pub fn bearing_loads(bodies: &[Load], contacts: &[Bearing]) -> Result<Vec<Load>,
                 .then(a.point.y.total_cmp(&b.point.y))
                 .then(a.area.total_cmp(&b.area))
         });
-        shares(bed, applied.load(bodies[i].point).point, &mut fractions);
+        let load = applied.load(bodies[i].point);
+        if stands(i, load) {
+            shares(bed, load.point, &mut fractions);
+        } else {
+            fractions.clear();
+            fractions.resize(bed.len(), 0.);
+        }
         for (c, &share) in bed.iter().zip(&fractions) {
             result[c.support].add(share * applied.mass, c.point);
             pending[c.support] -= 1;
