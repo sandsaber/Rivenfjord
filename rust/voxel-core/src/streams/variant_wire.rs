@@ -407,6 +407,11 @@ fn decode_at_depth(
         // foreign, not corrupt.
         return Err(VariantWireError::UnsupportedType(type_id));
     }
+    if wide && matches!(type_id, types::ARRAY | types::DICTIONARY) {
+        // For a container the same bit says that the type of its elements
+        // follows, which this port has no form for.
+        return Err(VariantWireError::UnsupportedType(type_id));
+    }
     match type_id {
         types::NIL => Ok(VariantWireValue::Nil),
         types::BOOL => {
@@ -693,6 +698,22 @@ mod tests {
         let decoded = decode_variant(&mut r, 64).expect("decode");
         assert_eq!(r.position(), bytes.len(), "must consume exactly its bytes");
         decoded
+    }
+
+    /// Bit 16 says 64 bits for a scalar. For an array it says that a type
+    /// follows, which read as the count and moved everything after it.
+    #[test]
+    fn a_typed_container_is_foreign_and_not_misread() {
+        for type_id in [types::ARRAY, types::DICTIONARY] {
+            let mut bytes = Vec::new();
+            for word in [type_id | ENCODE_FLAG_64, types::INT, 0, 0] {
+                bytes.extend_from_slice(&word.to_le_bytes());
+            }
+            assert_eq!(
+                decode_variant(&mut MemoryReader::little(&bytes), 8),
+                Err(VariantWireError::UnsupportedType(type_id))
+            );
+        }
     }
 
     #[test]
