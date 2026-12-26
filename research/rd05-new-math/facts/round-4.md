@@ -1584,3 +1584,169 @@ _Recorded 2026-12-26 13:01:04 from the output of the commands._
 механизм принят с умолчанием 0; подтверждающий — keep: - рука ожидание плана: стоячие фазы в кадрах (arrival/teleport/flight/back) — база 5/5/0/4 против 4/5/0/3; правки 2.0 против 2.0; (а) 0.00 → 2.50, (b) 2.00 → 12.00, (c) 25 → 16; стоячие — нет; лестница — выигрыш; не хуже — да; итог — выигрыш по правилу и дополнению; ожидание — wait-on, K, прогон 1: {"waits":3271,"hits":3256,"usec":3845478,"max":4077}; wait-on, K, прогон 2: {"waits":3279,"hits":3270,"usec":3823748,"max":10809}; wait-on, K, прогон 3: {"waits":3285,"hits":3268,"usec":3908122,"max":4074}.
 
 Changed files of the attempt: rust/voxel-core/src/terrain/voxel_terrain_core/planner.rs, rust/voxel-core/src/terrain/voxel_terrain_core.rs, rust/voxel-core/src/terrain/voxel_terrain_core/tests/threaded_update.rs, rust/voxel-core/src/terrain/voxel_terrain_core/tests/mesh_grid.rs, rust/voxel-gdext/src/lod_terrain.rs, rust/voxel-gdext/src/terrain.rs, rust/demo/tools/stream_probe.gd, rust/voxel-gdext/api/port_status.json, doc/source/api/class_reference.md.
+
+## Master merged at the owner's request — between the plan-wait and the physics baseline
+
+_Recorded 2026-12-26 14:17:33 from the output of the commands._
+
+Commits of master that were waiting when the merge began:
+4fd8388 12-26 13:17 Address review 01 across terrain, Godot bindings and native hosts
+a62d4f2 12-26 11:25 Document the G–N engine proposal and material migration plan for review
+ba93b97 12-26 10:52 Verify compatible castle saves in one live Jolt replay
+b912eae 12-26 10:36 Measure long castle recovery and compare cold and shared replay
+520658e 12-26 02:10 Replay committed castle commands and verify both recovery slots against Jolt
+bec79e9 12-26 01:19 Verify the standalone Rust world API and prepare compact castle saves for replay
+957cd3c 12-26 01:03 Recover the falling bridge on Jolt and share verified replay across worlds
+
+Outcome: влито 7 коммитов master. HEAD before: 5ca02fa1; after: 92be0d92.
+
+Files changed under rust/, doc/ and scripts/ between the two:
+- doc/source/api/class_reference.md
+- doc/source/contributing.md
+- doc/source/multiplayer.md
+- doc/source/setup/standalone.md
+- rust/Cargo.toml
+- rust/demo/tools/assembly_check.gd
+- rust/demo/tools/bridge_client.gd
+- rust/demo/tools/bridge_fixture.gd
+- rust/demo/tools/bridge_load.gd
+- rust/demo/tools/rejoin_lab.gd
+- rust/demo/tools/rejoin_link.gd
+- rust/demo/world.gd
+- rust/docs/CASTLE_RECOVERY.md
+- rust/docs/DESTRUCTION_PLAN.md
+- rust/docs/FRAMES_AND_SAVES.md
+- rust/docs/HEADLESS.md
+- rust/docs/LIVE_CASTLE.md
+- rust/docs/MATERIALS.md
+- rust/docs/README.md
+- rust/docs/REVIEW_01.md
+- rust/fuzz/Cargo.lock
+- rust/fuzz/Cargo.toml
+- rust/fuzz/README.md
+- rust/fuzz/fuzz_targets/blocky_id.rs
+- rust/fuzz/fuzz_targets/expression_parser.rs
+- rust/fuzz/fuzz_targets/forest_meta.rs
+- rust/fuzz/fuzz_targets/instance_data.rs
+- rust/fuzz/fuzz_targets/replication.rs
+- rust/fuzz/seed_corpus/blocky_id/sample
+- rust/fuzz/seed_corpus/expression_parser/sample
+- rust/fuzz/seed_corpus/forest_meta/sample
+- rust/fuzz/seed_corpus/instance_data/sample
+- rust/fuzz/seed_corpus/replication/sample
+- rust/fuzz/src/structured.rs
+- rust/riven-host/src/checkpoint.rs
+- rust/riven-host/src/gpu.rs
+- rust/riven-host/src/wall.rs
+- rust/scripts/android-build.sh
+- rust/scripts/package-desktop.py
+- rust/scripts/physics/bridge_rejoin.py
+- rust/scripts/physics/bridge_rejoin_report.py
+- rust/scripts/physics/check_castle_rejoin.py
+- rust/scripts/physics/check_rooms.py
+- rust/scripts/physics/check_world.py
+- rust/scripts/physics/measure_castle_recovery.py
+- rust/scripts/physics/rejoin_lab.py
+- rust/scripts/tests/test_bridge_rejoin.py
+- rust/scripts/tests/test_package_desktop.py
+- rust/scripts/tests/test_unwrap_ratchet.py
+- rust/scripts/tests/test_verify.py
+- rust/scripts/unwrap_baseline.json
+- rust/scripts/unwrap_gdext_baseline.json
+- rust/scripts/unwrap_ratchet.py
+- rust/scripts/verify.sh
+- rust/standalone-world/.gitignore
+- rust/standalone-world/Cargo.lock
+- rust/standalone-world/Cargo.toml
+- rust/standalone-world/src/main.rs
+- rust/standalone-world/src/view.rs
+- rust/standalone-world/tests/consumer.rs
+- rust/tsan/tests/concurrent_edit_load_mesh.rs
+- rust/tsan/tests/task_runner_concurrency.rs
+- rust/vendor/README.md
+- rust/vendor/fastnoise-lite/PATCH.md
+- rust/voxel-core/Cargo.toml
+- rust/voxel-core/examples/headless_server.rs
+- rust/voxel-core/src/edition/raycast.rs
+- rust/voxel-core/src/edition/voxel_tool.rs
+- rust/voxel-core/src/edition/voxel_tool_terrain.rs
+- rust/voxel-core/src/engine/priority_dependency.rs
+- rust/voxel-core/src/generators/fast_noise2/tree.rs
+- rust/voxel-core/src/generators/fast_noise2/tree/tests.rs
+- rust/voxel-core/src/generators/graph/generator_graph.rs
+- rust/voxel-core/src/generators/graph/json.rs
+- rust/voxel-core/src/generators/graph/mod.rs
+- rust/voxel-core/src/generators/graph/runtime.rs
+- rust/voxel-core/src/generators/noise.rs
+- rust/voxel-core/src/instancing/persistence.rs
+- rust/voxel-core/src/instancing/scatter.rs
+- rust/voxel-core/src/io/voxel_file.rs
+- rust/voxel-core/src/lib.rs
+- rust/voxel-core/src/meshers/builtin.rs
+- rust/voxel-core/src/meshers/mesh_block_task.rs
+- rust/voxel-core/src/meshers/transvoxel/regular.rs
+- rust/voxel-core/src/meshers/transvoxel/transition.rs
+- rust/voxel-core/src/modifiers/stack.rs
+- rust/voxel-core/src/storage/buffer.rs
+- rust/voxel-core/src/storage/funcs.rs
+- rust/voxel-core/src/storage/voxel_data.rs
+- rust/voxel-core/src/storage/voxel_data_map.rs
+- rust/voxel-core/src/streams/block_serializer.rs
+- rust/voxel-core/src/streams/compressed_data.rs
+- rust/voxel-core/src/streams/instance_data.rs
+- rust/voxel-core/src/streams/region/forest_meta.rs
+- rust/voxel-core/src/streams/region/region_files_stream.rs
+- rust/voxel-core/src/streams/variant_wire.rs
+- rust/voxel-core/src/tasks/threaded_task_runner.rs
+- rust/voxel-core/src/terrain/collision_sync.rs
+- rust/voxel-core/src/terrain/publication_gate.rs
+- rust/voxel-core/src/terrain/replication.rs
+- rust/voxel-core/src/terrain/voxel_terrain_core.rs
+- rust/voxel-core/src/terrain/voxel_terrain_core/tests.rs
+- rust/voxel-core/src/testing.rs
+- rust/voxel-core/src/thread/mod.rs
+- rust/voxel-core/tests/fastnoise_parity.rs
+- rust/voxel-core/tests/parity_suite.rs
+- rust/voxel-gdext/api/port_status.json
+- rust/voxel-gdext/smoke_test/api_test.gd
+- rust/voxel-gdext/smoke_test/blocky_parity.gd
+- rust/voxel-gdext/smoke_test/graph_function.gd
+- rust/voxel-gdext/smoke_test/run_smoke_test.sh
+- rust/voxel-gdext/smoke_test/runtime_correctness.gd
+- rust/voxel-gdext/smoke_test/voxel_tool.gd
+- rust/voxel-gdext/src/blocky_model.rs
+- rust/voxel-gdext/src/debris_budget.rs
+- rust/voxel-gdext/src/graph_function.rs
+- rust/voxel-gdext/src/graph_generator.rs
+- rust/voxel-gdext/src/instancer.rs
+- rust/voxel-gdext/src/mesh_sdf.rs
+- rust/voxel-gdext/src/noise.rs
+- rust/voxel-gdext/src/script_callbacks.rs
+- rust/voxel-gdext/src/voxel_buffer.rs
+- rust/voxel-gdext/src/voxel_tool.rs
+- rust/voxel-jolt/src/bin/bridge_server.rs
+- rust/voxel-jolt/src/bin/bridge_server/geometry.json
+- rust/voxel-jolt/src/bin/bridge_server/session.rs
+- rust/voxel-jolt/src/bin/castle_server.rs
+- rust/voxel-jolt/src/bin/castle_server/live.rs
+- rust/voxel-jolt/src/bin/castle_server/world.rs
+- rust/voxel-jolt/src/bin/mine_server.rs
+- rust/voxel-jolt/src/bin/mine_server/session.rs
+- rust/voxel-jolt/src/bin/rift_server/main.rs
+- rust/voxel-jolt/src/bin/rift_server/region.rs
+- rust/voxel-jolt/src/bin/shared/hello.rs
+- rust/voxel-jolt/src/bin/shared/rejoin.rs
+- rust/voxel-jolt/src/checkpoint.rs
+- rust/voxel-jolt/src/lib.rs
+- rust/voxel-jolt/src/terrain.rs
+- rust/voxel-jolt/src/town.rs
+- rust/voxel-jolt/src/town/rooms.rs
+- rust/voxel-jolt/src/town/support.rs
+- rust/voxel-jolt/tests/server.rs
+- rust/voxel-jolt/tests/terrain.rs
+
+## The formatting gate of the scenario after the merge
+
+_Recorded 2026-12-26 14:17:33 from the output of the commands._
+
+The scenario's fast gate checked formatting with `cargo fmt --all -- --check`. On the merged tree that fails on its own: master 4fd8388 made the vendored noise a path dependency of the core, so that the independent workspaces take the same core, and `--all` follows path dependencies into `rust/vendor/fastnoise-lite`, which stays as published and is not formatted with the workspace. The merger reproduced it on master's own tree (the same exit code, the same five diffs), and master removed `--all` from its gate for that reason. From this merge on the scenario's gate formats as master's gate does: `cargo fmt -p voxel-core -p voxel-gdext -p voxel-rapier -p riven-crowd -p tsan --check`, then the three independent workspaces by their manifests. Nothing in the tree was changed for it — no attribute in the vendor, no entry in its PATCH.md. The merger's count: `--all` takes 96 files, the member list 95; the one left out is the vendor's.
