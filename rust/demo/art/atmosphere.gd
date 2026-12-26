@@ -72,7 +72,7 @@ func setup(mobile := false) -> void:
 	var tide := ShaderMaterial.new()
 	tide.shader = preload("res://art/tide.gdshader")
 	tide.set_shader_parameter("grain", grain)
-	water.mesh = plane
+	water.mesh = _to_horizon(plane)
 	water.material_override = tide
 	water.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(water)
@@ -82,6 +82,22 @@ func setup(mobile := false) -> void:
 	lamp.light_energy = 3.2
 	lamp.visible = false
 	add_child(lamp)
+
+
+## The plane with its rim drawn out past the far plane of the camera. All of
+## the added water is in the fog, and no corner of it shows from a height.
+static func _to_horizon(plane: PlaneMesh) -> ArrayMesh:
+	var arrays := plane.get_mesh_arrays()
+	var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	var rim := plane.size.x * 0.5 - 0.01
+	for i in vertices.size():
+		var p := vertices[i]
+		if absf(p.x) > rim or absf(p.z) > rim:
+			vertices[i] = p * 4.0
+	arrays[Mesh.ARRAY_VERTEX] = vertices
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	return mesh
 
 
 func follow(eye: Vector3) -> void:
