@@ -56,6 +56,13 @@ was falling. The clients received the same 261 decoded frames as in the
 uninterrupted run. Removing the future cut from one journal made the
 server reject that slot. Worlds created before F2 load directly.
 
+The server now verifies compatible slots in one pass. It checks the
+older state and keeps the solver running until it reaches the newer
+tick. If the second check fails, the server reconstructs the earlier
+state before opening the listener. It refuses to choose between two
+valid but conflicting histories. The [Godot reconnect test](https://github.com/sandsaber/Rivenfjord/blob/master/research/f4-rejoin/README.md)
+covers a delayed restart, a truncated save and a mismatched revision.
+
 The [long-session test](https://github.com/sandsaber/Rivenfjord/blob/master/research/f3-recovery/README.md)
 measures the first frame after a fresh server launch. Allow extra time
 for process supervision and client retries. The Godot castle client

@@ -173,6 +173,11 @@ type Loaded = (
 );
 
 impl Metadata {
+    fn valid_layout(&self) -> bool {
+        self.world != 0
+            && self.initial_hosts.checked_add(self.revision as usize) == Some(self.owners.len())
+    }
+
     fn same_history(&self, other: &Self) -> bool {
         let (early, late) = if self.tick <= other.tick {
             (self, other)
@@ -187,6 +192,105 @@ impl Metadata {
             }
             _ => false,
         }
+    }
+}
+
+struct Slot {
+    index: usize,
+    target: Checkpoint,
+    data: Metadata,
+    initial: Option<Checkpoint>,
+    read_time: Duration,
+}
+
+impl Slot {
+    fn read(directory: &Path, index: usize) -> Result<Self> {
+        let start = Instant::now();
+        let (target, data, initial) = World::read_checkpoint(directory, index)?;
+        Ok(Self {
+            index,
+            target,
+            data,
+            initial,
+            read_time: start.elapsed(),
+        })
+    }
+
+    // Only the first replay reconstructs the solver. Both slots must describe
+    // that exact starting point, including the initial bodies and terrain.
+    fn follows(&self, older: &Self) -> Result<bool> {
+        let (Some(a), Some(b)) = (&older.initial, &self.initial) else {
+            return Ok(false);
+        };
+        Ok(older.data.tick < self.data.tick
+            && older.data.world == self.data.world
+            && older.data.format == self.data.format
+            && older.data.visual_crc == self.data.visual_crc
+            && older.data.terrain_crc == self.data.terrain_crc
+            && older.data.same_history(&self.data)
+            && serde_json::to_vec(a)? == serde_json::to_vec(b)?)
+    }
+
+    fn restore(mut self, directory: &Path) -> Result<(Server, World)> {
+        let Some(initial) = self.initial.take() else {
+            return self.direct(directory);
+        };
+        let start = Instant::now();
+        let mut seed: Metadata = serde_json::from_value(initial.district().clone())?;
+        if seed.commands.as_deref().is_none_or(|v| !v.is_empty())
+            || !seed.visual.is_empty()
+            || seed.visual_crc != self.data.visual_crc
+            || seed.world != self.data.world
+            || seed.tick != 0
+        {
+            return Err("invalid castle replay base".into());
+        }
+        seed.visual = std::mem::take(&mut self.data.visual);
+        let (server, seed, room, town) = World::decode(initial, seed)?;
+        let mut world = World::loaded(directory, seed, room, town, server.terrain_epoch())?;
+        self.data.visual = std::mem::take(&mut world.data.visual);
+        self.advance(server, world, start.elapsed())
+    }
+
+    // Pre-F2 worlds lack the inputs needed to recover contacts. The cold
+    // diagnostic also uses this path, but never serves its result.
+    fn direct(self, directory: &Path) -> Result<(Server, World)> {
+        let (server, data, room, town) = World::decode(self.target, self.data)?;
+        let world = World::loaded(directory, data, room, town, server.terrain_epoch())?;
+        Ok((server, world))
+    }
+
+    fn advance(self, server: Server, mut world: World, setup: Duration) -> Result<(Server, World)> {
+        let prefix = world
+            .data
+            .commands
+            .as_deref()
+            .ok_or("missing replay history")?;
+        let commands = self
+            .data
+            .commands
+            .as_deref()
+            .ok_or("missing castle journal")?;
+        let suffix = commands
+            .strip_prefix(prefix)
+            .ok_or("conflicting castle journal")?;
+        let from = server.tick();
+        world.data.visual.clear();
+        let (server, mut world) =
+            live::replay(server, world, &self.target, self.data.tick, suffix)?;
+        world.data.visual = self.data.visual;
+        world.data.tick = self.data.tick;
+        world.data.owners = self.data.owners;
+        world.data.revision = self.data.revision;
+        println!(
+            "VERIFIED slot={} tick={} commands={} read_us={} setup_us={} from={from}",
+            self.index,
+            server.tick(),
+            commands.len(),
+            self.read_time.as_micros(),
+            setup.as_micros()
+        );
+        Ok((server, world))
     }
 }
 
@@ -450,6 +554,11 @@ impl World {
     ) -> Result<(Checkpoint, Metadata, Option<Checkpoint>)> {
         let checkpoint = Checkpoint::read(&directory.join(SLOTS[slot]))?;
         let mut data: Metadata = serde_json::from_value(checkpoint.district().clone())?;
+        // Every split adds one owner. Reject an impossible revision before
+        // loading terrain or consuming the other slot's verified solver.
+        if !data.valid_layout() {
+            return Err("inconsistent castle ownership revision".into());
+        }
         let mut initial = None;
         let full = match data.format {
             1 => checkpoint,
@@ -471,65 +580,15 @@ impl World {
         Ok((full, data, initial))
     }
 
-    fn read(directory: &Path, slot: usize) -> Result<Loaded> {
-        let start = Instant::now();
-        let (target, data, initial) = Self::read_checkpoint(directory, slot)?;
-        let read = start.elapsed();
-        let Some(initial) = initial else {
-            // Pre-F2 worlds lack the inputs needed to recover contacts.
-            return Self::decode(target, data);
-        };
-        let (server, world, setup) = Self::verified(directory, target, data, initial)?;
-        println!(
-            "VERIFIED slot={slot} tick={} commands={} read_us={} setup_us={}",
-            server.tick(),
-            world.data.commands.as_ref().map_or(0, Vec::len),
-            read.as_micros(),
-            setup.as_micros()
-        );
-        Ok((server, world.data, world.room, world.town))
-    }
-
-    fn verified(
-        directory: &Path,
-        target: Checkpoint,
-        mut data: Metadata,
-        initial: Checkpoint,
-    ) -> Result<(Server, Self, Duration)> {
-        let start = Instant::now();
-        let mut seed: Metadata = serde_json::from_value(initial.district().clone())?;
-        if seed.commands.as_deref().is_none_or(|v| !v.is_empty())
-            || !seed.visual.is_empty()
-            || seed.visual_crc != data.visual_crc
-            || seed.world != data.world
-            || seed.tick != 0
-        {
-            return Err("invalid castle replay base".into());
-        }
-        seed.visual = std::mem::take(&mut data.visual);
-        let (server, seed, room, town) = Self::decode(initial, seed)?;
-        let mut world = Self::loaded(directory, seed, room, town, server.terrain_epoch())?;
-        let visual = std::mem::take(&mut world.data.visual);
-        let commands = data.commands.take().ok_or("missing castle journal")?;
-        let setup = start.elapsed();
-        let (server, mut world) = live::replay(server, world, &target, data.tick, &commands)?;
-        world.data.visual = visual;
-        world.data.tick = data.tick;
-        world.data.owners = data.owners;
-        world.data.revision = data.revision;
-        Ok((server, world, setup))
-    }
-
     fn decode(checkpoint: Checkpoint, mut data: Metadata) -> Result<Loaded> {
         let (mut server, _) = checkpoint.restore(4)?;
         if (data.format >= 3) != data.flood.is_some()
             || (data.format >= 6) != data.town.is_some()
             || (data.format >= 5) != data.flood.as_ref().is_some_and(|f| f.cargo.is_some())
             || (data.format >= 4) != data.flood.as_ref().is_some_and(|f| f.strikes.is_some())
-            || data.world == 0
+            || !data.valid_layout()
             || data.tick != server.tick()
             || data.terrain_crc != server.terrain_crc()?
-            || data.initial_hosts.checked_add(data.revision as usize) != Some(data.owners.len())
             || !live::matches_ownership(&server, &data.owners)?
         {
             return Err("mismatched castle generation".into());
@@ -602,46 +661,27 @@ impl World {
     /// through both slots. Neither trial can serve clients or repair files.
     pub fn probe_replay(directory: &Path, shared: bool) -> Result<()> {
         let start = Instant::now();
-        let mut a = Self::read_checkpoint(directory, 0)?;
-        let mut b = Self::read_checkpoint(directory, 1)?;
-        if a.1.tick > b.1.tick {
+        let mut a = Slot::read(directory, 0)?;
+        let mut b = Slot::read(directory, 1)?;
+        if a.data.tick > b.data.tick {
             std::mem::swap(&mut a, &mut b);
         }
-        let (prior, early, Some(origin)) = a else {
-            return Err("missing replay origin".into());
-        };
-        let (target, late, Some(other)) = b else {
-            return Err("missing replay origin".into());
-        };
-        if early.tick >= late.tick
-            || early.world != late.world
-            || early.format != late.format
-            || early.terrain_crc != late.terrain_crc
-            || early.visual_crc != late.visual_crc
-            || !early.same_history(&late)
-            || serde_json::to_vec(&origin)? != serde_json::to_vec(&other)?
-        {
+        if !b.follows(&a)? {
             return Err("expected two related replay slots".into());
         }
-        drop(other);
-        let from = early.tick;
-        let offset = early.commands.as_ref().ok_or("missing history")?.len();
-        let commands = late.commands.as_ref().ok_or("missing journal")?;
+        let from = a.data.tick;
+        let tick = b.data.tick;
         let read = start.elapsed();
-        let (server, mut world) = if shared {
-            let (server, world, _) = Self::verified(directory, prior, early, origin)?;
-            (server, world)
+        let (server, world) = if shared {
+            a.restore(directory)?
         } else {
-            let (server, seed, room, town) = Self::decode(prior, early)?;
-            let world = Self::loaded(directory, seed, room, town, server.terrain_epoch())?;
-            (server, world)
+            a.direct(directory)?
         };
-        world.data.visual.clear();
         let resume = start.elapsed() - read;
-        let result = live::replay(server, world, &target, late.tick, &commands[offset..]);
+        let result = b.advance(server, world, Duration::ZERO);
         println!(
             "PROBE from={from} tick={} read_us={} resume_us={} total_us={} matched={}",
-            late.tick,
+            tick,
             read.as_micros(),
             resume.as_micros(),
             start.elapsed().as_micros(),
@@ -650,61 +690,97 @@ impl World {
         result.map(|_| ())
     }
 
+    fn compatible_legacy_slot(&self, other: &Self) -> bool {
+        let flood = |world: &Self| {
+            world
+                .data
+                .flood
+                .as_ref()
+                .map(|f| (f.play, f.strikes.is_some(), f.cargo.is_some()))
+        };
+        let town = |world: &Self| {
+            world.town.as_ref().map(|t| {
+                (
+                    t.room_mode(),
+                    t.repeat_mode(),
+                    t.support_schedule(),
+                    t.has_sections(),
+                    t.chains_enabled(),
+                )
+            })
+        };
+        self.data.commands.is_none()
+            && other.data.commands.is_none()
+            && self.data.tick != other.data.tick
+            && self.data.world == other.data.world
+            && self.data.initial_hosts == other.data.initial_hosts
+            && self.data.terrain_crc == other.data.terrain_crc
+            && self.data.visual_crc == other.data.visual_crc
+            && flood(self) == flood(other)
+            && town(self) == town(other)
+    }
+
     pub fn recover(directory: &Path) -> Result<(Server, Self)> {
         let start = Instant::now();
-        let mut selected: Option<(Loaded, usize)> = None;
+        let mut slots = Vec::with_capacity(2);
         let mut baseline_ready = [false; 2];
         let mut rejected = [false; 2];
-        for (i, slot) in SLOTS.iter().enumerate() {
-            let path = directory.join(slot);
-            if !path.try_exists()? {
-                continue;
+        for (i, name) in SLOTS.iter().enumerate() {
+            if directory.join(name).try_exists()? {
+                match Slot::read(directory, i) {
+                    Ok(slot) => slots.push(slot),
+                    Err(e) => {
+                        rejected[i] = true;
+                        eprintln!("INVALID slot={i} reason={e}");
+                    }
+                }
             }
-            let (server, data, room, town) = match Self::read(directory, i) {
+        }
+        slots.sort_by_key(|s| s.data.tick);
+        let shared = match slots.as_mut_slice() {
+            [older, newer] => {
+                let check = Instant::now();
+                let compatible = newer.follows(older)?;
+                newer.read_time += check.elapsed();
+                compatible
+            }
+            _ => false,
+        };
+        let mut selected: Option<(Server, Self, usize)> = None;
+        for slot in slots {
+            let i = slot.index;
+            let previous = if shared { selected.take() } else { None };
+            let (attempt, fallback) = match previous {
+                Some((server, world, index)) => {
+                    (slot.advance(server, world, Duration::ZERO), Some(index))
+                }
+                None => (slot.restore(directory), None),
+            };
+            let (server, world) = match attempt {
                 Ok(pair) => pair,
                 Err(e) => {
                     rejected[i] = true;
                     eprintln!("INVALID slot={i} reason={e}");
+                    if let Some(old) = fallback {
+                        // The failed suffix consumed the warm solver. Rebuild
+                        // the earlier verified tick before any client can join.
+                        let (server, world) = Slot::read(directory, old)?.restore(directory)?;
+                        selected = Some((server, world, old));
+                    }
                     continue;
                 }
             };
-            baseline_ready[i] = data.format >= 2;
-            if let Some(((_, prior, _, previous_town), _)) = &selected {
-                if !prior.same_history(&data)
-                    || prior
-                        .flood
-                        .as_ref()
-                        .map(|f| (f.play, f.strikes.is_some(), f.cargo.is_some()))
-                        != data
-                            .flood
-                            .as_ref()
-                            .map(|f| (f.play, f.strikes.is_some(), f.cargo.is_some()))
-                    || previous_town.as_ref().and_then(|t| t.room_mode())
-                        != town.as_ref().and_then(|t| t.room_mode())
-                    || previous_town.as_ref().and_then(|t| t.repeat_mode())
-                        != town.as_ref().and_then(|t| t.repeat_mode())
-                    || previous_town.as_ref().map(|t| t.support_schedule())
-                        != town.as_ref().map(|t| t.support_schedule())
-                    || previous_town.as_ref().map(|t| t.has_sections())
-                        != town.as_ref().map(|t| t.has_sections())
-                    || previous_town.as_ref().map(|t| t.chains_enabled())
-                        != town.as_ref().map(|t| t.chains_enabled())
-                    || prior.world != data.world
-                    || prior.visual_crc != data.visual_crc
-                    || prior.initial_hosts != data.initial_hosts
-                    || prior.terrain_crc != data.terrain_crc
-                    || prior.tick == data.tick
-                {
+            baseline_ready[i] = world.data.format >= 2;
+            if let Some((_, prior, _)) = &selected {
+                // Incompatible slots are tried independently. Two good but
+                // unrelated histories are a conflict, not a fallback.
+                if !prior.compatible_legacy_slot(&world) {
                     return Err("conflicting castle checkpoints".into());
                 }
-                if prior.tick > data.tick {
-                    continue;
-                }
             }
-            selected = Some(((server, data, room, town), i));
+            selected = Some((server, world, i));
         }
-        let ((server, data, room, town), i) = selected.ok_or("no valid castle generation")?;
-        let mut world = Self::loaded(directory, data, room, town, server.terrain_epoch())?;
+        let (server, mut world, i) = selected.ok_or("no valid castle generation")?;
         world.next = i ^ 1;
         world.baseline_ready = baseline_ready;
         world.rejected = rejected;
@@ -937,6 +1013,51 @@ mod tests {
             assert_eq!(std::fs::read(&slot)?, before);
         }
         assert_eq!(World::recover(&path)?.0.tick(), 2);
+        Ok(())
+    }
+
+    #[test]
+    fn bad_physics_in_either_generation_recovers_only_the_other_tick() -> Result<()> {
+        for (damaged, file) in SLOTS.iter().enumerate() {
+            let dir = tempfile::tempdir()?;
+            let path = dir.path().join("castle");
+            let (mut server, visual) = fixture()?;
+            let mut store = World::create(&path, &server, visual)?;
+            store.enable_replay();
+            store.prepare(&server)?;
+            let owners = store.owners();
+            let mut expected = Vec::new();
+            for _ in 0..2 {
+                server.step()?;
+                store.save(&server, 0, &owners, true)?;
+                expected.push(serde_json::to_vec(&server.states()?)?);
+            }
+            store.finish()?;
+            // Change the saved state without invalidating the file checksum.
+            let slot = path.join(file);
+            let (mut wrong, _) = fixture()?;
+            for _ in 0..=damaged {
+                wrong.step()?;
+            }
+            assert!(wrong.push_host(Key {
+                id: 1,
+                generation: 1
+            })?);
+            wrong
+                .capture_dynamic()?
+                .publish(&slot, Checkpoint::read(&slot)?.district().clone())?;
+            let (mut recovered, mut world) = World::recover(&path)?;
+            let valid = damaged ^ 1;
+            assert_eq!(serde_json::to_vec(&recovered.states()?)?, expected[valid]);
+            assert_eq!(world.next, damaged);
+            assert!(world.rejected[damaged]);
+            world.prepare(&recovered)?;
+            assert_eq!(World::recover(&path)?.0.tick(), recovered.tick());
+            recovered.step()?;
+            world.save(&recovered, 0, &owners, true)?;
+            world.finish()?;
+            assert_eq!(World::recover(&path)?.0.tick(), recovered.tick());
+        }
         Ok(())
     }
 

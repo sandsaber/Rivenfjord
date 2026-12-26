@@ -2,11 +2,10 @@
 
 The first recovered frame took **3.26 s** at the end of a 390-second
 castle session on an Apple M5 Pro. Replaying both save slots separately
-accounted for most of the wait. The next step is to check both slots
-during one continuous replay. This keeps the original solver alive
-and needs no new save format.
+accounted for most of the wait. [F4](../f4-rejoin/README.md) subsequently
+enabled one continuous replay through both slots on the live server.
 
-Keep [F2](../f2-castle/README.md) as the live recovery path for now.
+The live baseline below used [F2](../f2-castle/README.md).
 An arbitrary intermediate save lost agreement in all nine trials
 that started with moving castle bodies. A faster restart is only useful
 if the server can trust the resulting world.
@@ -40,7 +39,8 @@ probe advances 23,400 steps and checks both boundaries.
   earlier tick and carried the same Jolt solver into the remaining
   steps. Its final adjacent pair took 1.85 s, about 43% below the live
   loader's 3.25 s. This compares server work. The probe never listened
-  for clients. Test its fallback and first frame before adopting it.
+  for clients. [F4](../f4-rejoin/README.md) covers fallback and the
+  first frame on the live server.
 - **Cold restart** reconstructed the earlier slot directly and replayed
   the remaining commands. Even an 18-step gap during the fall diverged.
   All 15 trials starting with all 27 castle bodies asleep and an empty
@@ -92,6 +92,8 @@ The CSV uses microseconds. The four phases sum both slot checks.
 
 ## Reproduce
 
+Use revision `b912eaec5` for the original two-replay baseline. Later
+builds time the current live path with the same driver.
 From `rust/` on a Unix host with Python 3 and the native Jolt toolchain,
 run the following commands. The capture takes 390 seconds plus startup
 and save pauses. Keep the snapshots and process logs local.

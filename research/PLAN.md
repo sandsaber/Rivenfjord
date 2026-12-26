@@ -16,18 +16,21 @@ to run. The order below is a proposal. Public release remains on hold.
 | Documentation before D | [Demo gallery](../doc/source/demos/index.md) and [technical index](../rust/docs/README.md) | Show recorded results before setup. Link each scene to controls, save behaviour and the relevant test. |
 | D · Independent host | [D1](d1-host/README.md), [D2](d2-stream/README.md), [D3](d3-prefetch/README.md), [D4](d4-aim/README.md), [D5](d5-saves/README.md), [D6](d6-roofs/README.md), [D7](d7-flood/README.md), [D8](d8-timber/README.md), [D9](d9-drift/README.md) and [D10](d10-twin/README.md) measured | [Load, render, cut and restore](#later-integration) outside Godot. Reuse that fixture for C++, Unreal, Unity and Bevy. Finish with the [city stress test](#final-city-stress-test). |
 | E · Portability | [E1](e1-support/README.md), [E2](e2-retry/README.md) and [E3](e3-contacts/README.md) integrated, [E4](e4-bridge/README.md) measured, [E5](e5-rejoin/README.md) verified | Share support paths, changes and recovery across the existing hosts. Keep rigid ownership with the authority. |
-| F · Standalone API | [F1](f1-api/README.md) and [F2](f2-castle/README.md) verified, [F3](f3-recovery/README.md) measured | Check the core from an independent Rust project and recover an active Jolt session with scheduled inputs. |
+| F · Standalone API | [F1](f1-api/README.md) and [F2](f2-castle/README.md) verified, [F3](f3-recovery/README.md) measured and [F4](f4-rejoin/README.md) integrated | Check the core from an independent Rust project and recover an active Jolt session with scheduled inputs. |
 
 ## Next goal
 
-**Proposed F4 · Verify both slots in one live replay.** For matching
-origins and compatible journals, check the older checkpoint before
-continuing to the newer one. Keep independent fallback when either
-slot fails. Test both slot orders, a damaged newer file, a missing
-command, conflicting histories and an actual client reconnect with
-a delayed supervisor. Compare the next frames against the uninterrupted
-session before enabling the path by default. Keep external bindings
-in [later integration](#later-integration).
+**Recovery follow-up if longer sessions need it.** Measure peak memory
+when both origins are resident and time a late verification failure
+with intact file checksums and a plausible ownership revision. That
+case needs an extra replay before the server can offer the older slot. Keep external bindings in
+[later integration](#later-integration).
+
+[F4](f4-rejoin/README.md) enabled shared verification on the live
+castle server. Both headless Godot clients recovered within four
+seconds after an 850 ms supervisor delay, including the test with
+a truncated newest file and the test with an inconsistent revision.
+The save format and client timer stayed unchanged.
 
 [F3](f3-recovery/README.md) timed a 390-second interactive world.
 Intermediate restarts diverged during motion. The read-only shared

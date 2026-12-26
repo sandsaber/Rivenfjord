@@ -99,6 +99,7 @@ def recovery(world, log, start, tick):
     replays = fields(text, "REPLAY")
     for group in (verified, replays):
         assert sorted(int(row["tick"]) for row in group) == [start, tick]
+    assert [int(v["from"]) for v in verified] == [0, start]
     restore, = fields(text, "RESTORE")
     assert int(restore["tick"]) == tick
     return {

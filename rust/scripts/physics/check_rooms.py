@@ -45,10 +45,20 @@ def missing_wall(world):
     assert [c["action"]["type"] for c in commands] == ["split"] + ["wall"] * 4 + ["split"]
     assert [c["action"]["at"] for c in commands[1:5]] == [450, 504, 564, 582]
     assert all(357 <= c["tick"] < 438 for c in commands[1:5])
-    del commands[4]
-    body = json.dumps(record, separators=(",", ":")).encode()
-    current.write_bytes(saved[:8] + struct.pack("<I", crc(body)) + body)
+    def rewrite():
+        body = json.dumps(record, separators=(",", ":")).encode()
+        current.write_bytes(saved[:8] + struct.pack("<I", crc(body)) + body)
+
     try:
+        # A later acceptance time for the same absolute cut still produces
+        # the same state at 564. Both histories verify in isolation.
+        commands[4]["tick"] += 1
+        rewrite()
+        conflict = subprocess.run([SERVER, "inspect-world", world], capture_output=True, text=True)
+        assert conflict.returncode and "conflicting castle checkpoints" in conflict.stderr
+        assert conflict.stdout.count("VERIFIED slot=") == 2 and "RESTORE tick=" not in conflict.stdout
+        del commands[4]
+        rewrite()
         fallback = subprocess.run([SERVER, "inspect-world", world], capture_output=True,
                                   text=True, check=True)
         assert "replayed Jolt checkpoint diverged" in fallback.stderr
@@ -110,7 +120,10 @@ def run(scene, root, stops):
             else:
                 assert fixed[1]-pose[1] > 1.8
             if start:
-                assert f"tick={start} commands=6" in log.read_text()
+                prior = {564: 555, 600: 582}[start]
+                rows = [line for line in log.read_text().splitlines() if line.startswith("VERIFIED ")]
+                assert len(rows) == 2 and rows[0].endswith(" from=0")
+                assert f"tick={start} commands=6" in rows[1] and rows[1].endswith(f" from={prior}")
                 assert "INVALID slot=" not in log.read_text()
             start = stop
     assert (root/"0.log").read_text().count("invalid or duplicate wall cut") == 2

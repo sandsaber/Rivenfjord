@@ -59,6 +59,9 @@ even when the server restarts before their scheduled tick.
 [F3](research/f3-recovery/README.md) measures both slots over 23,400
 ticks. Rebuilding an active solver from an intermediate save lost
 agreement. One continuous replay through both slots passed the comparison.
+[F4](research/f4-rejoin/README.md) enables that path on the live server.
+Two Godot clients rejoined after a process kill with a healthy pair and
+again with the newer file truncated.
 Bindings come later.
 Public release remains on hold.
 
@@ -453,7 +456,7 @@ findings](research/c5-combined/findings.md) for the limits of shared tracking.
 [C6](research/c6-rollout/README.md) enables bounded anchor repair on
 repeated queries and skips diagnostic work during normal mine ticks.
 The [register](research/ADOPTION.md) identifies which callers use each result.
-The [next proposed check](research/PLAN.md#next-goal) tests shared replay with live clients and damaged slots.
+The [research plan](research/PLAN.md#next-goal) tracks remaining recovery limits and later integration work.
 
 <a id="r9--canonical-api-compatibility"></a>
 

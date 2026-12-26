@@ -9,6 +9,10 @@ presents selected scenes. Its edited reel illustrates game behaviour.
 Use the separate [timing samples](c6-rollout/measurements.csv) for
 performance comparisons.
 
+[F4](f4-rejoin/README.md) enables shared replay on the castle authority.
+Two Godot processes reconnect after a delayed restart with
+a healthy save pair, a truncated file or an invalid revision.
+
 [F3](f3-recovery/README.md) measures the time to the first recovered
 frame after up to 390 seconds of play. It compares two full replays,
 an intermediate restart and one continuous replay through both slots.

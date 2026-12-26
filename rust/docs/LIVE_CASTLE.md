@@ -53,22 +53,31 @@ request forces a commit on the next step before publishing its result.
 A request can still be lost before that commit.
 
 The [loader](../voxel-jolt/src/bin/castle_server/world.rs) checks each
-slot with the [E5 verifier](../voxel-jolt/src/checkpoint.rs). It selects
-the newest verified solver, preserving its live contacts. An invalid
-slot can roll the session back to the other tick. Conflicting histories
-or two bad slots stop startup. Older worlds without a replay base or
+slot with the [E5 verifier](../voxel-jolt/src/checkpoint.rs).
+[F4](../../research/f4-rejoin/README.md) orders the slots by tick. If
+their origins and common command history match, it verifies the older
+checkpoint and continues with the same solver through the newer one.
+Both checks include the full game state and pending commands.
+The loader rejects an impossible owner count before loading terrain.
+
+If one slot fails to load, the server verifies the other from its origin.
+If verification fails after advancing past the older tick, the server
+rebuilds that earlier solver before listening. Two valid conflicting
+histories or two bad slots stop startup. Older worlds without a replay base or
 journal retain direct recovery. Use the same build for replay and keep
 a backup before switching versions. Older readers reject the new fields.
 
 Run `voxel-jolt/target/release/castle_server inspect-world DIRECTORY`
 from `rust/` to check a save without starting a listener. Look for
-`VERIFIED` per replayed slot and `RESTORE` for the selected tick.
+`VERIFIED` per replayed slot and `RESTORE` for the selected tick. The
+second `from` value equals the older tick on a shared replay.
 Use `recover-world DIRECTORY PORT` to resume. The
 [crash comparison](../../research/f2-castle/README.md) includes setup,
 rollbacks and the limits of the command journal.
 
 For [long-session timings](../../research/f3-recovery/README.md), read
-`read_us` and `setup_us` from each `VERIFIED` line and `step_us` and
+`read_us` (including origin comparison) and `setup_us` from each
+`VERIFIED` line and `step_us` and
 `verify_us` from the corresponding `REPLAY` line. The `RESTORE` line
 reports the total loader time in milliseconds. Use `probe-replay DIRECTORY
 shared` to check both slots in one pass or `probe-replay DIRECTORY cold`

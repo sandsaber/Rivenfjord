@@ -47,9 +47,10 @@ API and pairs compact castle slots for replay.
 [F2](../../research/f2-castle/README.md) records accepted commands in
 each new castle world. The server verifies both slots before admitting
 clients. [F3](../../research/f3-recovery/README.md) measured the cost
-of that policy and tested two ways to reduce it. The
-[next proposed check](../../research/PLAN.md#next-goal) covers shared
-replay and fallback during a live reconnect.
+of that policy and tested two ways to reduce it.
+[F4](../../research/f4-rejoin/README.md) uses shared replay for
+compatible slots. The client tests cover reconnecting after a crash
+and falling back to an older save.
 
 ### Completed work and open questions
 
