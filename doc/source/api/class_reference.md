@@ -54,6 +54,7 @@ Prepares an editable mesh field. Use `rebuild_impact()` to transfer struck mater
 - `contact_lost(area: AABB) -> bool`
 - `contact_snapshot() -> RivenVolume`
 - `contact_source(mesh: Mesh, scale: Vector3, pitch: float) -> RivenVolume`
+- `contact_waves(node_count: int, foundations: PackedInt32Array, before: PackedInt32Array, absent_before: PackedInt32Array, after: PackedInt32Array, absent_after: PackedInt32Array) -> Dictionary`
 - `cube_face_instances(materials: PackedInt32Array, side: int) -> PackedFloat32Array`
 - `cube_face_masks(materials: PackedInt32Array, side: int) -> PackedInt32Array`
 - `cut_boxes(budget: int, skin: float) -> Dictionary`
@@ -81,6 +82,7 @@ Prepares an editable mesh field. Use `rebuild_impact()` to transfer struck mater
 - `mass_center(material: int) -> Vector4`
 - `mass_frame(material: int, density: float, cached: bool) -> Dictionary`
 - `matches_source() -> bool`
+- `matches_source_in(area: AABB) -> bool`
 - `material_at(point: Vector3, substrate: int) -> int`
 - `material_density_scale(material: int) -> float`
 - `measure_contact(other: RivenVolume, transform: Transform3D, other_transform: Transform3D, materials: Vector2i, area: AABB, pitch: float)`
@@ -106,6 +108,7 @@ Prepares an editable mesh field. Use `rebuild_impact()` to transfer struck mater
 - `set_simplify_cuts(enabled: bool) -> bool`
 - `share_edit_pages(fields: Array, strategy: String) -> Dictionary`
 - `solid_count() -> int`
+- `span_reactions(seats: PackedVector4Array, materials: Vector2i, loads: PackedVector4Array) -> Dictionary`
 - `stage_ground(terrain: VoxelLodTerrain, model_to_terrain: Transform3D) -> bool`
 - `stage_publication(authored_release: bool, shape_budget: int, substrate: int, density: float, skin: float) -> bool`
 - `stats() -> Dictionary`
@@ -847,6 +850,7 @@ Streams several levels of detail. Blocks split and merge as viewers move.
 - `get_generator() -> Resource`
 - `get_generator_use_gpu() -> bool`
 - `get_gi_mode() -> int`
+- `get_idle_pool_plan_wait_usec() -> int`
 - `get_lod_count() -> int`
 - `get_lod_distance() -> float`
 - `get_lod_fade_duration() -> float`
@@ -911,6 +915,7 @@ Streams several levels of detail. Blocks split and merge as viewers move.
 - `set_generator(value: Resource)`
 - `set_generator_use_gpu(enabled: bool)`
 - `set_gi_mode(mode: int)`
+- `set_idle_pool_plan_wait_usec(microseconds: int)`
 - `set_lod_count(count: int)`
 - `set_lod_distance(distance: float)`
 - `set_lod_fade_duration(duration: float)`
@@ -1007,7 +1012,7 @@ Streams several levels of detail. Blocks split and merge as viewers move.
 
 **Rivenfjord additions**
 
-`flush_pending_saves() -> bool`, `get_debug_draw_active_mesh_blocks() -> bool`, `get_debug_draw_active_visual_and_collision_blocks() -> bool`, `get_debug_draw_edit_boxes() -> bool`, `get_debug_draw_edited_blocks() -> bool`, `get_debug_draw_loaded_visual_and_collision_blocks() -> bool`, `get_debug_draw_mesh_updates() -> bool`, `get_debug_draw_modifier_bounds() -> bool`, `get_debug_draw_octree_bounds() -> bool`, `get_debug_draw_octree_nodes() -> bool`, `get_debug_draw_viewer_clipboxes() -> bool`, `get_debug_draw_volume_bounds() -> bool`, `get_debug_draw_voxel_metadata() -> bool`, `get_generate_collision() -> bool`, `get_material_override()`, `get_mesh_block_count() -> int`, `get_mesh_block_locations() -> PackedInt32Array`, `get_mesh_revision() -> int`, `get_mesh_upload_budget() -> int`, `get_mesh_upload_time_budget_usec() -> int`, `get_octree_node_count() -> int`, `get_retain_mesh_geometry() -> bool`, `get_version() -> String`, `set_debug_draw_active_mesh_blocks(enabled: bool)`, `set_debug_draw_active_visual_and_collision_blocks(enabled: bool)`, `set_debug_draw_edit_boxes(enabled: bool)`, `set_debug_draw_edited_blocks(enabled: bool)`, `set_debug_draw_loaded_visual_and_collision_blocks(enabled: bool)`, `set_debug_draw_mesh_updates(enabled: bool)`, `set_debug_draw_modifier_bounds(enabled: bool)`, `set_debug_draw_octree_bounds(enabled: bool)`, `set_debug_draw_octree_nodes(enabled: bool)`, `set_debug_draw_viewer_clipboxes(enabled: bool)`, `set_debug_draw_volume_bounds(enabled: bool)`, `set_debug_draw_voxel_metadata(enabled: bool)`, `set_generate_collision(enabled: bool)`, `set_material_override(value: Material)`, `set_mesh_upload_budget(uploads: int)`, `set_mesh_upload_time_budget_usec(microseconds: int)`, `set_retain_mesh_geometry(retain: bool)`, `mesh_upload_time_budget_usec`, `retain_mesh_geometry`, `block_loaded(...)`, `block_unloaded(...)`, `mesh_block_entered(...)`, `mesh_block_exited(...)`, `DEBUG_DRAW_VOXEL_METADATA`
+`flush_pending_saves() -> bool`, `get_debug_draw_active_mesh_blocks() -> bool`, `get_debug_draw_active_visual_and_collision_blocks() -> bool`, `get_debug_draw_edit_boxes() -> bool`, `get_debug_draw_edited_blocks() -> bool`, `get_debug_draw_loaded_visual_and_collision_blocks() -> bool`, `get_debug_draw_mesh_updates() -> bool`, `get_debug_draw_modifier_bounds() -> bool`, `get_debug_draw_octree_bounds() -> bool`, `get_debug_draw_octree_nodes() -> bool`, `get_debug_draw_viewer_clipboxes() -> bool`, `get_debug_draw_volume_bounds() -> bool`, `get_debug_draw_voxel_metadata() -> bool`, `get_generate_collision() -> bool`, `get_idle_pool_plan_wait_usec() -> int`, `get_material_override()`, `get_mesh_block_count() -> int`, `get_mesh_block_locations() -> PackedInt32Array`, `get_mesh_revision() -> int`, `get_mesh_upload_budget() -> int`, `get_mesh_upload_time_budget_usec() -> int`, `get_octree_node_count() -> int`, `get_retain_mesh_geometry() -> bool`, `get_version() -> String`, `set_debug_draw_active_mesh_blocks(enabled: bool)`, `set_debug_draw_active_visual_and_collision_blocks(enabled: bool)`, `set_debug_draw_edit_boxes(enabled: bool)`, `set_debug_draw_edited_blocks(enabled: bool)`, `set_debug_draw_loaded_visual_and_collision_blocks(enabled: bool)`, `set_debug_draw_mesh_updates(enabled: bool)`, `set_debug_draw_modifier_bounds(enabled: bool)`, `set_debug_draw_octree_bounds(enabled: bool)`, `set_debug_draw_octree_nodes(enabled: bool)`, `set_debug_draw_viewer_clipboxes(enabled: bool)`, `set_debug_draw_volume_bounds(enabled: bool)`, `set_debug_draw_voxel_metadata(enabled: bool)`, `set_generate_collision(enabled: bool)`, `set_idle_pool_plan_wait_usec(microseconds: int)`, `set_material_override(value: Material)`, `set_mesh_upload_budget(uploads: int)`, `set_mesh_upload_time_budget_usec(microseconds: int)`, `set_retain_mesh_geometry(retain: bool)`, `mesh_upload_time_budget_usec`, `retain_mesh_geometry`, `block_loaded(...)`, `block_unloaded(...)`, `mesh_block_entered(...)`, `mesh_block_exited(...)`, `DEBUG_DRAW_VOXEL_METADATA`
 
 
 ### VoxelViewer
