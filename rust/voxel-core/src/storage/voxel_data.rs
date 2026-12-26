@@ -317,6 +317,7 @@ pub type SharedVoxelStream = Arc<dyn VoxelStream>;
 pub enum SharedVoxelDataEditPhase {
     LodUpdatePreparedBeforeMutationGate,
     DirtySnapshotPreparedBeforeMutationGate,
+    ResidentDirtyLodCopied { lod_index: usize },
     PreparedVoxelEditDraftedBeforeTransactionPrepare,
     MutationGateAcquiredBeforeSpatialWrite,
     SpatialWriteBatchAcquired { lod_index: usize },
@@ -2001,7 +2002,7 @@ impl SharedVoxelData {
         area: Box3i,
         editor: &mut dyn VoxelAreaEditor,
     ) -> Result<Option<PreparedSharedVoxelDataBoxEdit>, SharedVoxelDataMutationError> {
-        self.prepare_box_operation(area, &mut BlockOperation::Edit { editor })
+        self.prepare_box_operation(area, &mut BlockOperation::Edit { editor }, None)
     }
 
     /// [`Self::prepare_box_edit`](Self::prepare_box_edit) for a refresh:
@@ -2013,14 +2014,20 @@ impl SharedVoxelData {
         self: &Arc<Self>,
         area: Box3i,
         refresher: &mut dyn VoxelAreaRefresher,
+        targets: &[(Vector3i, u8)],
     ) -> Result<Option<PreparedSharedVoxelDataBoxEdit>, SharedVoxelDataMutationError> {
-        self.prepare_box_operation(area, &mut BlockOperation::Refresh { refresher })
+        self.prepare_box_operation(
+            area,
+            &mut BlockOperation::Refresh { refresher },
+            Some(targets),
+        )
     }
 
     fn prepare_box_operation(
         self: &Arc<Self>,
         area: Box3i,
         operation: &mut BlockOperation<'_>,
+        targets: Option<&[(Vector3i, u8)]>,
     ) -> Result<Option<PreparedSharedVoxelDataBoxEdit>, SharedVoxelDataMutationError> {
         let overflow =
             |lod_index: usize| SharedVoxelDataMutationError::SpatialBoundsOverflow { lod_index };
@@ -2066,7 +2073,18 @@ impl SharedVoxelData {
             let first_block = VoxelDataMap::voxel_to_block_b(area.position, level_po2);
             let last_block = VoxelDataMap::voxel_to_block_b(last_voxel, level_po2);
             let block_box = Box3i::from_min_max(first_block, last_block + Vector3i::splat(1));
-            for block_position in block_box.iter_cells() {
+            // Refresh targets are already unique. Expanding one coarse block
+            // into a dense LOD 0 box can visit billions of unrelated cells.
+            let mut dense = block_box.iter_cells();
+            let mut sparse = targets.unwrap_or_default().iter().filter_map(|&(p, lod)| {
+                (usize::from(lod) == lod_index && block_box.contains_point(p)).then_some(p)
+            });
+            let positions: &mut dyn Iterator<Item = Vector3i> = if targets.is_some() {
+                &mut sparse
+            } else {
+                &mut dense
+            };
+            for block_position in positions {
                 if !operation.wants_block(block_position, lod_index as u8) {
                     continue;
                 }
@@ -2994,6 +3012,31 @@ impl SharedVoxelDataTransactionPreview {
     pub(crate) fn prepare_resident_dirty_copies(
         &self,
     ) -> Result<PreparedResidentDirtyCopies, SharedVoxelDataMutationError> {
+        use SharedVoxelDataTransactionReservation::{
+            OperationStorage, PreviewSnapshotStorage, ResidentDirtyPayloadCopy,
+            ResidentDirtyPayloadStorage,
+        };
+        let capacity_failure = |reservation| {
+            SharedVoxelDataMutationError::PreparedTransactionCapacityReservationFailed {
+                reservation,
+            }
+        };
+        for reservation in [
+            OperationStorage,
+            PreviewSnapshotStorage,
+            ResidentDirtyPayloadStorage,
+        ] {
+            if self.data.transaction_reservation_should_fail(reservation) {
+                return Err(capacity_failure(reservation));
+            }
+        }
+
+        let mut operations = Vec::new();
+        let mut snapshots = Vec::new();
+        let mut payloads = Vec::new();
+        // Take all read guards in LOD order for a common snapshot. After
+        // copying a LOD, its guard can be released without changing that
+        // snapshot. Transaction preparation revalidates the copied keys.
         let map_guards: [Option<StdRwLockReadGuard<'_, SharedVoxelDataLodState>>; MAX_LOD] =
             std::array::from_fn(|lod_index| {
                 self.data
@@ -3001,70 +3044,12 @@ impl SharedVoxelDataTransactionPreview {
                     .get(lod_index)
                     .map(|lod| lod.state.read().unwrap_or_else(|error| error.into_inner()))
             });
-        let dirty_count = map_guards
-            .iter()
-            .flatten()
-            .map(|state| {
-                state
-                    .map
-                    .block_positions()
-                    .filter(|position| {
-                        state
-                            .map
-                            .get_block(*position)
-                            .is_some_and(VoxelDataBlock::is_modified)
-                    })
-                    .count()
-            })
-            .try_fold(0usize, usize::checked_add)
-            .ok_or(SharedVoxelDataMutationError::CapacityReservationFailed)?;
 
-        let mut operations = Vec::<SharedVoxelDataTransactionOperation>::new();
-        if self.data.transaction_reservation_should_fail(
-            SharedVoxelDataTransactionReservation::OperationStorage,
-        ) || operations.try_reserve_exact(dirty_count).is_err()
-        {
-            return Err(
-                SharedVoxelDataMutationError::PreparedTransactionCapacityReservationFailed {
-                    reservation: SharedVoxelDataTransactionReservation::OperationStorage,
-                },
-            );
-        }
-        let mut snapshots = Vec::<SharedVoxelDataTransactionBlockSnapshot>::new();
-        if self.data.transaction_reservation_should_fail(
-            SharedVoxelDataTransactionReservation::PreviewSnapshotStorage,
-        ) || snapshots.try_reserve_exact(dirty_count).is_err()
-        {
-            return Err(
-                SharedVoxelDataMutationError::PreparedTransactionCapacityReservationFailed {
-                    reservation: SharedVoxelDataTransactionReservation::PreviewSnapshotStorage,
-                },
-            );
-        }
-        let mut payloads = Vec::<RevisionedBlockToSave>::new();
-        if self.data.transaction_reservation_should_fail(
-            SharedVoxelDataTransactionReservation::ResidentDirtyPayloadStorage,
-        ) || payloads.try_reserve_exact(dirty_count).is_err()
-        {
-            return Err(
-                SharedVoxelDataMutationError::PreparedTransactionCapacityReservationFailed {
-                    reservation: SharedVoxelDataTransactionReservation::ResidentDirtyPayloadStorage,
-                },
-            );
-        }
-
-        for (lod_index, state) in map_guards.iter().enumerate() {
+        for (lod_index, state) in map_guards.into_iter().enumerate() {
             let Some(state) = state else {
                 continue;
             };
-            for position in state.map.block_positions() {
-                let block = state
-                    .map
-                    .get_block(position)
-                    .expect("a position yielded by the resident map remains present");
-                if !block.is_modified() {
-                    continue;
-                }
+            for (position, block) in state.map.modified_blocks() {
                 let location = BlockLocation {
                     position,
                     lod_index: lod_index as u8,
@@ -3072,20 +3057,26 @@ impl SharedVoxelDataTransactionPreview {
                 if !block.has_voxels() {
                     return Err(SharedVoxelDataMutationError::DirtyBlockMissingVoxels { location });
                 }
-                let revision = current_key_revision(&state.map, position);
-                let VoxelDataKeyRevision::Present(block_revision) = revision else {
-                    unreachable!("a resident block has a present key revision")
-                };
+                let block_revision = state.map.key_revision(position);
                 block_revision.checked_add(1).ok_or(
                     SharedVoxelDataMutationError::KeyRevisionOverflow {
                         position,
                         lod_index,
                     },
                 )?;
+                operations
+                    .try_reserve(1)
+                    .map_err(|_| capacity_failure(OperationStorage))?;
+                snapshots
+                    .try_reserve(1)
+                    .map_err(|_| capacity_failure(PreviewSnapshotStorage))?;
+                payloads
+                    .try_reserve(1)
+                    .map_err(|_| capacity_failure(ResidentDirtyPayloadStorage))?;
                 snapshots.push(SharedVoxelDataTransactionBlockSnapshot {
                     lineage: Arc::clone(&self.lineage),
                     location,
-                    revision,
+                    revision: VoxelDataKeyRevision::Present(block_revision),
                     present: true,
                     viewers: block.viewers.get(),
                     modified: true,
@@ -3093,29 +3084,29 @@ impl SharedVoxelDataTransactionPreview {
                     has_voxels: true,
                 });
                 operations.push(SharedVoxelDataTransactionOperation::ClearModified { location });
-                if self.data.transaction_reservation_should_fail(
-                    SharedVoxelDataTransactionReservation::ResidentDirtyPayloadCopy,
-                ) || self.data.resident_payload_copy_should_fail()
+                if self
+                    .data
+                    .transaction_reservation_should_fail(ResidentDirtyPayloadCopy)
+                    || self.data.resident_payload_copy_should_fail()
                 {
-                    return Err(
-                        SharedVoxelDataMutationError::PreparedTransactionCapacityReservationFailed {
-                            reservation:
-                                SharedVoxelDataTransactionReservation::ResidentDirtyPayloadCopy,
-                        },
-                    );
+                    return Err(capacity_failure(ResidentDirtyPayloadCopy));
                 }
-                let voxels = block.voxels().try_copy_to_owned().map_err(|_| {
-                    SharedVoxelDataMutationError::PreparedTransactionCapacityReservationFailed {
-                        reservation:
-                            SharedVoxelDataTransactionReservation::ResidentDirtyPayloadCopy,
-                    }
-                })?;
+                let voxels = block
+                    .voxels()
+                    .try_copy_to_owned()
+                    .map_err(|_| capacity_failure(ResidentDirtyPayloadCopy))?;
                 payloads.push(RevisionedBlockToSave {
                     location,
                     block_revision,
                     voxels,
                 });
             }
+            drop(state);
+            #[cfg(test)]
+            self.data
+                .notify_test_edit_phase(SharedVoxelDataEditPhase::ResidentDirtyLodCopied {
+                    lod_index,
+                });
         }
 
         let key = |location: BlockLocation| {
@@ -3129,9 +3120,6 @@ impl SharedVoxelDataTransactionPreview {
         operations.sort_unstable_by_key(|operation| key(operation.location()));
         snapshots.sort_unstable_by_key(|snapshot| key(snapshot.location));
         payloads.sort_unstable_by_key(|payload| key(payload.location));
-        debug_assert_eq!(operations.len(), dirty_count);
-        debug_assert_eq!(snapshots.len(), dirty_count);
-        debug_assert_eq!(payloads.len(), dirty_count);
         Ok(PreparedResidentDirtyCopies {
             operations,
             snapshots,
@@ -8588,6 +8576,63 @@ mod tests {
     }
 
     #[test]
+    fn resident_dirty_copy_releases_completed_lod_and_revalidates_its_edit() {
+        let shared = make_shared_data_with_lods(2);
+        let position = Vector3i::zero();
+        let channel = ChannelId::Type.index();
+        for (lod_index, tag) in [(0, 231), (1, 232)] {
+            let mut dirty = make_tagged_lod_block(tag, lod_index);
+            dirty.set_modified(true);
+            assert!(shared.try_set_block(position, dirty).unwrap());
+        }
+        let weak = Arc::downgrade(&shared);
+        shared.set_test_edit_phase_hook(Arc::new(move |phase| {
+            if phase == (SharedVoxelDataEditPhase::ResidentDirtyLodCopied { lod_index: 0 }) {
+                let shared = weak.upgrade().unwrap();
+                assert!(shared.try_lod_map_write(0).is_some());
+                assert!(shared.try_lod_map_write(1).is_none());
+                assert!(shared
+                    .try_set_voxel_checked(233, position, channel)
+                    .unwrap());
+            }
+        }));
+
+        let preview = shared.begin_transaction_preview();
+        let (operations, snapshots, payloads) = preview
+            .prepare_resident_dirty_copies()
+            .unwrap()
+            .into_parts();
+        let captured: Vec<_> = payloads
+            .iter()
+            .map(|payload| {
+                (
+                    payload.location.lod_index,
+                    payload.voxels.get_voxel(0, 0, 0, channel),
+                )
+            })
+            .collect();
+        assert_eq!(captured, [(0, 231), (1, 232)]);
+        assert_eq!(
+            preview
+                .prepare_transaction(operations, &snapshots)
+                .unwrap_err()
+                .error(),
+            &SharedVoxelDataMutationError::ConcurrentDataMutation {
+                position,
+                lod_index: 0,
+                expected_revision: VoxelDataKeyRevision::Present(1),
+                actual_revision: VoxelDataKeyRevision::Present(2),
+            }
+        );
+        for lod_index in [0, 1] {
+            assert!(shared
+                .block_snapshot(position, lod_index)
+                .unwrap()
+                .is_modified());
+        }
+    }
+
+    #[test]
     fn resident_dirty_without_voxels_is_typed_and_remains_dirty() {
         let shared = make_shared_data_with_lods(1);
         let location = location(Vector3i::zero(), 0);
@@ -11847,6 +11892,7 @@ mod tests {
                 }
                 SharedVoxelDataEditPhase::LodUpdatePreparedBeforeMutationGate
                 | SharedVoxelDataEditPhase::DirtySnapshotPreparedBeforeMutationGate
+                | SharedVoxelDataEditPhase::ResidentDirtyLodCopied { .. }
                 | SharedVoxelDataEditPhase::PreparedVoxelEditDraftedBeforeTransactionPrepare
                 | SharedVoxelDataEditPhase::MutationGateAcquiredBeforeSpatialWrite
                 | SharedVoxelDataEditPhase::SpatialWriteBatchAcquired { .. }

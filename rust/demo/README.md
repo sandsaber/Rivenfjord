@@ -474,7 +474,11 @@ it `low`. These thresholds are starting numbers. To set the profile yourself,
 add `-- --profile=low`, `medium` or `high` after the other arguments;
 `--profile=auto` is the machine's own and the default. The startup log names
 the profile the game took and what the machine gave to decide it, and the
-statistics behind F3 name the profile on their last line.
+F3 statistics show the profile, LOD count and requested view distance.
+Low and medium share four levels and a 128-voxel request. The coast,
+mine and castle use the same automatic selector. Desktop selection uses
+the CPU, memory and adapter limits above. Android defaults to low except
+for the tested high-profile model and GPU pair in [quality.gd](quality.gd).
 
 The source project and standard Linux archive explicitly use Jolt Physics.
 Build the comparison archive with `python3 scripts/package-fjord.py --godot-physics`

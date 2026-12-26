@@ -119,6 +119,13 @@ func _write() -> void:
 	await _wait_idle()
 	_assert(world.fortress.actor("Span1").solid_count() == 0, "unsupported span detached")
 	_assert(world.fortress.debris.active_count() > 0, "bridge generated real physics bodies")
+	# A missing edited object cannot be omitted from a restorable snapshot.
+	actor._visible_grid = false
+	for i in 2:
+		world.fortress.stream(Vector3(820,120,-100))
+	_assert(world.fortress.stats().resident and world.fortress.actor(NORTH) == actor
+		and world.fortress._snapshot_blocker == NORTH, "failed snapshot retains the intact district")
+	actor._visible_grid = true
 	var poses: Array = world.fortress.debris.snapshot()
 	world.explorer.place(Vector3(820,120,-100), Vector3(810,75,-120))
 	await process_frame

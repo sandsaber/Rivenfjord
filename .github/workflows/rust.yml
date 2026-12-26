@@ -1,8 +1,8 @@
 name: Rust
 
-# A push to a working branch, or a pull request, runs the cheap workspace
-# gate. The Godot smoke tests, the API comparison with the pinned upstream and
-# the Android build run from Actions → "Rust" → Run workflow.
+# This workflow is manually disabled on GitHub. Run rust/scripts/verify.sh locally.
+# When enabled, matching pushes and pull requests run the workspace gate.
+# Godot smoke, API comparison and Android builds require manual dispatch.
 permissions:
   contents: read
 

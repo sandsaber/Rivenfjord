@@ -145,31 +145,43 @@ impl Workers {
         bytes: usize,
         job: impl FnOnce() -> T + Send + 'static,
     ) -> Result<mpsc::Receiver<T>, &'static str> {
+        self.submit_owned(bytes, job, |run| run())
+            .map_err(|(error, _)| error)
+    }
+
+    /// Return the original input on refusal. Admission and ownership transfer
+    /// take place under one lock, without running user code on the producer.
+    pub fn submit_owned<I: Send + 'static, T: Send + 'static>(
+        &self,
+        bytes: usize,
+        input: I,
+        job: impl FnOnce(I) -> T + Send + 'static,
+    ) -> Result<mpsc::Receiver<T>, (&'static str, I)> {
+        let mut state = self.queue.inner.lock().unwrap_or_else(|e| e.into_inner());
+        // The workers leave once this is set. A job admitted afterwards would
+        // only be dropped with the queue.
+        if state.closing {
+            return Err(("destruction workers are stopping", input));
+        }
+        let stats = &mut state.stats;
+        if bytes > MAX_INPUT_BYTES - stats.input_bytes {
+            stats.rejected_bytes += 1;
+            return Err(("destruction queue byte limit exceeded", input));
+        }
+        if stats.queued == MAX_WAITING {
+            stats.rejected_full += 1;
+            return Err(("destruction queue full", input));
+        }
         let (tx, rx) = mpsc::channel();
         let run = Box::new(move |queue: &Queue, start: Instant, wait: Duration| {
             // A panic disconnects this ticket, without permanently shrinking
             // the pool. Return the input budget before waking the consumer.
-            let result = catch_unwind(AssertUnwindSafe(job));
+            let result = catch_unwind(AssertUnwindSafe(|| job(input)));
             queue.finish(bytes, wait, start.elapsed(), result.is_err());
             if let Ok(value) = result {
                 let _ = tx.send(value);
             }
         });
-        let mut state = self.queue.inner.lock().unwrap_or_else(|e| e.into_inner());
-        // The workers leave once this is set. A job admitted afterwards would
-        // only be dropped with the queue.
-        if state.closing {
-            return Err("destruction workers are stopping");
-        }
-        let stats = &mut state.stats;
-        if bytes > MAX_INPUT_BYTES - stats.input_bytes {
-            stats.rejected_bytes += 1;
-            return Err("destruction queue byte limit exceeded");
-        }
-        if stats.queued == MAX_WAITING {
-            stats.rejected_full += 1;
-            return Err("destruction queue full");
-        }
         stats.submitted += 1;
         stats.queued += 1;
         stats.input_bytes += bytes;
@@ -225,11 +237,13 @@ mod tests {
         let tickets: Vec<_> = (0..MAX_WAITING)
             .map(|i| workers.submit_sized(1, move || i).unwrap())
             .collect();
-        assert_eq!(
-            workers.submit_sized(1, || ()).unwrap_err(),
-            "destruction queue byte limit exceeded"
-        );
-        assert_eq!(workers.submit(|| ()).unwrap_err(), "destruction queue full");
+        let input = vec![1u8, 2, 3];
+        let allocation = input.as_ptr();
+        let (error, input) = workers.submit_owned(1, input, |x| x).unwrap_err();
+        assert_eq!(error, "destruction queue byte limit exceeded");
+        let (error, input) = workers.submit_owned(0, input, |x| x).unwrap_err();
+        assert_eq!(error, "destruction queue full");
+        assert_eq!(input.as_ptr(), allocation);
         let s = workers.stats();
         assert_eq!(
             (s.running, s.queued, s.input_bytes),
@@ -249,6 +263,8 @@ mod tests {
             (1, MAX_WAITING, MAX_INPUT_BYTES)
         );
         assert!(!s.execution.is_zero() && !s.queue_wait.is_zero());
+        let ticket = workers.submit_owned(input.len(), input, |x| x).unwrap();
+        assert_eq!(ticket.recv().unwrap(), [1, 2, 3]);
         workers
             .submit_sized(MAX_INPUT_BYTES, || ())
             .unwrap()

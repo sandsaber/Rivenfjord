@@ -1007,6 +1007,24 @@ impl VoxelMesher for BlockyMesher {
         let mut collision_arrays = input
             .collision_hint
             .then(crate::meshers::blocky::mesher::BlockyArrays::default);
+        // Preserve the empty material slots and collision output of the
+        // regular path while avoiding a dense ID buffer and AO traversal.
+        if input.voxels.channel_compression(self.type_channel) == Compression::Uniform
+            && input.voxels.channel_default(self.type_channel) as u16
+                == crate::meshers::blocky::baked_library::AIR_ID
+        {
+            if input.collision_hint {
+                output.collision_surface.positions.clear();
+                output.collision_surface.indices.clear();
+            }
+            output.surfaces.extend(
+                arrays
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, array)| Surface::new(SurfaceArrays::Blocky(array), index as u16)),
+            );
+            return;
+        }
         let (bake_occlusion, baked_occlusion_darkness) = self.settings.occlusion();
         let tint = TintSampler::create(input.voxels, self.settings.tint_mode());
         let ids = TypeIds::of(input.voxels, self.type_channel);
@@ -2683,8 +2701,7 @@ mod tests {
         // Type channel (empty typed Vec). Before the uniform fallback in
         // `TypeIds::of` this panicked in `generate_mesh` (index out of
         // bounds on an empty slice). Mirrors `cubes_mesher_emits_empty_surfaces_for_air_block`.
-        // `TypeIds::of` builds such a channel in full.
-        let mesher = BlockyMesher::new(empty_blocky_library());
+        let mesher = BlockyMesher::new(full_cube_blocky_library(true));
         let voxels = VoxelBuffer::with_size(Vector3i::splat(4));
         let input = MesherInput::new(&voxels, Vector3i::zero(), 0);
 
@@ -2692,6 +2709,8 @@ mod tests {
         mesher.build(&mut output, &input);
 
         assert_eq!(output.total_triangle_count(), 0);
+        assert_eq!(output.surfaces.len(), 1);
+        assert!(output.collision_surface.indices.is_empty());
     }
 
     #[test]

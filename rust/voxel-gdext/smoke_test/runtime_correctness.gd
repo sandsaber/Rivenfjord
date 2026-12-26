@@ -2111,6 +2111,13 @@ func _run_viewer_notification_checks() -> void:
 	silent.set("view_distance", 32)
 	silent.position = Vector3(400.0, 0.0, 0.0)
 	terrain.add_child(silent)
+	# Hidden helper nodes were excluded by the direct-child scan.
+	var internal_viewer := VoxelViewer.new()
+	internal_viewer.position = silent.position
+	internal_viewer.view_distance = 32
+	internal_viewer.network_peer_id = 99
+	internal_viewer.set_requires_data_block_notifications(true)
+	terrain.add_child(internal_viewer, false, Node.INTERNAL_MODE_FRONT)
 	var loaded: Array = []
 	terrain.connect("block_loaded", func(position: Vector3i) -> void: loaded.append(position))
 	add_child(terrain)
@@ -2136,6 +2143,24 @@ func _run_viewer_notification_checks() -> void:
 	_ok(
 		terrain.entered.size() < loaded.size(),
 		"and nothing of the blocks by the other viewer (%d of %d loaded)" % [terrain.entered.size(), loaded.size()])
+
+	# Reinsert the older viewer and move a later viewer ahead of it. Paging
+	# still has stable identities, but script notification priority follows the
+	# current order of overlapping direct children.
+	asking.reparent(self)
+	asking.reparent(terrain)
+	terrain.move_child(silent, 0)
+	silent.set("network_peer_id", 9)
+	silent.set("requires_data_block_notifications", true)
+	silent.position = Vector3(800.0, 0.0, 0.0)
+	asking.position = silent.position
+	terrain.entered.clear()
+	var deadline := Time.get_ticks_msec() + WAIT_TIMEOUT_MSEC
+	while terrain.entered.is_empty() and Time.get_ticks_msec() < deadline:
+		await get_tree().process_frame
+	_ok(
+		not terrain.entered.is_empty() and int(terrain.entered[0].get_network_peer_id()) == 9,
+		"overlapping viewers notify the first peer in scene order after a reparent")
 	_ok(await _queue_free_and_wait(terrain), "terrain frees after its viewer notifications")
 
 

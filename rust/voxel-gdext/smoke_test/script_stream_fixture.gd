@@ -10,6 +10,9 @@ var mutex := Mutex.new()
 var blocks := {}
 var loads := 0
 var saves := 0
+var flushes := 0
+var accept_flush := true
+var pending := {}
 ## Of the loads, the calls made off the main thread.
 var off_main := 0
 
@@ -31,8 +34,19 @@ func _load_voxel_block(out_buffer: VoxelBuffer, position_in_blocks: Vector3i, lo
 func _save_voxel_block(buffer: VoxelBuffer, position_in_blocks: Vector3i, lod: int) -> void:
 	mutex.lock()
 	saves += 1
-	blocks[position_in_blocks] = buffer
+	pending[position_in_blocks] = buffer
 	mutex.unlock()
+
+
+func _flush() -> bool:
+	mutex.lock()
+	flushes += 1
+	var ok := accept_flush
+	if ok:
+		blocks.merge(pending, true)
+		pending.clear()
+	mutex.unlock()
+	return ok
 
 
 func _get_used_channels_mask() -> int:

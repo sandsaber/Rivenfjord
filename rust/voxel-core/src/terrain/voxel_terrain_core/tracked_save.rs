@@ -131,20 +131,9 @@ impl VoxelTerrainCore {
         } else {
             self.try_capture_variable_resident_saves(false)
                 .map_err(map_fixed_durability_error)?;
-            if retry_checkpoint {
-                if let Some(checkpoint) = self.save_checkpoint_in_flight.as_mut() {
-                    checkpoint.retry_count = 0;
-                }
-                self.dispatch_pending_checkpoint();
-            }
-            if recover {
-                self.automatic_save_checkpoint_blocked = false;
-                for entry in self.save_journal.values_mut() {
-                    if let Some(ActiveSaveAttempt::Pending(pending)) = &mut entry.active {
-                        pending.meta.retry_count = 0;
-                        pending.meta.last_error = None;
-                    }
-                }
+            if retry_checkpoint || recover {
+                self.reauthorize_variable_saves(retry_checkpoint)
+                    .map_err(|error| SaveFlushError::SaveAdmission { error })?;
             }
             self.dispatch_queued_saves_except(&[]);
         }

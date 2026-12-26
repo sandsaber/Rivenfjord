@@ -2027,36 +2027,43 @@ impl VoxelInstancerGD {
         let Some(parent) = self.base().get_parent() else {
             return (Vec::new(), 0.0);
         };
-        let mut viewers = Vec::new();
-        let mut distance = 0.0f32;
         let Ok(space) = parent.clone().try_cast::<Node3D>() else {
-            return (viewers, distance);
+            return (Vec::new(), 0.0);
         };
-        let to_terrain = space.get_global_transform().affine_inverse();
-        for child in parent.get_children().iter_shared() {
-            let Ok(viewer) = child.clone().try_cast::<crate::terrain::VoxelViewer>() else {
-                continue;
+        let (nodes, distance_cap, fixed_lod) =
+            if let Ok(terrain) = parent.clone().try_cast::<crate::terrain::VoxelTerrain>() {
+                let terrain = terrain.bind();
+                (
+                    terrain.viewer_nodes(),
+                    terrain.max_view_distance_voxels(),
+                    true,
+                )
+            } else if let Ok(terrain) = parent.try_cast::<crate::lod_terrain::VoxelLodTerrainGD>() {
+                let terrain = terrain.bind();
+                (
+                    terrain.viewer_nodes(),
+                    terrain.finest_lod_distance_voxels(),
+                    false,
+                )
+            } else {
+                return (Vec::new(), 0.0);
             };
-            let bound = viewer.bind();
-            let position = to_terrain * bound.get_world_position();
-            let viewer_distance = bound.view_distance_voxels();
-            drop(bound);
+        let to_terrain = space.get_global_transform().affine_inverse();
+        let mut viewers = Vec::with_capacity(nodes.len());
+        let mut distance = 0.0f32;
+        for node in nodes {
+            let viewer = node.bind();
+            let position = to_terrain * viewer.get_world_position();
             viewers.push(Vector3f::new(position.x, position.y, position.z));
             // How far the terrain loads its finest blocks around a viewer.
             // The terrain never loads further than its own maximum, and a
             // terrain of several levels has the distance of its finest one.
-            if let Ok(terrain) = parent.clone().try_cast::<crate::terrain::VoxelTerrain>() {
-                distance = distance.max(
-                    viewer_distance
-                        .min(terrain.bind().max_view_distance_voxels())
-                        .max(0) as f32,
-                );
-            } else if let Ok(terrain) = parent
-                .clone()
-                .try_cast::<crate::lod_terrain::VoxelLodTerrainGD>()
-            {
-                distance = distance.max(terrain.bind().finest_lod_distance_voxels().max(0) as f32);
-            }
+            let reach = if fixed_lod {
+                viewer.view_distance_voxels().min(distance_cap)
+            } else {
+                distance_cap
+            };
+            distance = distance.max(reach.max(0) as f32);
         }
         (viewers, distance)
     }

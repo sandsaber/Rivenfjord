@@ -121,7 +121,8 @@ inside `_ready()` with the following code. Keep the viewer, light and camera.
 | `set_voxel_sdf(x, y, z, value)`, `get_voxel_sdf(x, y, z)` | Write or read a single SDF sample. A successful write schedules remeshing. Check the returned boolean. |
 | `raycast(ox, oy, oz, dx, dy, dz, max_distance)` | Return `[x, y, z, hit]` for valid inputs. Use the voxel tool's raycast for a `VoxelRaycastResult`. |
 | `save_modified_blocks()` | Queue edits and return a [save tracker](streams.md#saving-edits). |
-| `flush_pending_saves()` | Wait for pending saves. Check for `false` before closing the terrain. |
+| `flush_pending_saves()` | Save pending edits while keeping paging active. Returns `false` if the flush fails. |
+| `shutdown_and_flush()` | Stop paging and save pending edits before freeing either terrain type. On `false`, keep the node and retry after fixing the stream. |
 | `get_version()` | Read the core version string. |
 
 Before a brush stroke, call `terrain.get_voxel_tool().is_area_editable(box)`
@@ -265,6 +266,20 @@ same time, and no frame goes over 18 ms. The Rivenfjord demo keeps the
 default.
 
 ## Variable LOD updates
+
+Each terrain owns a paging pool. `VoxelEngine.set_thread_count(n)` sets
+the size **per terrain**. Two terrains at eight workers each use sixteen
+paging workers. The automatic count is cached for the process. Revisit
+the explicit setting if the process moves to a different CPU quota.
+
+`VoxelLodTerrain.cache_generated_blocks` and the `normalmap_*` settings
+round-trip with the scene for compatibility. They currently have no
+runtime effect. For persistent generator output use the stream's
+[`save_generator_output` setting](streams.md#stream-settings).
+
+Region-backed modifier updates check the stream on a worker. Allow later
+terrain ticks to apply the result. Edited blocks, saved blocks and blocks
+whose storage could not be read keep their current values.
 
 ### Choose the streaming system
 

@@ -137,15 +137,15 @@ run_godot_check() {
 	local label="$1"
 	shift
 	# Options of the check come before the command. `--expect-shutdown-failed`
-	# is for the one check whose scene makes a failed shutdown on purpose: the
-	# line is its premise, so it is neither a failure nor optional there.
+	# supplies the expected number of failed shutdowns for the check that
+	# makes them on purpose.
 	# `--require` names a line the log must hold, an extended regular
 	# expression, for what only the log shows.
 	local expect_shutdown_failed=0
 	local -a required=()
 	while [[ $# -gt 0 ]]; do
 		case "$1" in
-			--expect-shutdown-failed) expect_shutdown_failed=1; shift;;
+			--expect-shutdown-failed) expect_shutdown_failed="$2"; shift 2;;
 			--require) required+=("$2"); shift 2;;
 			*) break;;
 		esac
@@ -179,23 +179,20 @@ run_godot_check() {
 	fi
 	# A terrain that fails to shut down leaves its bookkeeping inconsistent;
 	# scenes trigger other errors on purpose, which say what was refused.
-	# The shutdown-failure check makes one on purpose (R9): the line is its
-	# premise, and the scene holds the rest -- the retry of the flush once
-	# the directory takes writes again. A `residency mismatch` stays fatal
-	# there too, so the two are asked separately.
+	# R9 checks that save retries take place only on lifecycle transitions
+	# or an explicit call. A residency mismatch is fatal in every check.
 	if grep -E -q 'residency mismatch' "$log_file"; then
 		echo "smoke check '$label' left a terrain that could not shut down" >&2
 		return 1
 	fi
-	if grep -E -q 'shutdown failed' "$log_file"; then
-		if (( expect_shutdown_failed )); then
-			echo "smoke check '$label' reports the failed shutdown it exists to run" >&2
-		else
-			echo "smoke check '$label' left a terrain that could not shut down" >&2
-			return 1
-		fi
-	elif (( expect_shutdown_failed )); then
-		echo "smoke check '$label' was to make a failed shutdown, and its log reports none" >&2
+	local shutdown_failures
+	shutdown_failures="$(grep -Ec 'shutdown failed' "$log_file" || true)"
+	if (( shutdown_failures != expect_shutdown_failed )); then
+		echo "smoke check '$label' logged $shutdown_failures failed shutdowns, expected $expect_shutdown_failed" >&2
+		return 1
+	fi
+	if grep -E -q 'core rejected the viewer update: terrain shutdown persistence retry is pending' "$log_file"; then
+		echo "smoke check '$label' processed a terrain with a failed shutdown" >&2
 		return 1
 	fi
 	local pattern
@@ -377,15 +374,9 @@ run_godot_check "re-entrancy" \
 	"$GODOT" --headless --path "$SCRIPT_DIR" reentrancy.tscn
 
 echo
-# R9: a node leaves its tree with a failed shutdown. The terrain's stream is
-# a region files stream over a directory the write bit is taken off, and the
-# flush of the exit cannot make its file. `run_godot_check` refuses the
-# `shutdown failed` line of every other check's log; this one check asks for
-# it, for the scene makes the line on purpose, and holds the rest: nothing is
-# written, the core that the failure keeps refuses the update of the node
-# put back, and the flush the directory takes again writes what the failed
-# one held. A read-only mode bit refuses a root process nothing, so under
-# root the check says so and skips instead of passing vacuously.
+# R9: the fixed terrain fails on exit and entry, the LOD terrain fails on
+# exit, entry and another exit. Both recover once their stream is writable.
+# A read-only mode bit refuses a root process nothing, so skip under root.
 if [[ "$(id -u)" -eq 0 ]]; then
 	echo ">> [21/21] shutdown failure: skipped, a read-only mode bit refuses a root process nothing"
 	SKIPPED=$((SKIPPED + 1))
@@ -394,8 +385,7 @@ else
 	chmod 555 "$R9_DIR"
 	echo ">> [21/21] shutdown failure (a terrain leaves its tree with a flush that cannot write)..."
 	export VOXEL_R9_SAVE_DIR="$R9_DIR"
-	run_godot_check "shutdown failure" --expect-shutdown-failed \
-		--require 'core rejected the viewer update: terrain shutdown persistence retry is pending' \
+	run_godot_check "shutdown failure" --expect-shutdown-failed 5 \
 		"$GODOT" --headless --path "$SCRIPT_DIR" shutdown_failure.tscn
 	unset VOXEL_R9_SAVE_DIR
 fi

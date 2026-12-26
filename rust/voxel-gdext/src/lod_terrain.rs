@@ -145,7 +145,9 @@ const DEBUG_LINGER_FRAMES: u8 = 10;
 #[class(base = Node3D, tool, rename = VoxelLodTerrain)]
 pub struct VoxelLodTerrainGD {
     base: Base<Node3D>,
+    terrain_children: crate::terrain::TerrainChildren,
     core: Option<voxel_core::terrain::VoxelTerrainCore>,
+    shutdown_pending: bool,
     full_load: Option<voxel_core::terrain::FullLoadTask>,
     mesh_instances: HashMap<crate::terrain::MeshBlockRenderId, crate::terrain::RenderedMeshBlock>,
     render_state: crate::terrain::RenderState,
@@ -510,8 +512,10 @@ impl VoxelLodTerrainGD {
 impl INode3D for VoxelLodTerrainGD {
     fn init(base: Base<Node3D>) -> Self {
         Self {
+            terrain_children: crate::terrain::TerrainChildren::watch(&base),
             base,
             core: None,
+            shutdown_pending: false,
             full_load: None,
             mesh_instances: HashMap::new(),
             mesh_revision: 0,
@@ -632,6 +636,12 @@ impl INode3D for VoxelLodTerrainGD {
         }
     }
 
+    fn enter_tree(&mut self) {
+        if self.shutdown_pending {
+            self.shutdown_and_flush();
+        }
+    }
+
     fn ready(&mut self) {
         // A scene may load with the physics callback, or none.
         self.apply_process_callback();
@@ -670,7 +680,9 @@ impl INode3D for VoxelLodTerrainGD {
             Err(error) => {
                 // Falling back to an infinite world would generate and save
                 // blocks outside the volume configured by the scene.
-                godot_error!("VoxelLodTerrain.ready: invalid volume ({error:?}). Align both ends of voxel_bounds to the coarsest mesh stride.");
+                godot_error!(
+                    "VoxelLodTerrain.ready: invalid volume ({error:?}). Align both ends of voxel_bounds to the coarsest mesh stride."
+                );
                 return;
             }
         };
@@ -734,7 +746,9 @@ impl INode3D for VoxelLodTerrainGD {
                 return;
             }
             self.full_load_mode_enabled_value = false;
-            godot_error!("VoxelLodTerrain full load needs a memory stream or no stream. Keeping streaming enabled.");
+            godot_error!(
+                "VoxelLodTerrain full load needs a memory stream or no stream. Keeping streaming enabled."
+            );
         }
         let selected_stream =
             explicit_stream.unwrap_or_else(|| Arc::new(voxel_core::streams::MemoryStream::new()));
@@ -769,30 +783,10 @@ impl INode3D for VoxelLodTerrainGD {
     }
 
     fn exit_tree(&mut self) {
-        self.scene_generation = self.scene_generation.wrapping_add(1);
-        // An unpublished snapshot has never accepted edits.
-        self.full_load = None;
         self.deferred_collision_updates.clear();
         self.debug_mesh_update_items.clear();
         self.debug_edit_items.clear();
-        match crate::terrain::shutdown_core_retaining_on_error(&mut self.core, |core| {
-            core.shutdown_and_flush()
-        }) {
-            Ok(_) => {
-                // Godot calls `_ready` only once by default; a torn-down node
-                // needs a new core if it is later re-added.
-                self.base_mut().request_ready();
-            }
-            Err(error) => {
-                godot_error!("VoxelLodTerrain shutdown failed: {error}");
-                if let Some(core) = self.core.as_ref() {
-                    crate::terrain::log_save_failures(
-                        "VoxelLodTerrain shutdown retained save",
-                        core,
-                    );
-                }
-            }
-        }
+        self.shutdown_and_flush();
         if self.lod_fade_duration_value > 0.0 {
             self.lod_fades.clear(&mut self.mesh_instances);
         }
@@ -858,6 +852,9 @@ impl VoxelLodTerrainGD {
 
     /// One step of streaming on the main thread, by the callback in use.
     fn advance(&mut self, delta: f64) {
+        if self.shutdown_pending {
+            return;
+        }
         // The node is in its tree here, and what this update reports is for
         // that scene. It is published only while the node stayed there.
         let generation = self.scene_generation;
@@ -870,24 +867,32 @@ impl VoxelLodTerrainGD {
             );
         }
         let view_cap = self.view_distance_value;
-        let children = self.base().get_children();
-        let viewers = crate::terrain::collect_child_viewers(
-            children.iter_shared(),
+        let legacy = self.streaming_system_value == Self::STREAMING_SYSTEM_LEGACY_OCTREE as i32;
+        let mut nodes = self.viewer_nodes();
+        if legacy && nodes.len() > 1 {
+            nodes.sort_by_cached_key(|node| node.get_index());
+        }
+        let mut viewers = crate::terrain::collect_child_viewers(
+            nodes,
             self.base().get_global_transform(),
             "VoxelLodTerrain",
             |viewer_distance| paging_view_distance(viewer_distance, view_cap),
             self.generate_collision,
         );
 
+        // The core normalizes by stable ID. Legacy octrees instead follow
+        // the last eligible child, which may have been moved or reparented.
+        if legacy && viewers.len() > 1 {
+            viewers.drain(..viewers.len() - 1);
+        }
+
         let (events, data_block_size) = {
             let Some(core) = self.core.as_mut() else {
                 return;
             };
-            crate::terrain::update_child_instance_saves(
+            self.terrain_children.capture_instance_edits(
                 core,
-                children,
                 crate::terrain::surface_is_smooth(self.mesher_resource.as_ref()),
-                false,
             );
             core.set_timings_enabled(timed);
             let report = match core.try_process_timed(&viewers) {
@@ -1289,17 +1294,59 @@ impl VoxelLodTerrainGD {
             .is_some_and(|outcome| outcome.succeeded)
     }
 
+    /// The first ambiguous save or checkpoint, or an empty dictionary.
+    #[func]
+    fn get_indeterminate_persistence(&self) -> VarDictionary {
+        crate::terrain::persistence_info(
+            self.core.as_ref(),
+            self.base().instance_id(),
+            self.scene_generation,
+        )
+    }
+
+    /// Resolve only after verifying the store. A stale ticket is rejected.
+    #[func]
+    fn resolve_indeterminate_persistence(&mut self, ticket: GString, decision: GString) -> bool {
+        let owner = self.base().instance_id();
+        crate::terrain::resolve_persistence(
+            self.core.as_mut(),
+            owner,
+            self.scene_generation,
+            ticket,
+            decision,
+        )
+    }
+
+    /// Stops paging and saves dirty blocks before removal. On failure the
+    /// journal remains available to retry this call after fixing the stream.
+    #[func]
+    fn shutdown_and_flush(&mut self) -> bool {
+        self.scene_generation = self.scene_generation.wrapping_add(1);
+        // An unpublished snapshot has never accepted edits.
+        self.full_load = None;
+        let children = self.base().get_children();
+        let smooth = self.surface_is_smooth();
+        let succeeded = crate::terrain::shutdown_terrain_core(
+            &mut self.core,
+            "VoxelLodTerrain",
+            children,
+            smooth,
+        );
+        self.shutdown_pending = !succeeded;
+        if succeeded {
+            // This includes a successful manual retry while out of tree.
+            self.base_mut().request_ready();
+        }
+        succeeded
+    }
+
     /// The flush, with how many blocks it had to save. `None` when the
     /// terrain is not ready, so that it has nothing to save.
     fn flush_saves_counted(&mut self) -> Option<crate::terrain::SaveFlushOutcome> {
         let children = self.base().get_children();
         let smooth = self.surface_is_smooth();
-        let instances = crate::terrain::update_child_instance_saves(
-            self.core.as_mut()?,
-            children,
-            smooth,
-            true,
-        );
+        let instances =
+            crate::terrain::update_child_instance_saves(self.core.as_mut()?, children, smooth);
         let data_block_size = self
             .core
             .as_ref()
@@ -2197,7 +2244,9 @@ impl VoxelLodTerrainGD {
     fn set_full_load_mode_enabled(&mut self, enabled: bool) {
         if self.core.is_some() || self.full_load.is_some() {
             if enabled != self.full_load_mode_enabled_value {
-                godot_error!("VoxelLodTerrain.full_load_mode_enabled must be set before entering the scene tree");
+                godot_error!(
+                    "VoxelLodTerrain.full_load_mode_enabled must be set before entering the scene tree"
+                );
             }
             return;
         }
@@ -3043,6 +3092,10 @@ impl VoxelLodTerrainGD {
     /// viewer.
     pub(crate) fn finest_lod_distance_voxels(&self) -> i32 {
         lod_distance_to_voxels(self.lod_distance_value)
+    }
+
+    pub(crate) fn viewer_nodes(&self) -> Vec<Gd<crate::terrain::VoxelViewer>> {
+        self.terrain_children.viewers()
     }
 
     /// Whether the surface of this terrain is made of distances rather than

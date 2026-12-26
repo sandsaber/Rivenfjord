@@ -173,6 +173,85 @@ fn variable_lod_flush_checkpoint_under_worker_overlap() {
     assert_eq!(loaded.get_voxel(1, 1, 1, channel), 61);
 }
 
+#[test]
+fn tracked_save_survives_shutdown_with_one_mesh_per_update_and_reentry() {
+    use std::sync::mpsc;
+    use std::time::Duration;
+    const TIMEOUT: Duration = Duration::from_secs(30);
+    use voxel_core::streams::{StreamResult, VoxelSaveQuery};
+
+    struct PausedSave {
+        memory: MemoryStream,
+        writing: mpsc::Sender<()>,
+        proceed: Mutex<mpsc::Receiver<()>>,
+        first: std::sync::atomic::AtomicBool,
+    }
+    impl VoxelStream for PausedSave {
+        fn load_voxel_block(&self, query: VoxelLoadQuery<'_>) -> StreamResult<LoadResult> {
+            self.memory.load_voxel_block(query)
+        }
+        fn save_voxel_block(&self, query: VoxelSaveQuery<'_>) -> StreamResult<()> {
+            if self.first.swap(false, Ordering::SeqCst) {
+                self.writing.send(()).unwrap();
+                self.proceed.lock().unwrap().recv_timeout(TIMEOUT).unwrap();
+            }
+            self.memory.save_voxel_block(query)
+        }
+    }
+
+    let (writing, started) = mpsc::channel();
+    let (release, proceed) = mpsc::channel();
+    let stream = Arc::new(PausedSave {
+        memory: MemoryStream::new(),
+        writing,
+        proceed: Mutex::new(proceed),
+        first: true.into(),
+    });
+    let viewers = [viewer(1, Vector3i::zero())];
+    let mut terrain = make_variable_terrain(stream.clone());
+    terrain.set_mesh_upload_budget(1);
+    let channel = ChannelId::Type.index();
+    pump_until_resident(&mut terrain, &viewers);
+    for _ in 0..5 {
+        terrain.wait_for_pending_tasks();
+        terrain.try_process(&viewers).unwrap();
+    }
+    assert!(terrain
+        .try_edit_voxel(73, Vector3i::splat(1), channel)
+        .unwrap()
+        .is_some());
+    let tracker = terrain.queue_modified_blocks().unwrap();
+    started.recv_timeout(TIMEOUT).unwrap();
+    let pending = tracker.remaining();
+    let view = terrain.data();
+    thread::scope(|scope| {
+        scope.spawn(|| {
+            release.send(()).unwrap();
+            for _ in 0..128 {
+                let _ = view.block_snapshot(Vector3i::zero(), 0);
+                thread::yield_now();
+            }
+        });
+        terrain.shutdown_and_flush().unwrap();
+    });
+    assert!(pending > 0);
+    assert_eq!(tracker.remaining(), 0);
+    assert!(!tracker.aborted());
+    let mut again = make_variable_terrain(stream);
+    again.set_mesh_upload_budget(1);
+    pump_until_resident(&mut again, &viewers);
+    assert_eq!(
+        again
+            .data()
+            .block_snapshot(Vector3i::zero(), 0)
+            .unwrap()
+            .voxels()
+            .get_voxel(1, 1, 1, channel),
+        73
+    );
+    again.shutdown_and_flush().unwrap();
+}
+
 /// A terrain saves its edits into region files a stream writes under block
 /// checksums while another thread loads through the stream and turns the
 /// switch: each file becomes version 4 at its first save under the switch,

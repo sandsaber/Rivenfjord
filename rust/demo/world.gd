@@ -63,6 +63,7 @@ var dirty := false
 var ticket: VoxelSaveCompletionTracker
 var exiting := false
 var pending_exit := false
+var terrain_shutdown_pending := false
 var saving_manual := false
 var last_stats := 0
 var demo_mode := ""
@@ -202,7 +203,7 @@ func _notification(what: int) -> void:
 
 
 func _input(event: InputEvent) -> void:
-	if exiting or pending_exit or not demo_mode.is_empty():
+	if exiting or pending_exit or terrain_shutdown_pending or not demo_mode.is_empty():
 		return
 	if event is InputEventKey and event.pressed and not event.echo:
 		if event.keycode in [KEY_ESCAPE,KEY_F1]:
@@ -271,13 +272,16 @@ func _command(key: String) -> void:
 		hud.refresh_language()
 		last_stats = -250
 	elif key == "discard" and save_failed and not ticket:
-		stop(0)
+		stop(1, true)
 	elif key == "exit":
+		if terrain_shutdown_pending:
+			stop(0)
+			return
 		pending_exit = true
 		action = 0
 		held = 0
 		save_world(true)
-	else:
+	elif not terrain_shutdown_pending:
 		_menu(false)
 		if key.is_valid_int():
 			travel(key.to_int())
@@ -302,6 +306,8 @@ func _queue_fall(point: Vector3) -> void:
 
 
 func _physics_process(delta: float) -> void:
+	if terrain_shutdown_pending:
+		return
 	if not exiting and not ticket and not _falls.is_empty() and Engine.get_physics_frames() % 3 == 0:
 		var origin: Vector3i = _falls.pop_front()
 		if tool.settle_sdf_step(origin, FALL_BOX) > 0:
@@ -528,7 +534,7 @@ func _district_error(reason: String) -> void:
 
 
 func save_world(manual: bool) -> void:
-	if exiting:
+	if exiting or terrain_shutdown_pending:
 		return
 	if ticket or not _falls.is_empty() or fortress.is_busy():
 		_save_waiting = true
@@ -588,17 +594,38 @@ func poll_save() -> void:
 		hud.notify("World saved")
 
 
-func stop(code: int) -> void:
+func _shutdown_failed(message: String) -> void:
+	push_error(message)
+	exiting = false
+	pending_exit = false
+	dirty = true
+	last_edit = Time.get_ticks_msec()
+	save_failed = true
+	hud.save_failed = true
+	hud.busy = false
+	_menu(true)
+	hud.notify(message, 6.0)
+
+
+func stop(code: int, discard := false) -> void:
 	print("Shutdown requested ",code)
 	if exiting:
 		return
 	exiting = true
-	# The final checkpoint is sealed. Do not start new contact jobs during
-	# the audio and terrain shutdown delay.
+	if not discard:
+		if not terrain_shutdown_pending and not terrain.flush_pending_saves():
+			_shutdown_failed("Could not save terrain. Check free disk space.")
+			return
+		if archive.write_pending() and archive.finish_commit(true) < 0:
+			_shutdown_failed("Pending save failed at shutdown")
+			return
+	# Freeze contact jobs before stopping the terrain and audio.
 	fortress.process_mode = Node.PROCESS_MODE_DISABLED
-	if archive.write_pending() and archive.finish_commit(true) < 0:
-		push_error("Pending save failed at shutdown")
-		code = 1
+	if not discard:
+		terrain_shutdown_pending = not terrain.shutdown_and_flush()
+		if terrain_shutdown_pending:
+			_shutdown_failed("Could not shut down terrain. Check free disk space and try exiting again.")
+			return
 	var audio_deadline := Time.get_ticks_msec() + 400
 	audio.set_muted(true)
 	audio.queue_free()
@@ -617,10 +644,10 @@ func stop(code: int) -> void:
 
 
 func _process(delta: float) -> void:
-	if exiting:
+	if exiting or terrain_shutdown_pending:
 		return
 	poll_save()
-	if exiting:
+	if exiting or terrain_shutdown_pending:
 		return
 	if playing and demo_mode.is_empty() and not hud.menu and not pending_exit and explorer.flying:
 		explorer.move_flight(minf(delta,.05))

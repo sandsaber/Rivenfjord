@@ -4238,6 +4238,29 @@ mod tests {
     }
 
     #[test]
+    fn same_size_neighbor_must_not_erase_the_only_undo_for_a_lost_slot() {
+        use compressed_data::Compression;
+        let mut base = open_new_memory(flip_format(), true);
+        save_into(&mut base, 0, &block_of(10, 0), Compression::None);
+        save_into(&mut base, 1, &block_of(11, 0), Compression::None);
+        // Interrupt between changing the payload and its checksum. A bit
+        // flip then makes the first slot appear vacant. The old payload is
+        // in the tail a second in-place overwrite would have to truncate.
+        let mut bytes = stopped_save(&base, 0, &block_of(34, 0), Compression::None, 6);
+        bytes[base.slot_offset(0) as usize] ^= 1;
+        let mut region = reopen(&bytes);
+        let neighbor = region.block_position_from_index(1);
+        assert_eq!(
+            region.save_block(neighbor, &block_of(12, 0), Compression::None),
+            Err(lost_entry(Vector3i::zero()))
+        );
+        assert_eq!(region.file.as_ref().unwrap().data(), bytes);
+        let mut reopened = reopen(region.file.as_ref().unwrap().data());
+        assert_eq!(read(&mut reopened, 0), Err(lost_entry(Vector3i::zero())));
+        assert_eq!(value(&mut reopened, 1), Some(11));
+    }
+
+    #[test]
     fn unrelated_saves_preserve_a_lost_entry_until_it_is_repaired() {
         use compressed_data::Compression;
 

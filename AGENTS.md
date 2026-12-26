@@ -175,14 +175,12 @@ builds with the feature and runs all twenty-one. A check fails on the failures
 the scene reports, and on what only its log shows: a Rust panic, a GDScript
 error (it aborts the function it is in, so the assertions after it never
 run), a terrain that could not shut down, or instances left behind at exit.
-The shutdown-failure check alone asks for the `shutdown failed` line of the
-log, which its scene makes on purpose, and for the line of the update a
-terrain refuses after it; every other check fails on the first. A terrain
-leaves its tree while its stream cannot write, and the scene holds the
-recovery (the release gate's R9). Under root the driver says so and skips
-the check, for a read-only mode bit refuses a root process nothing, and
-ends by naming the checks it skipped. An interrupt at the terminal stops
-the check that runs.
+The shutdown-failure check expects a fixed number of `shutdown failed`
+diagnostics from its deliberate failures (the release gate's R9). Every
+check rejects an attempted viewer update while shutdown is pending. The
+driver skips R9 under root because root can write to its read-only test
+directory, and ends by naming the checks it skipped. An interrupt at the
+terminal stops the check that runs.
 
 It runs `api_test.gd` (class registration, the `#[func]` surface, and that
 every declared property is shown in the inspector or saved, with its hint),
@@ -237,12 +235,11 @@ the four lifecycle signals of a terrain, and a script's `_on_data_block_entered`
 and `_on_area_edited`, read the terrain and set a property of it while the terrain
 is updating, and a handler of `mesh_block_entered` that takes the terrain out
 of its tree, for good or to put it back at once, after which no mesh event
-that waited reaches the node), and `shutdown_failure.tscn` (a terrain with a
-region files stream over a directory the driver has made read-only leaves its
-tree with an edit the flush of the exit cannot write: the failure is
-reported, nothing is written, and with the directory writable again the
-flush the next exit makes writes the edit into the region file, which the
-scene reads back). A permanent check is a
+that waited reaches the node), and `shutdown_failure.tscn` (fixed and
+variable LOD terrains retain edits when exit and re-entry both fail to
+write to a read-only stream. Paging stays paused. After the stream is
+writable, an explicit fixed-LOD shutdown and variable-LOD re-entry each
+persist those edits. Both nodes page the saved edit back in). A permanent check is a
 `.tscn` with its `.gd` in the smoke project, listed in `run_smoke_test.sh`; a
 throwaway probe lives outside the repository.
 Requires `godot` (4.7+) on `PATH`.

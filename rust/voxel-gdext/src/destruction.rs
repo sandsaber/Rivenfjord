@@ -157,15 +157,17 @@ fn submit<T: Send + 'static>(
     bytes: usize,
     job: impl FnOnce() -> T + Send + 'static,
 ) -> Result<Receiver<T>, &'static str> {
+    with_workers(|pool| pool.submit_sized(bytes, job))
+}
+
+fn with_workers<T>(f: impl FnOnce(&Workers) -> Result<T, &'static str>) -> Result<T, &'static str> {
     let mut pool = WORKERS.lock().unwrap_or_else(|e| e.into_inner());
     if pool.is_none() {
         *pool = Some(Workers::new(
             voxel_core::engine::thread_count().clamp(1, 4) as usize,
         )?);
     }
-    pool.as_ref()
-        .ok_or("workers unavailable")?
-        .submit_sized(bytes, job)
+    f(pool.as_ref().ok_or("workers unavailable")?)
 }
 
 // The output owns the ticket. A replacement drops it even if a restored
@@ -176,6 +178,26 @@ struct Reduction {
     pending: Option<Receiver<(PendingTiles, i64)>>,
     ready: PendingTiles,
     worker_us: i64,
+}
+
+impl Reduction {
+    fn dispatch(&mut self, pool: &Workers) -> Result<(), &'static str> {
+        let input = std::mem::take(&mut self.batch);
+        match pool.submit_owned(input.bytes(), input, |batch| {
+            let start = Instant::now();
+            let reduced = BACKLOG.track(batch.reduce());
+            (reduced, start.elapsed().as_micros() as i64)
+        }) {
+            Ok(ticket) => {
+                self.pending = Some(ticket);
+                Ok(())
+            }
+            Err((error, input)) => {
+                self.batch = input;
+                Err(error)
+            }
+        }
+    }
 }
 
 struct Output {
@@ -1783,18 +1805,15 @@ impl RivenVolumeGD {
         if job.revision != state.volume.revision() {
             return result;
         }
-        if job.batch.bytes() > 0 {
-            let input = std::mem::take(&mut job.batch);
-            result.set("bytes", input.bytes() as i64);
-            let Ok(ticket) = submit(input.bytes(), move || {
-                let start = Instant::now();
-                let reduced = BACKLOG.track(input.reduce());
-                (reduced, start.elapsed().as_micros() as i64)
-            }) else {
+        if job.batch.bytes() > 0 && job.pending.is_none() && job.ready.is_empty() {
+            let bytes = job.batch.bytes();
+            if with_workers(|pool| job.dispatch(pool)).is_err() {
+                state.reduction = Some(job);
+                result.set("done", false);
                 result.set("failed", true);
                 return result;
-            };
-            job.pending = Some(ticket);
+            }
+            result.set("bytes", bytes as i64);
         }
         if let Some(ticket) = job.pending.take() {
             match ticket.try_recv() {
@@ -1831,7 +1850,7 @@ impl RivenVolumeGD {
             tiles.push(&upload(&tile, false, false).to_variant());
             last_us = upload_start.elapsed().as_micros();
         }
-        if job.ready.is_empty() {
+        if job.ready.is_empty() && job.batch.bytes() == 0 {
             result.set("worker_us", job.worker_us);
         } else {
             result.set("done", false);
@@ -2411,4 +2430,59 @@ fn support_arrays(waves: Vec<Vec<usize>>) -> VarArray {
         out.push(&ids.to_variant());
     }
     out
+}
+
+#[cfg(test)]
+mod reduction_tests {
+    use super::*;
+    use std::collections::BTreeMap;
+    use voxel_core::destruction::{
+        mesh::{Slot, Vertex},
+        publication::PublishedTile,
+    };
+
+    #[test]
+    fn rejected_cut_batch_can_be_dispatched_again_without_rebuilding() {
+        let pool = Workers::new(1).unwrap();
+        let (release, wait) = std::sync::mpsc::channel();
+        let busy = pool
+            .submit_sized(256 * 1024 * 1024, move || wait.recv())
+            .unwrap();
+        let mut job = Reduction {
+            revision: 3,
+            batch: CutBatch::default(),
+            pending: None,
+            ready: PendingTiles::default(),
+            worker_us: 0,
+        };
+        let vertex = Vertex {
+            position: Vector3f::zero(),
+            normal: Vector3f::new(0., 1., 0.),
+            uv: [0.; 2],
+            color: [1.; 4],
+            tangent: [0.; 4],
+        };
+        job.batch.retain(PublishedTile {
+            coordinate: voxel_core::math::Vector3i::zero(),
+            surfaces: BTreeMap::from([(Slot::Interior, vec![vertex; 36])]),
+            secondary_uv: BTreeMap::new(),
+            indices: BTreeMap::new(),
+        });
+        let bytes = job.batch.bytes();
+        assert!(bytes > 0);
+        let refused = job.dispatch(&pool);
+        release.send(()).unwrap();
+        busy.recv().unwrap().unwrap();
+        assert_eq!(refused, Err("destruction queue byte limit exceeded"));
+        assert_eq!(job.batch.bytes(), bytes);
+        assert!(job.pending.is_none());
+        job.dispatch(&pool).unwrap();
+        assert_eq!(job.batch.bytes(), 0);
+        let _ = job
+            .pending
+            .take()
+            .unwrap()
+            .recv_timeout(Duration::from_secs(5))
+            .unwrap();
+    }
 }

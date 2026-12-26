@@ -44,7 +44,7 @@ ones from the root of the repository.
 | 4 | Optimization: the block of meshing | `single/sphere_16` 42.68 µs at the median of twelve pairs, the base 42.45: 0.5 per cent more; the block prints as generation 13.22, assembly 2.55, kernel 26.58 and output 0.32 µs. Measured again after the decision, the base `570dd19f9` and `70a05dada` from clean checkouts: the block 43.33 against 43.40 µs, the means of six pairs, HEAD dearer in three; the kernel alone 27.88–28.10 against 26.87–27.08 in three series, dearer in each of twenty pairs; with the functions of both aligned to 64 bytes 26.91 against 26.89 | ≤ 38.0 µs (−10 per cent) where D1 finds an article of a quarter of the block outside the kernel, to be taken by X4; otherwise the block not dearer than the base and the decomposition printed; the first branch dropped by the owner on 20 December 2026 | **met** by the owner's decision of 20 December 2026: the block is not dearer than its base, on the day of the audit and after the decision, and the decomposition is printed | nothing for the plan; the kernel alone reads 3.7–4.0 per cent dearer at HEAD as the two are built, which is the place of its code in the binary — aligned otherwise the two are equal, and HEAD's kernel alone 4.2 per cent quicker, a lead for the extension under [Not verified](#not-verified); the 42.68 µs is the block of the bench, whose gather generates the padding, and the block a terrain gives a task is `single/sphere_16_halo`, not yet measured on a quiet host |
 | 5 | Optimization: publication on K | with the demo's budget of 8000 µs the arrival calms in 100.2 ms and the teleport in 83.0–83.1, without one in 100.2–100.3 and 83.0–83.1; no frame over 18 or 25 ms either way; the worst update is at most 0.40 ms over the budget at the teleport and 0.85 in the flight, and the costliest operation on K is 1.41–1.86 ms | for the demo's budget: the worst update within the costliest operation of the budget in all three runs, at most one frame over 25 ms a phase in each and none in two of them, and a time to calm at most 1.6 times that without the budget, in both phases, in each run | met | nothing for the plan |
 | 6 | Optimization: the latency of an edit on `VoxelLodTerrain` | with the demo's budget a stroke shows in 2 frames in flight (33.0–33.3 ms) and in 2 at rest (32.8–33.3 ms), 15 strokes each over three runs; none refused, none outrun; the stream waited 0 updates | in flight ≤ 3 frames (50 ms) in all three runs; at rest ≤ 2 frames | met | nothing for the plan |
-| 7 | Weak machines: threads by policy | `set_thread_count(0)` is taken: on K `get_hardware_threads()` gives 1 and the pool 1 thread; on the whole machine 32 and 16 | exactly 1 on K and 16 on 32; `get_hardware_threads()` on K ≤ 2; the demo starts on the automatic count | met | the demo's own start without arguments was read in `world.gd:90`, not run |
+| 7 | Weak machines: threads by policy | `set_thread_count(0)` is taken: on K `get_hardware_threads()` gives 1 and the pool 1 thread; on the whole machine 32 and 16 | exactly 1 on K and 16 on 32; `get_hardware_threads()` on K ≤ 2; the demo starts on the automatic count | met | the demo's own start without arguments was read in [`_ready` in world.gd](../demo/world.gd) at `VoxelEngine.set_thread_count(threads)`, not run |
 | 8 | Weak machines: the `low` profile on K | `auto` picks `low`; `apply(low)` reads back 4 levels, colliders on LOD 0, the viewer at 128 voxels, the viewport at 0.75; the terrain of `low` is 77.4 per cent of `high` in vertices at three poses and so is `medium`'s; the flora 3.8–4.2 and 17.5–19.3 per cent; no frame over 25 ms on `low` or `medium`; `QUALITY PASS 103 checks` | `low` ≤ 50 per cent of `high`, `medium` ≤ 75; frames by the rule of criterion 5 | **not met** for the terrain, by the owner's decision of 18 December 2026: `low` keeps four levels | nothing for the plan; three levels for `low` would end the terrain 131–189 voxels from the viewer where the fog is less than half closed, and go only with a fog by profile, which nobody has asked for |
 | 9 | Server: the core without Godot from end to end | `SERVER OK`; 0 crates named godot in the tree of the core | the line `SERVER OK`; 0 | met | nothing for the plan |
 | 10 | Server: integrity of a region | 238 920 single-bit flips in a file of version 4 and 5 584 in one of version 3: 0 unnoticed, 0 palette changes, in debug and in release | every flip refused or the same blocks and the same palette; 0 unnoticed | met in the states the test takes; **not reached** for the undo record of an interrupted save in two of its states, by the owner's decision of 20 December 2026 | nothing for the plan: a save keeps its commit point and the two states stay as they are; `doc/source/streams.md` has them |
@@ -54,16 +54,13 @@ ones from the root of the repository.
 | 14 | Production: no panic on an input | the expression parser 23 tests in debug and in release; `.vox` 35 and 35; five fuzz targets 60 s each, 1 252 220, 39 669, 6 960, 21 274 338 and 1 913 932 runs, no crash; the ratchet of `unwrap` and `expect` holds | deep and malformed inputs give `Err` in both profiles; a model without models gives `Err`; the ratchet grows in no module | met | nothing for the plan; the window of 300 s of the workflow was not run, under [Not verified](#not-verified) |
 | 15 | Optimization: the memory of resident meshes | the geometry retained: 7 785 728, 10 201 856, 28 626 944 and 28 626 944 bytes resident after the arrival, the teleport, the flight and the step back, 0 retained; released: 0 resident and 6 547 968–6 598 144, 7 184 384–7 199 744, 8 371 200–8 388 608 and 8 335 360–8 380 416 retained; the same time to calm, the same frames | both counts printed and held; released, the resident bytes ≤ 50 per cent of the base and the calm and the frames on K within 10 per cent of it | met | nothing for the plan; the switch stays on by default, by the decision of X10 |
 
-Thirteen of the fifteen are met: ten with nothing remaining for the plan,
-the two of production by the final verification of the third part, which ran
-the whole of `scripts/verify.sh` with the smoke driver and the dumps against
-upstream on `0e5dfbffc` and got rc = 0 and `0 declarations differ`, and the
-block of meshing by the owner's decision of 20 December 2026, the block not
-being dearer than its base. Two of the thirteen keep a part the owner chose
-to leave as it is: the terrain of the `low` profile (8) and the undo record
-of an interrupted save in two of its states (10). No criterion waits for a
-decision; what was open and what was decided is in
-[Decisions of the owner](#decisions-of-the-owner).
+The plan closed thirteen of fifteen criteria, including two waivers.
+Criterion 8 missed its terrain vertex targets. Criterion 10 excludes
+two interrupted-save undo states. The owner accepted both limitations
+and the revised meshing target in [Decisions of the owner](#decisions-of-the-owner).
+The production checks on `0e5dfbffc` ran `scripts/verify.sh` with the
+smoke driver and API dumps and returned exit code 0 with
+`0 declarations differ`.
 
 ## Optimization: the graph, the noise and the block (1–4)
 
@@ -340,7 +337,7 @@ program. That is 1 on K, where the operating system still counts 32
 (`processor_count=32` in the line of the quality check below), and 16 on the
 32 of the machine. `get_hardware_threads()` gives 1 on K, under the 2 of the
 criterion. The demo sets the same zero when it is started without an
-argument (`world.gd:90`); that is read in its code, not run.
+argument ([`_ready` in world.gd](../demo/world.gd) at `VoxelEngine.set_thread_count(threads)`); that is read in its code, not run.
 
 ## The profiles on K (8)
 

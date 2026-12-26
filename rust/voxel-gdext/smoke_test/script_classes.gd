@@ -204,6 +204,9 @@ func stream_surface() -> void:
 	saved.create(16, 16, 16)
 	saved.set_voxel_f(-3.0, 2, 1, 0, SDF)
 	stream.save_voxel_block(saved, Vector3i(2, 0, 0), 0)
+	_ok(stream.kept(Vector3i(2, 0, 0)) == null, "buffered save waits for the script checkpoint")
+	stream.flush()
+	_ok(stream.flushes == 1, "the public flush calls the script once")
 	saved.set_voxel_f(10.0, 2, 1, 0, SDF)
 	_ok(int(stream.load_voxel_block(saved, Vector3i.ZERO, 0)) == VoxelStreamScript.RESULT_BLOCK_NOT_FOUND
 		and absf(saved.get_voxel_f(2, 1, 0, SDF) - 10.0) < 0.01,
@@ -294,6 +297,11 @@ func stream_through_terrains() -> void:
 	var bare_terrain := new_terrain(ClassDB.instantiate("VoxelGeneratorFlat"), bare)
 	var generated: bool = await wait_for_meshes(bare_terrain, 4)
 	_ok(generated, "a VoxelStreamScript without a script lets the terrain generate")
+	_ok(bare_terrain.set_voxel_sdf(20, 12, 20, -1.0), "an edit on a read-only stream is accepted")
+	_ok(not bare_terrain.flush_pending_saves(), "a missing save callback cannot acknowledge an edit")
+	bare.set_script(load("res://script_stream_fixture.gd"))
+	_ok(bare_terrain.flush_pending_saves() and bare.kept(Vector3i(1, 0, 1)) != null,
+		"attaching a writable script recovers the retained edit")
 	await free_and_wait(bare_terrain)
 
 	var terrain := new_terrain(ClassDB.instantiate("VoxelGeneratorFlat"), stream)
@@ -302,6 +310,14 @@ func stream_through_terrains() -> void:
 	await settle(10)
 	var edit := -1.25
 	_ok(bool(terrain.set_voxel_sdf(20, 12, 20, edit)), "an edit is accepted")
+	stream.accept_flush = false
+	_ok(not terrain.flush_pending_saves() and stream.flushes > 0 and stream.kept(Vector3i(1, 0, 1)) == null,
+		"the terrain retains an unconfirmed script checkpoint")
+	stream.accept_flush = true
+	_ok(terrain.flush_pending_saves() and stream.kept(Vector3i(1, 0, 1)) != null,
+		"retry completes a failed script checkpoint")
+	edit = -1.5
+	_ok(bool(terrain.set_voxel_sdf(20, 12, 20, edit)), "a second edit is accepted")
 	var tracker: RefCounted = terrain.save_modified_blocks()
 	var deadline := Time.get_ticks_msec() + WAIT_MSEC
 	while not tracker.is_complete() and Time.get_ticks_msec() < deadline:

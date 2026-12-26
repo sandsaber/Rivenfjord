@@ -464,9 +464,11 @@ impl VoxelStreamScript {
         block_position: Vector3i,
         lod_index: i32,
     ) {
-        if crate::streams::checked_lod(lod_index).is_some() {
+        if let Some(lod) = crate::streams::checked_lod(lod_index) {
             let copy = copied_wrapper(buffer.bind().core_buffer());
-            Self::save_voxel_block(this, copy, block_position, lod_index);
+            if let Err(error) = dispatch_save(&this, copy, block_position, lod) {
+                godot_error!("VoxelStreamScript save failed: {error:?}");
+            }
         }
     }
 
@@ -475,9 +477,14 @@ impl VoxelStreamScript {
         Self::get_used_channels_mask(this)
     }
 
-    /// Does nothing: the script has no cache of the engine's to flush.
-    #[func]
-    fn flush(&self) {}
+    /// Commit pending writes through the optional script callback `_flush() -> bool`.
+    /// Use the terrain's save tracker or `flush_pending_saves()` for a result.
+    #[func(gd_self)]
+    fn flush(this: Gd<Self>) {
+        if let Err(error) = flush_script(this) {
+            godot_error!("VoxelStreamScript.flush: {error}");
+        }
+    }
 
     /// Size of a stream block in voxels: 16³, the engine's default.
     #[func]
@@ -581,12 +588,52 @@ fn save_script_block(
     position: Vector3i,
     lod_index: u8,
 ) -> StreamResult<()> {
-    VoxelStreamScript::save_voxel_block(
-        script.clone(),
-        copied_wrapper(buffer),
-        position,
-        i32::from(lod_index),
-    );
+    dispatch_save(script, copied_wrapper(buffer), position, lod_index)
+}
+
+fn dispatch_save(
+    script: &Gd<VoxelStreamScript>,
+    copy: Gd<VoxelBufferGD>,
+    position: Vector3i,
+    lod_index: u8,
+) -> StreamResult<()> {
+    // The pinned virtual returns void. Its default implementation is a
+    // no-op, which must not acknowledge a dirty block in a terrain journal.
+    let mut object = script.clone().upcast::<Object>();
+    let attached = object.get("script").try_to::<Gd<Script>>().ok();
+    if !implements(&attached, "_save_voxel_block") {
+        return Err(VoxelStreamError::Callback(
+            "script has no _save_voxel_block".into(),
+        ));
+    }
+    object
+        .try_call(
+            "_save_voxel_block",
+            &[
+                copy.to_variant(),
+                position.to_variant(),
+                i32::from(lod_index).to_variant(),
+            ],
+        )
+        .map_err(|error| VoxelStreamError::Callback(error.to_string()))?;
+    Ok(())
+}
+
+fn flush_script(script: Gd<VoxelStreamScript>) -> StreamResult<()> {
+    let mut object = script.upcast::<Object>();
+    // Legacy callbacks commit synchronously. An asynchronous store must
+    // explicitly report completion. A missing return is not confirmation.
+    if !object.has_method("_flush") {
+        return Ok(());
+    }
+    let result = object
+        .try_call("_flush", &[])
+        .map_err(|error| VoxelStreamError::Callback(error.to_string()))?;
+    if !matches!(result.try_to::<bool>(), Ok(true)) {
+        return Err(VoxelStreamError::Callback(
+            "_flush did not confirm the write".into(),
+        ));
+    }
     Ok(())
 }
 
@@ -639,6 +686,14 @@ impl VoxelStream for ScriptStream {
                 ))
             },
         )
+    }
+
+    fn flush(&self) -> StreamResult<()> {
+        self.ticket.with(flush_script, || {
+            Err(VoxelStreamError::Callback(
+                "the script resource of the stream is gone".into(),
+            ))
+        })
     }
 
     fn get_used_channels_mask(&self) -> u8 {

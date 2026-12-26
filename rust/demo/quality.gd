@@ -128,21 +128,21 @@ static func _mobile_high(model: String, adapter: String) -> bool:
 	return model.to_upper() == "SM-S948B" and adapter.to_lower().contains("adreno") and adapter.contains("840")
 
 
-# The live client keeps its conservative fallback on other Android devices.
+# All scenes share desktop classification and the tested Android overrides.
 static func castle_profile(choice: String, android: bool, model: String, adapter: String) -> String:
 	if choice != AUTO:
 		return choice
-	if not android:
-		return "high"
-	return "high" if _mobile_high(model, adapter) else "low"
+	if android:
+		return "high" if _mobile_high(model, adapter) else "low"
+	var facts := machine()
+	return classify(int(facts.threads), float(facts.memory_mb), adapter)
 
 
 ## The profile this machine picks for itself.
 static func automatic() -> String:
-	var facts := machine()
-	if OS.has_feature("android") and _mobile_high(OS.get_model_name(), facts.adapter):
-		return "high"
-	return classify(int(facts.threads), float(facts.memory_mb), String(facts.adapter))
+	var android := OS.has_feature("android")
+	return castle_profile(AUTO, android, OS.get_model_name() if android else "",
+		RenderingServer.get_video_adapter_name())
 
 
 ## What the command line asks for: the last `--profile=` among `args`, or
