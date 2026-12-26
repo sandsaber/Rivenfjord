@@ -1363,6 +1363,186 @@ instrumented run at `:2963` and `:2974`, the judge and the commit that
 follows it at `:2980` and `:2986`, the reading of the physics at
 `:2551`, `:2910` and `:3151`, and the hole at `:3154`.
 
+### The rule of round 4, second half — a supplement written after the base of the ladder and before any arm
+
+**Written after the base of the ladder was taken, and before the first arm
+flew.** The rule of round 4 — [the section above](#the-rule-of-round-4-written-before-measuring)
+— was written down before the first measurement of the round, and **it does
+not change**. The base of the ladder has been taken: three runs with the
+instruments, their lines in
+[`research/rd05-new-math/facts/round-4.md`](facts/round-4.md). This
+supplement is written after that base and before the first arm. It is **the
+lead's decision; the owner was not asked**. **After the first arm nothing
+in it changes.**
+
+The scenario handed this supplement to the scribe with the task of writing
+it down, as it handed the rule. That is the scenario's word for all that
+follows — the reading of the tail in frames, the three counts, the
+thresholds, and that the owner was not asked. The nine points stand as the
+lead gave them, their numbers included. Where the scribe's own count gives
+another number, both are written: under *Readings of the rule's words* and
+under *What the scribe checked itself*.
+
+**The rule, as the lead gave it** — in English here, with its numbers as it
+gave them:
+
+1. **Why.** A frame of K lasts **16.4–16.8 ms**, and the tail of a step is
+   the number of busy frames after the last frame of motion. The tails of
+   the base over the steps 1…12 are **4/2/4/6/4/5/5/5/5/5 frames in all
+   three runs**; 50 ms is three frames (**49.4–51.1 ms** in the traces) —
+   that is, the threshold of the rule falls inside the spread of a
+   three-frame tail, and by the letter of the rule the base does not hold
+   already at step 1: its capacity is **n/a**.
+2. **The tail is read in frames**: `round(calm_ms ÷ 16.7)`. A step holds
+   when its flight has no frame longer than **25 ms** and its tail is no
+   longer than **three frames**.
+3. **Three counts of a run**: (a) *the capacity* — the largest step up to
+   which every step holds, that one included, counting from 1; "**holds
+   nowhere**", when already step 1 does not hold; (b) *the summit* — the
+   largest step that holds, whatever the lower ones are; (c) *the sum of
+   the tails* in frames over the steps 1, 2, 2.5, 3, 4, 5 — those at which
+   the base has no frame longer than 25 ms. The samples a frame at a step
+   are **4096 × the loaded blocks ÷ 300**, as in the rule.
+4. **One session.** All the arms of one comparison fly in one session on K,
+   three runs each; the base flies before the arms (**A**) and after them
+   (**A′**). The session holds when the medians of A and of A′ are apart by
+   no more than **a frame in each of the four standing phases** and by no
+   more than **two frames in the count (c)**; otherwise *the session does
+   not hold* is written, and nothing is accepted by its numbers.
+5. **A candidate of the paging or of the publication wins** when the
+   session holds, the *not worse* of the sixth point is met, and at least
+   one of two: (i) *the standing phases* — the medians of the arrival and
+   of the teleport shorter than the base of the session (the medians of the
+   six runs of A and A′) by at least **a frame, in both phases**; (ii) *the
+   ladder* — (a) or (b) above the base of the session, or the median of
+   (c) below the base of the session by at least **two frames**, and every
+   run of the candidate below every run of A and A′.
+6. **Not worse:** none of the four standing phases longer than the base of
+   the session by more than **a frame**; the median of the edits not worse
+   by more than **two frames**; at the steps 1–5 not one frame longer than
+   25 ms beyond what the base of the session has.
+7. **The frames longer than 25 ms at the steps 6–12 are read beside the
+   counters of the quota of the stand** — a `PROBE quota` line gives the
+   growth of `nr_periods`, `nr_throttled` and `throttled_usec` of the
+   cgroup of the process over a step: the frames are put down to the stand
+   when at that step `nr_throttled` grew. **This is a reading, not a
+   decision.** K with a quota period of 10 ms, and with one of 1 ms, flies
+   beside K as a reading of the stand: the capacity by the rule is read on
+   the one K. Whether to change the period of K is the owner's decision;
+   the round writes the numbers and its advice for the owner.
+8. **The arm of the publication budget** (`--budget-msec=12`) **and the arm
+   of the physics thread** (`override.cfg` of the demo:
+   `physics/3d/run_on_separate_thread=true`) **are levers, measured as they
+   are**: by the numbers of this round neither changes a default — the
+   price of the budget with rendering is not measured here, and the
+   separate physics thread made the collapse slower in master's experiment
+   on the A16 (`rust/docs/DESTRUCTION_PLAN.md`). Both are written down with
+   their numbers for the owner.
+9. **A prototype in the core is judged by the same points**, in one session
+   of two libraries that differ in this change alone: base ×3, candidate
+   ×3, base ×3. The rule of the round holds here too: an accepted change
+   passes the smoke run before the push; the whole check at the end of the
+   round.
+
+**Readings of the rule's words, the scribe's.** *The steps 1…12* are the
+ten of the ladder, from the step 1 to the step 12, as the rule's second
+point lists them. *The stand* is K as the scope makes it — one CPU on two
+cores under a quota ([`facts/round-4.md`](facts/round-4.md), `:161-162`,
+`:186-187`). *"Below every run of A and A′"*, the last clause of the fifth
+point, the scribe reads of the count (c) alone: below is the way (c) is
+better in, and (a) and (b) the other way. It is a reading; the task does
+not say so. *"Measured as they are"*, in the eighth point, is the rule's
+word for two arms to come: neither had flown when this was written — the
+scenario's word, and what the scribe read under *The tree and the runs*.
+*"The lead"* is the word of the task, as under the rule's fourth point
+([above](#the-rule-of-round-4-written-before-measuring)).
+
+**One cell of thirty.** By the second point's reading the tails of the
+base are these — a `python3 -I` count over the thirty `PROBE sweep` lines
+of [`facts/round-4.md`](facts/round-4.md) (`:259-268`, `:285-294`,
+`:311-320`):
+
+| Step | 1 | 2 | 2.5 | 3 | 4 | 5 | 6 | 8 | 10 | 12 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `calm_ms`, runs 1/2/3 | 66.3/66.7/66.4 | 33.3/33.2/33.3 | 66.8/66.7/66.6 | 100.2/100.2/100.0 | 66.9/66.9/66.9 | 83.5/83.4/83.5 | 82.3/83.4/82.9 | 82.5/83.2/82.4 | 83.1/83.9/67.1 | 83.9/83.1/83.4 |
+| the tail, frames, runs 1/2/3 | 4/4/4 | 2/2/2 | 4/4/4 | 6/6/6 | 4/4/4 | 5/5/5 | 5/5/5 | 5/5/5 | **5/5/4** | 5/5/5 |
+| frames over 25 ms, runs 1/2/3 | 0/0/0 | 0/0/0 | 0/0/0 | 0/0/0 | 0/0/0 | 0/0/0 | 1/0/0 | 3/3/2 | 4/2/4 | 10/10/5 |
+
+The row of the first point, 4/2/4/6/4/5/5/5/5/5, is what the three runs
+give at every step but the step 10, where the third run's `calm_ms` is
+67.1 (`:319`) — **four frames, not five**. So "in all three runs" holds in
+twenty-nine cells of thirty, and the row is the medians of the three runs.
+The base's three counts are the same by either number: (c) reads the six
+steps to 5 alone, and at the step 10 the base does not hold in any run, its
+frames over 25 ms being 4/2/4.
+
+**What the scribe checked itself, reading only**, at 05:10 of 2026-12-26.
+It ran no `cargo`, no Godot and no script of the repository, and none of
+the quick checks.
+
+- **The tree and the runs.** The tree was `94546db` and clean when the
+  scribe began. The file of facts holds six runs and no other — `base`
+  three (`:229-231`) and `instruments` three (`:243-320`) — and two
+  libraries, both built from `2962a644…` (`:223`, `:237`). The base of the
+  ladder is the three with the instruments; the three tagged `base` were
+  flown without the two flags and carry no `PROBE sweep` line. The three
+  traces under `facts/round-4/` are those of the runs with the instruments,
+  of 01:38:24, 01:39:44 and 01:41:05. The demo's library is of 01:37:04, the
+  time of the instruments' entry (`:235`), and under `rust/target/criterion`
+  no file is newer than 20:34:11 of 2026-12-25. **That no arm has flown is
+  the scenario's word**; the scribe found no run of one in these places.
+- **The base of the ladder by the third point.** By the same count: the
+  steps with no frame over 25 ms in all three runs are exactly 1, 2, 2.5,
+  3, 4 and 5 — at 6 the first run has one (`:265`) — and the base's three
+  counts are **(a) holds nowhere, 3 of 3**, the tail at the step 1 being
+  four frames in each run; **(b) the summit 2, 3 of 3**; **(c) 25, 25 and
+  25 frames** — 4 + 2 + 4 + 6 + 4 + 5 — the median 25. By the rule's letter
+  the file says the same of the capacity: `n/a, n/a, n/a; the median n/a`,
+  each run not holding at the step 1 (`:337-340`).
+- **A frame of K, and three.** By a `python3 -I` count over the three
+  traces: in `arrival`, `teleport` and `back` — the phases of which the
+  trace keeps every frame (`rust/demo/tools/stream_probe.gd:405`) — the
+  317 frames with `dt_us` over 2000 last **15.63–17.43 ms**, the median
+  16.66; the **299 sums of three consecutive such frames lie within
+  48.62–51.18 ms**, the median 50.00. **The first point's 16.4–16.8 and
+  49.4–51.1 the scribe did not reproduce**, and which count gave them the
+  task does not say. Either way 50 ms is three frames, and inside their
+  spread. In a step of the ladder the trace keeps one frame in ten, so a
+  step's busy frames cannot be counted in it, and the code counts none:
+  `calm` is `maxi(0, p.busy - maxi(p.start, p.moved)) * .001` — in
+  milliseconds, from the later of the phase's start and the last frame of
+  motion to the last frame with a task standing or a mesh moved (`:497`,
+  `:378-379`, `:360-362`); `over25` counts the intervals over 25000 µs
+  (`:357`); a step is 300 frames (`:124`). The second point's reading is a
+  division of that time.
+- **The `PROBE quota` line is not in the probe.** At `94546db`
+  `rust/demo/tools/stream_probe.gd` (542 lines) has none of the words
+  `quota`, `cpu.stat`, `nr_periods` and `nr_throttled`: the seventh point
+  reads a line the round has yet to build, and how it is to read the
+  cgroup of the process is written nowhere yet. The base command sets
+  `CPUQuota=100%` and names no `CPUQuotaPeriodSec` (`facts/round-4.md:168`),
+  nor does the file anywhere; what period K has by that, the scribe did not
+  look up.
+- **The two levers.** `--budget-msec=N` is the probe's own flag
+  (`rust/demo/tools/stream_probe.gd:196-197`, `:262`), 8 without it
+  (`:156`; every PROBE line of the file of facts says `budget_msec=8`); the
+  arm at 12 is the experiment of
+  [binding-publish-budget-tail](hypotheses/binding-publish-budget-tail.md)
+  (`:158-173`). `rust/demo/override.cfg` is not in the tree: the arm makes
+  it, as [binding-collider-physics-pump-thread](hypotheses/binding-collider-physics-pump-thread.md)
+  has it (`:147-151`). The experiment of the physics thread is in the
+  record as the eighth point cites it — "A separate physics thread failed
+  picking outside physics ticks and made the measured collapse slower.
+  Keep it off" (`rust/docs/DESTRUCTION_PLAN.md:494-496`, under *Deferred
+  mobile investigations*, `:482`) — and with its numbers in
+  `rust/docs/SURFACE.md:107-117`: the route "completed on the phone at
+  29.81 FPS", and "the complete frames took longer". Both passages were
+  brought by `c4cb911`, a commit of master. K's Godot renders nothing
+  (`facts/round-4.md:186-187`): with rendering is not what K measures.
+- **Not read.** The scenario's draft was not opened for this supplement:
+  whether its code holds the fourth to the ninth point as written here,
+  the scribe does not say.
+
 ### Round 2: the parsing corrected, and the rule as it was applied
 
 **The parsing.** What Criterion prints and what round 1 lost of it is under
