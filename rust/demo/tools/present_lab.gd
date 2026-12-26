@@ -22,12 +22,15 @@ func _ready() -> void:
 	_begin.call_deferred()
 
 
-func _save() -> void:
+func _save() -> bool:
 	# Keep the normal save workload isolated from the interactive checkpoint.
+	last_save_attempt = clock
 	if Store.save("user://pace",next_slot,mine)<=0:
 		failed = true
+		return false
 	next_slot = 1-next_slot
 	saved = clock
+	return true
 
 
 func _begin() -> void:
