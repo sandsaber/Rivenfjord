@@ -2984,6 +2984,69 @@ func _run_material_checks() -> void:
 	lod.free()
 
 
+## A script writes a world with the buffers it makes, whose distances have 16
+## bits where a terrain takes 32. The terrain shows it, and saves into it.
+func _run_world_format_checks() -> void:
+	print("=== runtime correctness: a world of another format ===")
+	var sdf := int(VoxelBuffer.CHANNEL_SDF)
+	for kind in ["VoxelTerrain", "VoxelLodTerrain"]:
+		var directory := "user://runtime_correctness_format_%d_%d" % [
+			OS.get_process_id(), Time.get_ticks_usec()]
+		var world := ClassDB.instantiate("VoxelStreamRegionFiles") as Resource
+		world.set("directory", directory)
+		for z in range(-3, 3):
+			for x in range(-3, 3):
+				for y in range(-3, 3):
+					var block := VoxelBuffer.new()
+					block.create(16, 16, 16)
+					block.fill_f(1.0 if y >= 0 else -1.0, sdf)
+					world.save_voxel_block(block, Vector3i(x, y, z), 0)
+		world.flush()
+		world = null
+		var terrain := _new_terrain_of(kind, directory)
+		add_child(terrain)
+		var mesh := await _wait_for_mesh(terrain)
+		_ok(mesh != null, "%s: a world of 16-bit distances has its ground" % kind)
+		var tool: Object = terrain.get_voxel_tool()
+		tool.set("channel", sdf)
+		for i in 120:
+			if tool.is_area_editable(AABB(Vector3(1, 5, 1), Vector3.ONE)):
+				break
+			await get_tree().process_frame
+		tool.set_voxel_f(Vector3i(1, 5, 1), -0.5)
+		_ok(terrain.flush_pending_saves(), "%s: and takes the edits" % kind)
+		await _queue_free_and_wait(terrain)
+		world = ClassDB.instantiate("VoxelStreamRegionFiles") as Resource
+		world.set("directory", directory)
+		var loaded := VoxelBuffer.new()
+		loaded.create(16, 16, 16)
+		_ok(world.load_voxel_block(loaded, Vector3i.ZERO, 0) == 2
+			and absf(loaded.get_voxel_f(1, 5, 1, sdf) + 0.5) < 0.02,
+			"%s: which are in the world afterwards" % kind)
+		loaded = null
+		world.convert_files({"block_size_po2": 3})
+		world = null
+		terrain = _new_terrain_of(kind, directory)
+		add_child(terrain)
+		for i in 5:
+			await get_tree().process_frame
+		_ok(not terrain.flush_pending_saves(), "%s: and is refused then" % kind)
+		await _queue_free_and_wait(terrain)
+		_ok(_remove_generated_directory(directory), "%s: the world is removed" % kind)
+
+
+func _new_terrain_of(kind: String, directory: String) -> Node3D:
+	var terrain := ClassDB.instantiate(kind) as Node3D
+	var stream := ClassDB.instantiate("VoxelStreamRegionFiles") as Resource
+	stream.set("directory", directory)
+	terrain.set_stream(stream)
+	terrain.set_mesher(ClassDB.instantiate("VoxelMesherTransvoxel"))
+	var viewer := ClassDB.instantiate("VoxelViewer") as Node3D
+	viewer.set_view_distance(48)
+	terrain.add_child(viewer)
+	return terrain
+
+
 ## The SDF of a buffer as images: one per height, blue under the surface and
 ## orange over it, and a 3D texture with one layer per depth.
 func _run_buffer_image_checks() -> void:
@@ -3083,6 +3146,7 @@ func _run() -> void:
 	_run_buffer_method_checks()
 	_run_buffer_image_checks()
 	await _run_material_checks()
+	await _run_world_format_checks()
 	await _run_save_tracker_checks()
 	await _run_async_save_checks("VoxelTerrain")
 	await _run_async_save_checks("VoxelLodTerrain")

@@ -76,12 +76,12 @@ use crate::tasks::{
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::collections::{HashMap, HashSet, TryReserveError, VecDeque};
-use std::sync::Arc;
 #[cfg(test)]
 use std::sync::{
     atomic::{AtomicBool, AtomicUsize, Ordering},
-    Condvar, Mutex,
+    Condvar,
 };
+use std::sync::{Arc, Mutex, PoisonError};
 
 /// Lightweight viewer identity (mirrors C++ `ViewerID`).
 pub type ViewerId = u32;
@@ -673,6 +673,18 @@ pub enum VariableLodConstructionError {
     Coordinator(CoordinatorError),
     Coverage(CoverageInvariantError),
     UnsupportedLodMesher,
+}
+
+/// Blocks a stream failed to load, or loaded without a part of what they
+/// held. See [`VoxelTerrainCore::take_load_problem`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LoadProblem {
+    /// The first of the blocks.
+    pub position: Vector3i,
+    pub lod_index: u8,
+    pub error: VoxelStreamError,
+    /// How many loads ended so, this one and those tried again included.
+    pub count: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -3475,6 +3487,7 @@ pub struct VoxelTerrainCore {
     event_outbox: VecDeque<VoxelTerrainEvent>,
     /// Boxes of the edits committed since the binding last asked for them.
     edited_area_outbox: Vec<Box3i>,
+    load_problems: Arc<LoadProblems>,
     /// LOD0 surfaces for the next instancer update. Opt in on first drain
     /// so standalone terrains do not accumulate unused notifications.
     edited_surface_blocks: Option<HashSet<Vector3i>>,
@@ -3775,6 +3788,7 @@ impl VoxelTerrainCore {
             variable_use_planner_path: true,
             event_outbox: VecDeque::new(),
             edited_area_outbox: Vec::new(),
+            load_problems: Arc::default(),
             edited_surface_blocks: None,
             refresh_probe: None,
             generated_refresh_queue: VecDeque::new(),
@@ -4382,6 +4396,15 @@ impl VoxelTerrainCore {
         std::mem::take(&mut self.edited_area_outbox)
     }
 
+    /// What the stream failed to load, or loaded in part, since the last call.
+    pub fn take_load_problem(&mut self) -> Option<LoadProblem> {
+        self.load_problems
+            .0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take()
+    }
+
     /// Start tracking edited scatter surfaces, or drain those edited since
     /// the last call. This is separate from the debug and script area boxes,
     /// so saving instances cannot consume their notifications.
@@ -4466,21 +4489,8 @@ impl VoxelTerrainCore {
         }
         // Meshing gathers neighbouring blocks as one format, so a buffer of
         // other channel depths reaches the block converted to the terrain's.
-        let format = self.data.format();
-        let converted;
-        let source: &VoxelBuffer = if (0..crate::storage::voxel_buffer::MAX_CHANNELS)
-            .all(|channel| voxels.channel_depth(channel) == format.depths[channel])
-        {
-            voxels
-        } else {
-            let mut buffer = VoxelBuffer::with_size(block_size);
-            format.configure_buffer(&mut buffer);
-            for channel in 0..crate::storage::voxel_buffer::MAX_CHANNELS {
-                buffer.copy_channel_converting(voxels, channel);
-            }
-            converted = buffer;
-            &converted
-        };
+        let converted = self.data.format().converted(voxels);
+        let source = converted.as_ref().unwrap_or(voxels);
         let origin = block_position << u32::from(block_size_po2);
         let area = Box3i::new(origin, block_size);
         let outcome =
@@ -8251,6 +8261,7 @@ impl VoxelTerrainCore {
                         self.stream.clone(),
                     )
                     .with_priority_viewers(self.priority_viewers.clone())
+                    .with_problems(self.load_problems.clone())
                     .with_request_control(physical_request.tag, physical_request.cancellation),
                 ),
                 TaskLane::Parallel,
@@ -12194,6 +12205,7 @@ impl VoxelTerrainCore {
                                 self.stream.clone(),
                             )
                             .with_priority_viewers(self.priority_viewers.clone())
+                            .with_problems(self.load_problems.clone())
                             .with_resident_world(self.resident_world)
                             .with_request_control(request.tag, request.cancellation),
                         ),
@@ -16221,6 +16233,7 @@ impl VoxelTerrainCore {
                     stream.clone(),
                 )
                 .with_priority_viewers(self.priority_viewers.clone())
+                .with_problems(self.load_problems.clone())
                 .with_resident_world(self.resident_world);
                 if let Some(request) = request_control {
                     task = task.with_request_control(request.tag, request.cancellation);
@@ -18671,6 +18684,29 @@ impl StreamProbe {
     }
 }
 
+/// Loads the stream did not answer in full since the owner last asked: the
+/// first of them, and how many there were. A world of the wrong form fails
+/// for every block, so they are counted and not kept.
+#[derive(Default)]
+struct LoadProblems(Mutex<Option<LoadProblem>>);
+
+impl LoadProblems {
+    fn add(&self, position: Vector3i, lod_index: u8, error: VoxelStreamError) {
+        let mut problem = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        match &mut *problem {
+            Some(problem) => problem.count = problem.count.saturating_add(1),
+            None => {
+                *problem = Some(LoadProblem {
+                    position,
+                    lod_index,
+                    error,
+                    count: 1,
+                });
+            }
+        }
+    }
+}
+
 /// Helper task the core spawns for each block load. Wraps a stream query into
 /// the engine-agnostic `BlockDataOutput` shape used by terrain load handling
 /// can consume it.
@@ -18683,6 +18719,7 @@ struct LoadBlockForTerrainTask {
     priority_dependency: Option<PriorityDependency>,
     request_tag: Option<TaskRequestTag>,
     request_cancellation: Option<Arc<RequestCancellation>>,
+    problems: Option<Arc<LoadProblems>>,
     output: Option<TerrainLoadOutput>,
 }
 
@@ -18703,7 +18740,19 @@ impl LoadBlockForTerrainTask {
             priority_dependency: None,
             request_tag: None,
             request_cancellation: None,
+            problems: None,
             output: None,
+        }
+    }
+
+    fn with_problems(mut self, problems: Arc<LoadProblems>) -> Self {
+        self.problems = Some(problems);
+        self
+    }
+
+    fn report(&self, error: VoxelStreamError) {
+        if let Some(problems) = &self.problems {
+            problems.add(self.position, self.lod_index, error);
         }
     }
 
@@ -18770,8 +18819,31 @@ impl ThreadedTask for LoadBlockForTerrainTask {
         if self.request_is_cancelled() {
             return crate::tasks::TaskRunStatus::Postponed;
         }
+        let block_size = Vector3i::splat(bs);
+        let stream_result = stream_result.and_then(|result| {
+            if result != crate::streams::LoadResult::NotFound && voxels.size() != block_size {
+                return Err(VoxelStreamError::BlockFormatMismatch(format!(
+                    "the stream has a block of {:?} voxels, the terrain has blocks of {bs}",
+                    voxels.size()
+                )));
+            }
+            Ok(result)
+        });
         match stream_result {
-            Ok(crate::streams::LoadResult::Found) => {
+            Ok(
+                found @ (crate::streams::LoadResult::Found
+                | crate::streams::LoadResult::FoundWithoutMetadata),
+            ) => {
+                if found == crate::streams::LoadResult::FoundWithoutMetadata {
+                    self.report(VoxelStreamError::CorruptData(
+                        "the block was loaded without its metadata, which could not be read"
+                            .to_owned(),
+                    ));
+                }
+                // Meshing gathers neighbouring blocks as one format.
+                if let Some(converted) = format.converted(&voxels) {
+                    voxels = converted;
+                }
                 self.output = Some(TerrainLoadOutput::new_optional(
                     BlockDataOutput::loaded(self.position, lod, voxels, false),
                     generation,
@@ -18782,6 +18854,10 @@ impl ThreadedTask for LoadBlockForTerrainTask {
                 // Fall back to the generator if installed.
                 if let Some(gen) = generator {
                     use crate::generators::base::VoxelQueryData;
+                    // The stream may have given the buffer its own form
+                    // before it found that it lacks the block.
+                    voxels.create(block_size);
+                    format.configure_buffer(&mut voxels);
                     let lod_stride = 1i32 << lod;
                     let _generating = crate::tasks::Generating::start();
                     gen.generate_block(VoxelQueryData {
@@ -18826,7 +18902,8 @@ impl ThreadedTask for LoadBlockForTerrainTask {
                     ));
                 }
             }
-            Err(_err) => {
+            Err(error) => {
+                self.report(error);
                 self.output = Some(TerrainLoadOutput::new_optional(
                     BlockDataOutput::loaded_dropped(self.position, lod),
                     generation,

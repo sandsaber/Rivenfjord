@@ -10,7 +10,8 @@ use crate::constants::voxel_constants::{
     DEFAULT_MIN_SUPPORTED_BLOCK_COORDINATE,
 };
 use crate::math::{Box3i, Vector3i};
-use crate::storage::VoxelBuffer;
+use crate::storage::voxel_buffer::MAX_CHANNELS;
+use crate::storage::{ChannelDepth, VoxelBuffer};
 
 /// Outcome of a voxel-block load attempt.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -18,9 +19,20 @@ pub enum LoadResult {
     /// The block was found and copied into the caller's buffer. Corresponds to
     /// `RESULT_BLOCK_FOUND`.
     Found,
+    /// The voxels were found and copied, but the block or its voxels had
+    /// metadata that could not be read. Saving the block drops it for good.
+    FoundWithoutMetadata,
     /// No block is stored at the queried `(position, lod)`. Corresponds to
     /// `RESULT_BLOCK_NOT_FOUND`.
     NotFound,
+}
+
+/// The form of the blocks a stream has stored.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StoredFormat {
+    /// Voxels along each edge of a block.
+    pub block_size: i32,
+    pub depths: [ChannelDepth; MAX_CHANNELS],
 }
 
 /// Persistence capability reported by a stream.
@@ -208,6 +220,12 @@ pub trait VoxelStream: Send + Sync {
         Err(VoxelStreamError::UnsupportedOperation {
             operation: "update_instance_block",
         })
+    }
+
+    /// The form of the blocks the stream has, or `None` when it has none or
+    /// takes blocks of any form.
+    fn stored_format(&self) -> StreamResult<Option<StoredFormat>> {
+        Ok(None)
     }
 
     fn get_used_channels_mask(&self) -> u8 {

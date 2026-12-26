@@ -97,6 +97,10 @@ impl<S: VoxelStream> VoxelStream for SaveLatencyStream<S> {
         self.stream.update_instance_block(position, lod, data)
     }
 
+    fn stored_format(&self) -> StreamResult<Option<crate::streams::StoredFormat>> {
+        self.stream.stored_format()
+    }
+
     fn get_used_channels_mask(&self) -> u8 {
         self.stream.get_used_channels_mask()
     }

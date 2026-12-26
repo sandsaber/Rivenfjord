@@ -188,6 +188,22 @@ impl VoxelFormat {
         Ok(skipped)
     }
 
+    /// A copy of `voxels` in this format, or `None` when it has it already.
+    /// Distances keep their meaning, the other channels their raw value as far
+    /// as the depth holds it.
+    pub fn converted(&self, voxels: &VoxelBuffer) -> Option<VoxelBuffer> {
+        if (0..MAX_CHANNELS).all(|channel| voxels.channel_depth(channel) == self.depths[channel]) {
+            return None;
+        }
+        let mut buffer = VoxelBuffer::with_size(voxels.size());
+        self.configure_buffer(&mut buffer);
+        for channel in 0..MAX_CHANNELS {
+            buffer.copy_channel_converting(voxels, channel);
+        }
+        buffer.clone_metadata_from(voxels);
+        Some(buffer)
+    }
+
     /// Reconfigure `vb` to this format, preserving its size. Matches
     /// `configure_buffer`. Clears the buffer.
     pub fn configure_buffer(&self, vb: &mut VoxelBuffer) {

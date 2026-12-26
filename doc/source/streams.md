@@ -136,7 +136,11 @@ along a viewer's route. Use matching voxel formats when reusing a stream.
 The stream keeps up to 64 recently used region files open. Each file
 covers `1 << region_size_po2` blocks along each axis. A new Rivenfjord world
 uses `lod<N>/`. Existing worlds using `regions/lod<N>/` are detected on
-open. Use a matching block size and channel depths. The nested layout check
+open, and a world whose `meta.vxrm` is missing keeps the layout its region
+files name. A terrain without a `format` takes the channel depths the world
+was saved with. One with a `format` of other depths, or a world of other
+than 16³ blocks, stops the terrain from starting and prints the reason. A
+block the stream cannot load is reported in the log. The nested layout check
 uses Rust-generated fixtures. It does not certify every external C++ world.
 
 ### Recovering a failed block write

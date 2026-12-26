@@ -28,6 +28,7 @@ use voxel_core::math::{Box3i, Vector3i};
 use voxel_core::meshers::{
     MeshBlockKey, MeshBlockLocation, PayloadState, Surface, SurfaceArrays, TransvoxelMesher,
 };
+use voxel_core::storage::voxel_buffer::{channel_id_from_index, MAX_CHANNELS};
 use voxel_core::storage::{ChannelDepth, ChannelId, VoxelData, VoxelFormat};
 use voxel_core::terrain::{
     CoverageFeature, MeshDemand, SaveFlushError, TickTimings, TransitionMask, ViewerId,
@@ -1902,6 +1903,14 @@ impl INode3D for VoxelTerrain {
             );
         }
         let selected_stream = select_terrain_stream(explicit_stream);
+        if let Some(stream) = &selected_stream {
+            if let Err(error) =
+                take_stored_format(&mut data, self.format_resource.is_some(), stream.as_ref())
+            {
+                godot_error!("VoxelTerrain: {error}");
+                return;
+            }
+        }
 
         let mut core = match VoxelTerrainCore::new_fixed_lod(
             data,
@@ -1955,6 +1964,7 @@ impl INode3D for VoxelTerrain {
                 })
                 .collect();
             core.set_timings_enabled(timed);
+            log_load_problem("VoxelTerrain", core);
             let report = match core.try_process_timed(&viewers) {
                 Ok(report) => {
                     let events = report.events;
@@ -4850,6 +4860,69 @@ pub(crate) fn resolve_core_format(resource: Option<&Gd<Resource>>) -> VoxelForma
     let mut format = VoxelFormat::new();
     format.depths[ChannelId::Sdf.index()] = ChannelDepth::Bit32;
     format
+}
+
+/// Fit the data to the world its stream has. A terrain that names no format
+/// takes the channel depths the world was saved with, so that its edits can be
+/// saved there too. A world of another block size, or of other depths than a
+/// format that was named, is refused: nothing of it would load or save.
+pub(crate) fn take_stored_format(
+    data: &mut VoxelData,
+    named: bool,
+    stream: &dyn voxel_core::streams::VoxelStream,
+) -> Result<(), String> {
+    let stored = match stream.stored_format() {
+        Ok(Some(stored)) => stored,
+        Ok(None) => return Ok(()),
+        // Each load meets the error again, and it may pass.
+        Err(error) => {
+            godot_error!("the format of the stream could not be read: {error}");
+            return Ok(());
+        }
+    };
+    let block_size = i64::from(data.block_size());
+    if i64::from(stored.block_size) != block_size {
+        return Err(format!(
+            "the world of the stream has blocks of {}, the terrain has blocks of {block_size}. \
+             Convert the world with VoxelStreamRegionFiles.convert_files",
+            stored.block_size
+        ));
+    }
+    let mut format = data.format();
+    if format.depths == stored.depths {
+        return Ok(());
+    }
+    let supported = (0..MAX_CHANNELS).all(|index| {
+        channel_id_from_index(index)
+            .is_some_and(|channel| VoxelFormat::is_depth_supported(channel, stored.depths[index]))
+    });
+    if !named && supported {
+        format.depths = stored.depths;
+        data.set_format(format);
+        return Ok(());
+    }
+    Err(format!(
+        "the world of the stream was saved with the channel depths {:?}, the terrain has {:?}. \
+         Set a VoxelFormat with the depths of the world",
+        stored.depths,
+        data.format().depths
+    ))
+}
+
+/// Say which blocks the stream failed to load since the last update.
+pub(crate) fn log_load_problem(context: &str, core: &mut VoxelTerrainCore) {
+    if let Some(problem) = core.take_load_problem() {
+        let position = godot_vector3i_from_core(problem.position);
+        let more = match problem.count {
+            1 => String::new(),
+            count => format!(" ({count} loads ended with an error since the last report)"),
+        };
+        godot_error!(
+            "{context}: block {position} of LOD {}: {}{more}",
+            problem.lod_index,
+            problem.error
+        );
+    }
 }
 
 /// Resolve a Godot mesher resource into a voxel-core mesher. Defaults to

@@ -119,7 +119,7 @@ impl LoadBlockDataTask {
             self.position_in_blocks,
             self.lod_index,
         )) {
-            Ok(LoadResult::Found) => {
+            Ok(LoadResult::Found | LoadResult::FoundWithoutMetadata) => {
                 self.output = Some(BlockDataOutput::loaded(
                     self.position_in_blocks,
                     self.lod_index,

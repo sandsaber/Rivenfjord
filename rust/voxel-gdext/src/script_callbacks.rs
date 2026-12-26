@@ -445,7 +445,7 @@ impl VoxelStreamScript {
         };
         let mut wrapper = fresh_wrapper(out_buffer.bind().core_buffer());
         match load_wrapper(&this, &wrapper, block_position, lod_index) {
-            Ok(LoadResult::Found) => {
+            Ok(LoadResult::Found | LoadResult::FoundWithoutMetadata) => {
                 *out_buffer.bind_mut().core_buffer_mut() = take_buffer(&mut wrapper);
                 RESULT_BLOCK_FOUND
             }

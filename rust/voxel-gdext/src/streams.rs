@@ -212,6 +212,10 @@ fn load_voxel_block_from(
         lod_index,
     )) {
         Ok(LoadResult::Found) => RESULT_BLOCK_FOUND,
+        Ok(LoadResult::FoundWithoutMetadata) => {
+            godot_warn!("{caller}: the metadata of block {block_position} could not be read");
+            RESULT_BLOCK_FOUND
+        }
         Ok(LoadResult::NotFound) => RESULT_BLOCK_NOT_FOUND,
         Err(error) => {
             godot_error!("{caller}: {error}");

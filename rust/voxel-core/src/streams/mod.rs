@@ -57,6 +57,6 @@ pub use save_latency::SaveLatencyStream;
 pub use stream_cache::BlockCache;
 pub use stream_memory::MemoryStream;
 pub use voxel_stream::{
-    FullLoadBlock, LoadResult, SaveMode, StreamResult, VoxelLoadQuery, VoxelSaveQuery, VoxelStream,
-    VoxelStreamError,
+    FullLoadBlock, LoadResult, SaveMode, StoredFormat, StreamResult, VoxelLoadQuery,
+    VoxelSaveQuery, VoxelStream, VoxelStreamError,
 };

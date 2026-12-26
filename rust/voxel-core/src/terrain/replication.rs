@@ -590,6 +590,10 @@ impl VoxelStream for RemoteBlockStream {
         self.inner.update_instance_block(position, lod, data)
     }
 
+    fn stored_format(&self) -> StreamResult<Option<crate::streams::StoredFormat>> {
+        self.inner.stored_format()
+    }
+
     fn get_used_channels_mask(&self) -> u8 {
         self.inner.get_used_channels_mask()
     }

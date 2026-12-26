@@ -760,6 +760,15 @@ impl INode3D for VoxelLodTerrainGD {
         let selected_stream =
             explicit_stream.unwrap_or_else(|| Arc::new(voxel_core::streams::MemoryStream::new()));
 
+        if let Err(error) = crate::terrain::take_stored_format(
+            &mut data,
+            self.format_resource.is_some(),
+            selected_stream.as_ref(),
+        ) {
+            godot_error!("VoxelLodTerrain: {error}");
+            return;
+        }
+
         match voxel_core::terrain::VoxelTerrainCore::new_variable_lod(
             data,
             selected_stream,
@@ -902,6 +911,7 @@ impl VoxelLodTerrainGD {
                 crate::terrain::surface_is_smooth(self.mesher_resource.as_ref()),
             );
             core.set_timings_enabled(timed);
+            crate::terrain::log_load_problem("VoxelLodTerrain", core);
             let report = match core.try_process_timed(&viewers) {
                 Ok(report) => report,
                 Err(error) => {

@@ -16982,3 +16982,82 @@ fn deferred_edit_applies_disjoint_shares_over_updates() {
         .is_modified());
     assert!(!core.take_edited_areas().is_empty());
 }
+
+/// A stream is not bound to the form of the terrain: a script saves the
+/// buffers it makes, of 16-bit distances unless it says otherwise.
+#[test]
+fn a_loaded_block_takes_the_form_of_the_terrain() {
+    struct Shaped {
+        size: i32,
+        found: bool,
+    }
+    impl VoxelStream for Shaped {
+        fn load_voxel_block(
+            &self,
+            query: crate::streams::VoxelLoadQuery<'_>,
+        ) -> StreamResult<crate::streams::LoadResult> {
+            let sdf = ChannelId::Sdf.index();
+            let mut stored = VoxelBuffer::with_size(Vector3i::splat(self.size));
+            stored.set_channel_depth(sdf, crate::storage::ChannelDepth::Bit16);
+            stored.clear_channel_f(sdf, -0.5);
+            *query.voxel_buffer = stored;
+            Ok(if self.found {
+                crate::streams::LoadResult::Found
+            } else {
+                crate::streams::LoadResult::NotFound
+            })
+        }
+    }
+    let sdf = ChannelId::Sdf.index();
+    let mut data = VoxelData::new();
+    let mut format = crate::storage::VoxelFormat::new();
+    format.depths[sdf] = crate::storage::ChannelDepth::Bit32;
+    data.set_format(format);
+    data.set_generator(Some(Arc::new(Flat::default())));
+    let data = Arc::new(SharedVoxelData::new(data));
+    let run = |size, found| {
+        let problems = Arc::new(LoadProblems::default());
+        let mut task = LoadBlockForTerrainTask::new(
+            Vector3i::new(1, 2, 3),
+            0,
+            1,
+            data.clone(),
+            Arc::new(Shaped { size, found }),
+        )
+        .with_problems(problems.clone());
+        let _ = task.run(ThreadedTaskContext::new(0, TaskPriority::max()));
+        let problem = problems.0.lock().unwrap().take();
+        (task.output.unwrap().block_data, problem)
+    };
+
+    let (block, problem) = run(16, true);
+    let voxels = block.voxels.unwrap();
+    assert_eq!(
+        voxels.channel_depth(sdf),
+        crate::storage::ChannelDepth::Bit32
+    );
+    // A step of a 16-bit distance is 0.015.
+    assert!((voxels.get_voxel_f(4, 5, 6, sdf) + 0.5).abs() < 0.02);
+    assert_eq!(problem, None);
+
+    let (block, problem) = run(8, false);
+    let voxels = block.voxels.unwrap();
+    assert_eq!(voxels.size(), Vector3i::splat(16));
+    assert_eq!(
+        voxels.channel_depth(sdf),
+        crate::storage::ChannelDepth::Bit32
+    );
+    assert_eq!(problem, None);
+
+    let (block, problem) = run(8, true);
+    assert!(block.dropped && block.voxels.is_none());
+    let problem = problem.unwrap();
+    assert_eq!(
+        (problem.position, problem.count),
+        (Vector3i::new(1, 2, 3), 1)
+    );
+    assert!(matches!(
+        problem.error,
+        VoxelStreamError::BlockFormatMismatch(_)
+    ));
+}

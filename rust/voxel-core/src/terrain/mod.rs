@@ -36,7 +36,7 @@ pub use variable_lod_coverage::{
 };
 pub use voxel_terrain_core::{
     AreaEditOutcome, DataRefField, DebugEditedBlock, DebugMeshBlock, FullLoadTask,
-    IndeterminateIoResolution, JournalPersistenceState, MeshBlockEntry,
+    IndeterminateIoResolution, JournalPersistenceState, LoadProblem, MeshBlockEntry,
     MeshLifecycleEventDescriptor, MeshLifecycleEventKind, MeshOutputApplyError, MeshRefField,
     PairedViewer, PersistenceOperation, PreparedPublicationConflict, SaveFlushError, SaveProgress,
     TerrainDebugSnapshot, TickReport, TickTimings, UnsavedBlockSave, UnsavedBlockSaveDetails,

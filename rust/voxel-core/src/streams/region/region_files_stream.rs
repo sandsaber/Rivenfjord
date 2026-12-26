@@ -5,9 +5,10 @@ use crate::constants::voxel_constants::MAX_LOD;
 use crate::math::Vector3i;
 use crate::storage::voxel_buffer::{ALL_CHANNELS_MASK, MAX_CHANNELS};
 use crate::storage::VoxelBuffer;
+use crate::streams::block_serializer::DeserializeStatus;
 use crate::streams::compressed_data::Compression;
 use crate::streams::{
-    LoadResult, SaveMode, StreamResult, VoxelLoadQuery, VoxelSaveQuery, VoxelStream,
+    LoadResult, SaveMode, StoredFormat, StreamResult, VoxelLoadQuery, VoxelSaveQuery, VoxelStream,
     VoxelStreamError,
 };
 use std::collections::{HashMap, HashSet};
@@ -582,6 +583,8 @@ impl SharedRegionFile {
 struct MetaState {
     loaded: bool,
     saved: bool,
+    /// Read from a region file, for a world whose meta is not there.
+    inferred: bool,
     meta: RegionForestMeta,
 }
 
@@ -663,6 +666,7 @@ impl RegionFilesStream {
             meta: Mutex::new(MetaState {
                 loaded: false,
                 saved: false,
+                inferred: false,
                 meta: RegionForestMeta::from_settings(block_size_po2, region_size, sector_size),
             }),
             save_generator_output: AtomicBool::new(false),
@@ -873,6 +877,14 @@ impl RegionFilesStream {
         {
             return Err(live());
         }
+        if RegionForestMeta::load(&destination).map_or(true, |meta| meta.is_some())
+            || holds_regions(&regions_directory(&destination))?
+        {
+            return Err(VoxelStreamError::Io(format!(
+                "the destination {} already holds a world",
+                destination.display()
+            )));
+        }
         // A process in another application may still be saving the source.
         // Keep its layout and contents stable throughout the copy.
         let _writer =
@@ -969,9 +981,7 @@ impl RegionFilesStream {
                             Some(&payload),
                         )?;
                     } else {
-                        if status
-                            == crate::streams::block_serializer::DeserializeStatus::MetadataLost
-                        {
+                        if status == DeserializeStatus::MetadataLost {
                             return Err(VoxelStreamError::CorruptData(format!(
                                 "cannot resize a block with undecodable metadata in {}",
                                 path.display()
@@ -1157,9 +1167,15 @@ impl RegionFilesStream {
                 Err(VoxelStreamError::Io(message))
             }
             Ok(None) => {
+                if !state.loaded {
+                    if let Some(meta) = meta_of_regions(&self.regions_directory)? {
+                        state.meta = meta;
+                        state.inferred = true;
+                    }
+                }
                 state.loaded = true;
                 state.saved = false;
-                Ok(false)
+                Ok(state.inferred)
             }
             Err(super::forest_meta::ForestMetaError::Invalid(message)) => {
                 Err(VoxelStreamError::CorruptData(format!(
@@ -1206,15 +1222,17 @@ impl RegionFilesStream {
                 ));
             }
             let mut candidate = state.meta.clone();
-            candidate.block_size_po2 = self.block_size_po2;
-            candidate.region_size_po2 = region_size_po2(self.region_size);
-            candidate.sector_size = self.sector_size;
-            candidate.capture_channel_depths(buffer);
+            if !state.inferred {
+                candidate.block_size_po2 = self.block_size_po2;
+                candidate.region_size_po2 = region_size_po2(self.region_size);
+                candidate.sector_size = self.sector_size;
+                candidate.capture_channel_depths(buffer);
+            }
             if !candidate.matches_buffer(buffer) {
                 return Err(VoxelStreamError::BlockFormatMismatch(format!(
-                    "stream block size {} does not match the buffer {:?}",
+                    "a buffer of {:?} does not have the block size {} or the channel depths of the world",
+                    buffer.size(),
                     1 << candidate.block_size_po2,
-                    buffer.size()
                 )));
             }
             candidate
@@ -1335,10 +1353,20 @@ impl VoxelStream for RegionFilesStream {
             if has_meta && file.format() != &meta.to_region_format() {
                 return Err(RegionError::BlockFormatMismatch);
             }
-            file.load_block(local_position, query.voxel_buffer)
+            let (_, status) = file.load_block_payload(
+                local_position,
+                query.voxel_buffer,
+                crate::streams::DecodeLimits::default(),
+            )?;
+            // The payload says how large its block is, whatever the file does.
+            if query.voxel_buffer.size() != Vector3i::splat(1 << file.format().block_size_po2) {
+                return Err(RegionError::BlockFormatMismatch);
+            }
+            Ok(status)
         });
         match result {
-            Ok(()) => Ok(LoadResult::Found),
+            Ok(DeserializeStatus::Complete) => Ok(LoadResult::Found),
+            Ok(DeserializeStatus::MetadataLost) => Ok(LoadResult::FoundWithoutMetadata),
             Err(RegionError::BlockNotFound | RegionError::NotFound(_)) => Ok(LoadResult::NotFound),
             Err(error) => Err(map_region_error(error, &region.path)),
         }
@@ -1346,6 +1374,16 @@ impl VoxelStream for RegionFilesStream {
 
     fn save_voxel_block(&self, query: VoxelSaveQuery<'_>) -> StreamResult<()> {
         self.write_region_block(query, None)
+    }
+
+    fn stored_format(&self) -> StreamResult<Option<StoredFormat>> {
+        Ok(self.ensure_meta_loaded()?.then(|| {
+            let meta = self.current_meta();
+            StoredFormat {
+                block_size: 1 << meta.block_size_po2,
+                depths: meta.channel_depths,
+            }
+        }))
     }
 
     fn get_block_size_po2(&self) -> u8 {
@@ -1549,6 +1587,38 @@ fn regions_directory(root: &Path) -> PathBuf {
     } else {
         root.to_owned()
     }
+}
+
+/// Whether a directory has a region file of any level.
+fn holds_regions(root: &Path) -> Result<bool, VoxelStreamError> {
+    let mut found = false;
+    visit_region_files(root, |_, _, _| {
+        found = true;
+        Ok(())
+    })?;
+    Ok(found)
+}
+
+/// The layout the region files of a world were written in, from the header
+/// of one that can be read. For a world whose meta is not there.
+fn meta_of_regions(root: &Path) -> Result<Option<RegionForestMeta>, VoxelStreamError> {
+    let mut found = None;
+    visit_region_files(root, |path, _, _| {
+        if found.is_none() {
+            if let Ok(file) = RegionFile::open(&path, false) {
+                let format = file.format();
+                let mut meta = RegionForestMeta::from_settings(
+                    format.block_size_po2,
+                    format.region_size.x,
+                    format.sector_size,
+                );
+                meta.channel_depths = format.channel_depths;
+                found = (meta.to_region_format() == *format).then_some(meta);
+            }
+        }
+        Ok(())
+    })?;
+    Ok(found)
 }
 
 fn visit_region_files(
@@ -2104,6 +2174,114 @@ mod tests {
                 Some(&MetadataValue::Int(i as i64))
             );
         }
+    }
+
+    /// The settings of the stream lay out a new world, not one whose
+    /// `meta.vxrm` went missing: the region files know how they are laid out.
+    #[test]
+    fn a_world_without_its_meta_keeps_the_layout_of_its_regions() {
+        let dir = TestDir::new();
+        let path = dir.path();
+        let first = Vector3i::new(9, 0, 0);
+        let stream = RegionFilesStream::with_settings(path.to_owned(), 8, 1024);
+        save(&stream, first, 0, &sample_block(42)).unwrap();
+        drop(stream);
+        std::fs::remove_file(path.join(META_FILE_NAME)).unwrap();
+
+        let stream = RegionFilesStream::with_settings(path.to_owned(), 32, 512);
+        let (found, block) = load(&stream, first, 0).unwrap();
+        assert_eq!(found, LoadResult::Found);
+        assert_eq!(block.get_voxel(1, 2, 3, ChannelId::Type.index()), 42);
+        let mut other_depth = sample_block(43);
+        other_depth.set_channel_depth(ChannelId::Sdf.index(), crate::storage::ChannelDepth::Bit8);
+        assert!(matches!(
+            save(&stream, Vector3i::new(10, 0, 0), 0, &other_depth),
+            Err(VoxelStreamError::BlockFormatMismatch(_))
+        ));
+        save(&stream, Vector3i::new(10, 0, 0), 0, &sample_block(44)).unwrap();
+        let meta = RegionForestMeta::load(path).unwrap().unwrap();
+        assert_eq!((meta.region_size_blocks(), meta.sector_size), (8, 1024));
+        drop(stream);
+        let stream = RegionFilesStream::new(path.to_owned());
+        for (x, value) in [(9, 42), (10, 44)] {
+            let (found, block) = load(&stream, Vector3i::new(x, 0, 0), 0).unwrap();
+            assert_eq!(found, LoadResult::Found);
+            assert_eq!(block.get_voxel(1, 2, 3, ChannelId::Type.index()), value);
+        }
+    }
+
+    #[test]
+    fn a_block_of_another_size_than_its_world_is_refused() {
+        use crate::streams::{block_serializer, compressed_data};
+        let dir = TestDir::new();
+        let stream = RegionFilesStream::new(dir.path().to_owned());
+        let position = Vector3i::new(1, 0, 0);
+        let mut bytes = Vec::new();
+        block_serializer::serialize(&VoxelBuffer::with_size(Vector3i::splat(8)), &mut bytes)
+            .unwrap();
+        let mut payload = Vec::new();
+        compressed_data::compress(&bytes, &mut payload, Compression::None).unwrap();
+        stream
+            .write_region_block(
+                VoxelSaveQuery::new(&sample_block(1), position, 0),
+                Some(&payload),
+            )
+            .unwrap();
+        assert!(matches!(
+            load(&stream, position, 0),
+            Err(VoxelStreamError::BlockFormatMismatch(_))
+        ));
+    }
+
+    #[test]
+    fn a_load_tells_of_metadata_it_could_not_read() {
+        use crate::streams::{block_serializer, compressed_data};
+        let dir = TestDir::new();
+        let stream = RegionFilesStream::new(dir.path().to_owned());
+        let block = sample_block(42);
+        let mut bytes = Vec::new();
+        block_serializer::serialize(&block, &mut bytes).unwrap();
+        let magic = bytes.split_off(bytes.len() - 4);
+        bytes.extend_from_slice(&2u32.to_le_bytes());
+        bytes.extend_from_slice(&[32, 1]);
+        bytes.extend_from_slice(&magic);
+        let mut payload = Vec::new();
+        compressed_data::compress(&bytes, &mut payload, Compression::None).unwrap();
+        stream
+            .write_region_block(
+                VoxelSaveQuery::new(&block, Vector3i::zero(), 0),
+                Some(&payload),
+            )
+            .unwrap();
+        let (found, block) = load(&stream, Vector3i::zero(), 0).unwrap();
+        assert_eq!(found, LoadResult::FoundWithoutMetadata);
+        assert_eq!(block.get_voxel(1, 2, 3, ChannelId::Type.index()), 42);
+    }
+
+    /// A copy writes over the blocks it brings and leaves the others, which
+    /// would make one world of two.
+    #[test]
+    fn a_copy_refuses_a_destination_that_holds_a_world() {
+        let (source, destination) = (TestDir::new(), TestDir::new());
+        for (dir, value) in [(&source, 11), (&destination, 22)] {
+            let stream = RegionFilesStream::new(dir.path().to_owned());
+            save(&stream, Vector3i::zero(), 0, &sample_block(value)).unwrap();
+        }
+        let copy = || {
+            RegionFilesStream::convert_directory(
+                source.path().to_owned(),
+                destination.path().to_owned(),
+                16,
+                512,
+                false,
+            )
+        };
+        assert!(copy().is_err());
+        std::fs::remove_file(destination.path().join(META_FILE_NAME)).unwrap();
+        assert!(copy().is_err(), "region files alone are a world as well");
+        let stream = RegionFilesStream::new(destination.path().to_owned());
+        let (_, block) = load(&stream, Vector3i::zero(), 0).unwrap();
+        assert_eq!(block.get_voxel(1, 2, 3, ChannelId::Type.index()), 22);
     }
 
     #[test]
