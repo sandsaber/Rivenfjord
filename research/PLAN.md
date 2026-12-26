@@ -23,8 +23,10 @@ to run. The order below is a proposal. Public release remains on hold.
 **Proposed G1 · Redistribute load after arbitrary cuts.** Compare an
 intact furnished house, a non-bearing cut and a partially severed bearing.
 Check whether the remaining contact can carry the floor before it loses
-its last connection. Compare full and local solves, repair, reload and
-repeat commands. The [G–N review brief](ENGINE_PLAN.md) lists controls,
+its last connection. [Test the same bearing](ENGINE_PLAN.md#g1--redistribute-load-after-a-cut)
+as a directly sampled solid, after one cut and after 100 cuts. Compare
+full and local solves, repair, reload and repeat commands.
+The [G–N review brief](ENGINE_PLAN.md) lists controls,
 exit checks and open questions. Implementation awaits review.
 
 **Parallel preparation for H.** Account for every Tony element and

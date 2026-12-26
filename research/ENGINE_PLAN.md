@@ -92,6 +92,34 @@ Expect `(0, 0.30, 0.70)`. With the centre removed expect `(0.15, 0, 0.85)`.
 Force and moment balance alone cannot determine three active reactions
 on this line. Vary stiffness separately before moving to a floor in 3D.
 
+**Does the bearing remember how it was cut?** Run this headless control
+before the house test. Leave a narrow, off-centre seat on a rectangular
+post. Make the same notch three ways on the same sampling grid.
+
+1. Sample the signed distance field (SDF) directly from the final solid.
+2. Cut the intact post with one box.
+3. Cut it with 100 overlapping boxes whose union is exactly that box.
+   Repeat in reverse order and with a save and reload after cut 50.
+
+Keep the pitch, origin, material, contact lattice and load position fixed.
+Use voxel contacts for all three paths, including the unedited reference
+([E3](e3-contacts/README.md) can use the original mesh). Disable accumulated
+damage and apply loads only after shaping the post. This isolates field
+history from physical damage during cutting.
+
+Check occupancy and material first. Measure surface displacement against
+the analytic notch, then compare contact area, centroid, normal and support
+reactions. Increase the load in identical steps and record the first failed
+support and the interval containing its failure load. Set geometric and
+force tolerances and the load step in advance. Repeat at half the pitch
+to separate sampling error from differences between edit paths.
+
+Require the same failure order and threshold within tolerance. If results
+diverge, repeat with fresh contact caches and a full solve. If the field
+itself explains the discrepancy, compare [local SDF repair](rd04-models/README.md)
+near the surface with a fresh bake. Check surface drift and time both paths
+before adopting repair. Different SDF values alone do not justify a rebuild.
+
 **Exit check.** The same remaining geometry survives a lighter load
 and fails under a heavier one while still connected. The reference
 and candidate agree within declared tolerances, give the same failure
@@ -106,6 +134,16 @@ These are game models, without structural engineering certification.
 | G4 | Propagate failures through several storeys. Track falling contents, impact damage and secondary collapse. |
 | G5 | Combine baked assemblies with free voxel cuts, split contacts and repairs. Restart the authoritative server during motion. |
 | G6 | Measure across house, bridge, tower and mine. Integrate successful paths in the Rust core, keep reference controls and update the adoption register. |
+
+**G3 · Rotating fragments in Jolt.** Replay the asymmetric loaded room
+from [4.2d](rd04-2d-inertia/README.md) through the [server split](../rust/voxel-jolt/src/fracture.rs).
+Compare the current diagonal approximation with voxel-derived mass,
+centre and full inertia expressed in principal axes. Hold collision shapes
+fixed. Before any kick, each piece should inherit the parent's angular
+velocity and the velocity at its own centre. Check world poses, total mass,
+linear and angular momentum about a common origin, and kinetic energy.
+Repeat a cut after restart and verify that the change of axes preserves
+member identity and the cut location. Measure server tick cost.
 
 ## H · Complete element and interaction coverage
 
@@ -162,11 +200,16 @@ A reference key alone does not establish a working interaction.
   voxels, active bodies, motion groups and submitted geometry. Preserve
   gameplay damage when cosmetic debris is culled. Test a second impact
   after settling, then unload and restore the district.
+  At fixed visual detail, compare the current colliders with simpler
+  boxes, hulls and compounds selected by fragment size and activity.
+  Keep mass properties fixed. Check stacking, narrow openings, wake-up
+  and damage on a second hit. Include shape replacement in the tick cost.
 - **K.** Compare identical builds and traces. Charge the cost of selecting
   algorithms, memory transfers, worker coordination and partial uploads.
   Measure cold and steady runs separately. Keep Oxijolt as the baseline
   for Newton, Bullet and RustyJolt comparisons. Revisit PurrHash extraction
-  after a second consumer and independent benchmarks.
+  after a second consumer and independent benchmarks. Use the
+  [stress cases](#k--stress-cases) below.
 - **L.** Hold changed volume fixed while varying reader count and lag.
   Compare independent updates, a transient shared list and a retained
   journal. Add an independent control with the same batching and tick
@@ -185,6 +228,31 @@ A reference key alone does not establish a working interaction.
   Track surviving anchors, delayed failures, debris ownership, water
   balance, queues, memory, server ticks and client frame tails.
   Restart during the cascade and check a late join. Keep game units.
+
+### K · Stress cases
+
+| Workload | Comparison and failure to catch |
+| --- | --- |
+| Drill a thin wall, sever its last bridge, then repair it | Compare full traversal, path repair and the [tile graph](rd04-2c-room/README.md) on tiny cuts and whole-wall releases. Check islands, anchors and ownership after each edit. Include cache construction and extraction. |
+| Repeatedly open and close a doorway while meshes are in flight | For each edit revision, record the first visible frame and the first physics tick with the correct cart sweep. Count blocked visible openings, passable closed walls and stale replacements. Repeat across a tile seam. |
+| Collapse a loaded building, let debris settle, then strike again | Track bodies created, active and asleep, contacts, queue peaks and time to settle. Check for lost mass, duplicate releases and missed damage under the body budget. |
+
+Use the same seeded edits and build settings for each pair. Record device,
+backend and revision. Separate logical volume, resident bytes, surface cells,
+changed cells per edit and voxels in active bodies. Report sample counts,
+median, p95 and p99 for support, meshing, collider publication, physics and
+frame time. Retain the worst trace and measure edit-to-usable latency.
+
+Two optional trials depend on a measured limitation.
+
+- If large objects exhaust memory, compare the current field with sparse
+  bricks storing distances only near the surface. Preserve interior signs,
+  materials and anchors. Drill into the interior, detach a piece and reload.
+  Count peak memory and the cost of rebuilding the band after each cut.
+- If masonry edges or crystal tips lose detail, compare Dual Contouring
+  with Transvoxel at equal pitch. Measure edge error, degenerate triangles,
+  cracks at tile and LOD boundaries, and rebuild time. Require a working
+  transition scheme before considering a terrain change.
 
 ## Questions for independent reviewers
 
