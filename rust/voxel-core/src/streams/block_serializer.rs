@@ -540,11 +540,9 @@ fn read_metadata_value(
         ))),
         METADATA_TYPE_TEXT => {
             let len = r.try_get_32().ok_or(MetadataDecodeError::UnexpectedEof)? as usize;
-            // A hostile Text length must trip the string budget, not just the
-            // section budget (defaults differ: 4 KiB vs 64 MiB).
-            limits
-                .check_string_bytes(len)
-                .map_err(|_| MetadataDecodeError::Corrupt)?;
+            // Bounded by the section, as bytes are. A budget of its own would
+            // refuse on a load what a save has written, and take the whole
+            // section of the block with it.
             let bytes = r
                 .try_take(len)
                 .map(<[u8]>::to_vec)
@@ -1794,23 +1792,38 @@ mod tests {
             deserialize_with_limits(&bytes, &mut dst, limits),
             Err(Error::Limit(_))
         ));
+    }
 
-        // A text entry longer than the string budget is skipped (content
-        // problem), not fatal.
+    #[test]
+    fn long_text_metadata_survives_a_save_and_a_load() {
+        // The writer takes a text of any length, so the reader has to: what
+        // it refuses it takes the whole section with. The section bounds it.
+        for length in [4096, 4097, 100_000] {
+            let mut src = sample_buffer();
+            let text = MetadataValue::Text("x".repeat(length));
+            src.set_block_metadata(text.clone());
+            src.set_voxel_metadata(Vector3i::zero(), text.clone());
+            src.set_voxel_metadata(Vector3i::new(1, 0, 0), MetadataValue::Int(7));
+            let mut bytes = Vec::new();
+            serialize(&src, &mut bytes).unwrap();
+            let mut dst = VoxelBuffer::new(Allocator::Default);
+            deserialize(&bytes, &mut dst).unwrap();
+            assert_eq!(dst.block_metadata(), &text, "{length}");
+            assert_eq!(dst.voxel_metadata(Vector3i::zero()), Some(&text));
+            assert_eq!(
+                dst.voxel_metadata(Vector3i::new(1, 0, 0)),
+                Some(&MetadataValue::Int(7))
+            );
+        }
+        // A length past the end of the section is still refused.
         let mut src = sample_buffer();
-        src.set_voxel_metadata(Vector3i::zero(), MetadataValue::Text("x".repeat(64)));
+        src.set_block_metadata(MetadataValue::Text("abcd".into()));
         let mut bytes = Vec::new();
         serialize(&src, &mut bytes).unwrap();
-        let limits = crate::streams::DecodeLimits {
-            max_string_bytes: 16,
-            ..crate::streams::DecodeLimits::default()
-        };
+        let at = bytes.windows(4).rposition(|w| w == b"abcd").unwrap();
+        bytes[at - 4..at].copy_from_slice(&u32::MAX.to_le_bytes());
         let mut dst = VoxelBuffer::new(Allocator::Default);
-        assert_eq!(
-            deserialize_with_limits(&bytes, &mut dst, limits),
-            Err(Error::MetadataSkipped)
-        );
-        assert_eq!(dst.size(), src.size());
+        assert_eq!(deserialize(&bytes, &mut dst), Err(Error::MetadataSkipped));
     }
 
     #[test]
