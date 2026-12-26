@@ -2203,6 +2203,242 @@ The line references of this section into the tree's files are those of
 `1bce4e0`, the tree they were read on; they are not renumbered here,
 but for the one passage named.
 
+### A supplement to the rule of the physics strand, written after the first base and before any candidate
+
+**Written after the first base of the strand was taken, and before the first
+candidate flew.** The rule of the strand — [the section above](#the-rule-of-the-physics-strand-written-before-its-first-measurement)
+— was written down before the strand's first measurement, and **it does not
+change: it is neither rewritten nor moved here.** The first base has been
+taken: nine cells by three runs on the stands K1 and K4 — the rule's eight
+and the first cell again, the last to fly — and the laboratory of the step,
+three runs to a stand. The lines are in [`facts/physics-4.md`](facts/physics-4.md)
+(`:482-561`), the traces in [`facts/physics-4/`](facts/physics-4/). This
+supplement is written after that base and before any candidate.
+
+The scenario handed this supplement to the scribe with the task of writing it
+down, as it handed the rule. That is the scenario's word for all that
+follows: what the base showed, the six points with their thresholds, and
+that the threshold of the new endpoint is the lead's decision. Below, a
+number of the base is quoted where the file of facts prints it; where the
+file prints only its factors, the number is the scenario's arithmetic on the
+raw lines, and the scribe reproduced each by its own count, under *What the
+scribe checked itself*. *The lead* is the word of the task, as under the
+rule above.
+
+**What the first base showed**, as the scenario gave it, from the file of
+facts ([`facts/physics-4.md`](facts/physics-4.md)):
+
+- **The session of the first base does not hold** — the file's line, `:537`:
+  `the session does not hold: to_idle_ms: 8907.1 против 7702.2 мс (the first
+  and the last series are the cell K1-p1-t0)`.
+- **The first motion, ms** — the medians of the first and the last series of
+  the cell K1-p1-t0: **369.0 → 367.2**, apart by **0.5 %** (`:538`, `:546`).
+- **The time to rest, ms** — the same series: **8907 → 7702**, apart by
+  **13.5 %**; by runs, the first series 9020 / 7619 / 8907 (`:489-491`),
+  the last 7702 / 7620 / 8098 (`:529-531`).
+- **The CPU of the main thread over a frame of the collapse, ms** — the line
+  `PROBE cpu collapse main=` over the frames of the `PROBE cut frames=` —
+  the medians of the same series: **6.58 → 6.42**, apart by **2.5 %**.
+- **The frames longer than 25 ms** — the medians of the first and the last
+  series: **2 → 2** (`:538`, `:546`).
+- **The cells with the physics thread on**: **12 runs, 12 not passed**
+  (`:539`, `:541`, `:543`, `:545`); the line of the first that did not pass,
+  as the file prints it (`:494`): `PROBE cut first_motion_ms=30015.9
+  to_idle_ms=0.0 frames=1802 over18=11 over25=1 over50=0 worst_ms=29.3
+  bodies=0 pass=0`.
+
+**By cell** — the CPU of the main thread over a frame of the collapse, a
+median; the first motion; the time to rest. The two times are the file's
+(`:538`, `:540`, `:542`, `:544`, `:546`); the CPU over a frame is the
+scenario's quotient, which the file does not print.
+
+| Cell | The main thread's CPU over a frame of the collapse, ms | `first_motion_ms` | `to_idle_ms` |
+| --- | --- | --- | --- |
+| `K1-p1-t0` | 6.6 | 369.0 | 8907 |
+| `K1-p1-t0-end` | 6.4 | 367.2 | 7702 |
+| `K4-p1-t0` | 6.9 | 300.9 | 7538 |
+| `K4-p2-t0` | 6.8 | 186.9 | 8035 |
+| `K4-p4-t0` | 6.7 | 153.5 | 8688 |
+
+**The step of the solver on its own** — the laboratory
+`rust/scripts/bench-debris-physics.gd`, three runs to a stand, its six lines
+by their numbers ([`facts/physics-4.md`](facts/physics-4.md), `:555-561`).
+Every line names `JoltPhysicsDirectSpaceState3D`; *тел* is bodies, *форм*
+shapes, *шагов* steps, and the last column is the line's *всего*.
+
+| Line | Stand — `CPUQuota`, `taskset -c`, Godot's pool | Bodies | Shapes | Steps | Step p50 | Step p95 | Steps over 16.7 ms | In all |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `:556` | K1 — `100%`, `0-1`, 1 | 64 | 1536 | 480 | 386 µs | 785 µs | 0 | 168 ms |
+| `:557` | K1 — the same | 64 | 1536 | 480 | 388 µs | 820 µs | 0 | 172 ms |
+| `:558` | K1 — the same | 64 | 1536 | 480 | 389 µs | 812 µs | 0 | 174 ms |
+| `:559` | K4 — `400%`, `0-3`, 3 | 64 | 1536 | 480 | 310 µs | 435 µs | 0 | 126 ms |
+| `:560` | K4 — the same | 64 | 1536 | 480 | 307 µs | 420 µs | 0 | 122 ms |
+| `:561` | K4 — the same | 64 | 1536 | 480 | 310 µs | 433 µs | 0 | 126 ms |
+
+**The supplement, as a rule** — in English here, with its numbers as the task
+gave them:
+
+1. **What holds the session.** The session holds by `first_motion_ms`,
+   within **10 %**; by the CPU of the main thread over a frame of the
+   collapse, within **10 %**; and by the frames longer than 25 ms, within
+   **two**. A gap in `to_idle_ms` is written down, and it does not stop the
+   session.
+2. **`to_idle_ms` accepts nothing while the session does not come together
+   by it.** By the fifth point of the rule a spread above the threshold is
+   written down, and nothing is accepted by its numbers. So long as the
+   session does not converge by `to_idle_ms`, its numbers accept nothing:
+   the clauses (i) and (iii) of the rule are suspended, and `to_idle_ms` is
+   written down as the outcome of the collapse.
+3. **A candidate wins** when the session holds, the outcome is the same
+   (`pass`), and at least one of two holds: on K1 `first_motion_ms` is
+   below the base by **10 % or more**; on K1 the CPU of the main thread
+   over a frame of the collapse is below the base by **10 % or more**.
+   **"Not worse"**: the other of these two is not worse than the base by
+   more than **10 %**; the frames longer than 25 and 50 ms are not above
+   the base's by more than **two**; the worst frame is not longer than the
+   base's by more than **10 %**. And a coarse bound: a `to_idle_ms` longer
+   than the base's by more than **twice** is not accepted, whatever the
+   other points say.
+4. **The cells with the physics thread on did not pass in the first base —
+   12 of 12.** The physics thread is not a candidate, and its column is not
+   measured, until the cause is found. A repair of the instrument or of the
+   scenario is made by the tool and written down; a cause in the path of
+   destruction itself is written down as a property of the path and goes as
+   a candidate into round 5.
+5. **The threshold of 10 % for the new endpoint is the lead's decision,
+   taken before the first candidate.** The base of the new endpoint is the
+   numbers of the first base.
+6. **The numbers are in [`facts/physics-4.md`](facts/physics-4.md); the
+   traces in [`facts/physics-4/`](facts/physics-4/).**
+
+**Readings of the supplement's words, the scribe's.** *The new endpoint* is
+the CPU of the main thread over a frame of the collapse — `main_per_frame` in
+the scenario's names (the draft, `:5961`): per run the `main` of the
+`PROBE cpu collapse` line over the `frames` of the `PROBE cut` line, the
+median over the runs that passed — the draft's `physMainPerFrameR4`
+(`:6023-6035`). **The file prints the factors and not the quotient**: for
+`K1-p1-t0` `за обвал: main 3660` and `кадров 557`, at the end `main 3090`
+and `485` ([`facts/physics-4.md`](facts/physics-4.md), `:538`, `:546`). So
+the 6.58 and the 6.42 are the medians of the quotients run by run — 6.591,
+6.583 and 6.571; 6.289, 6.438 and 6.417 — **and the quotient of the two
+medians is another number, 6.57 and 6.37**; by the fifth point the base of
+the endpoint on K1 is the 6.6 of the first series. *The session* is the
+first and the last series of the cell K1, pool 1, thread off, as in the
+rule's third point, and a gap is counted from the larger of the two — the
+draft's `physApartR4` (`:6040-6043`): 0.49 %, 13.53 % and 2.52 % by the
+scribe's division, the task's 0.5, 13.5 and 2.5. **By the three measures of
+the first point the two series of the first base are within their limits,
+and their `to_idle_ms` is the gap that is written down**: that the first
+base's session "holds" by the supplement is the scribe's reading of its
+first point on these numbers, not a word the scenario said — the file's
+line stands as the rule's letter, and no code reads the supplement (below).
+*The clauses (i) and (iii)* are the rule's wins by `to_idle_ms`, on K1 and
+on K4; the clause (ii), the win by `first_motion_ms`, stays. *"The other of
+these two"*: whichever of `first_motion_ms` and the endpoint on K1 did not
+give the win. *The frames longer than 25 and 50 ms, and the worst frame*:
+`over25`, `over50` and `worst_ms` of the `PROBE cut` line — one count from
+the stroke to rest, as the rule's section says of the probe. *The base*: by
+the fifth point the numbers of the first base; whether a candidate is set
+against them or against a base flown again in its own session, the
+supplement does not say — the draft's step 8 names the series «база,
+кандидат, база» (`:6465`). *The column of the physics thread*: the four
+cells with the thread on, `K1-p1-t1`, `K4-p1-t1`, `K4-p2-t1` and `K4-p4-t1`.
+*The instrument, the scenario and the tool* are the task's words: in the
+draft the reader of the failure is asked to say whose the cause is —
+*instrument*, the probe or the stand; *fixture*, the castle's scenario;
+*path*, the port's path of destruction; *engine*, Godot or Jolt (`:6010`) —
+and the repair is asked of the engineer (`:6140-6149`); a cause in the path
+is not touched in this round (`:6134`).
+
+**What the draft holds beside the supplement.** In the scenario's draft,
+`.zcode/workflow-drafts/poc-new-math-seed.dwf.ts` — ignored by git and on
+this machine alone, as before — as it stood at 18:03:49 of 2026-12-26: its
+phase of this supplement at `:6069-6109`, the phase after it at
+`:6111-6204`, and the hypotheses at `:6206`.
+
+- **The scenario commits and pushes this section itself**, as "R&D 5: write
+  the supplement to the rule of the physics strand — after the first base,
+  before any candidate", before its next phase, when the README changes
+  under the scribe's hand (`:6095-6099`). If it does not change, the
+  scenario reports the supplement "not written" and goes on: the scribe is
+  asked no second time, and nothing stops (`:6100-6109`).
+- **No code holds the session or a candidate by this supplement.**
+  `physSessionR4` (`:5639-5651`) holds the session on `first_motion_ms` and
+  `to_idle_ms` within 10 % of the larger and on the frames over 25 ms
+  within two — the rule's third point as written before the measurement. It
+  does not read the main thread's CPU, it is called once, on the base
+  (`:5832`), and its word is the facts' line. `physMainPerFrameR4` serves
+  the lines of the base given to the scribe and to the theorists
+  (`:6061-6064`, `:6214`). **The scribe found no code that judges a
+  candidate of the physics by the six points**: the prototypes are the
+  draft's step 8 — round 5, a hole (`:6453-6467`) — and whether the code of
+  round 5 will hold the points as written here, the scribe cannot say.
+- **After this section the draft takes up the thread's column**
+  (`:6111-6204`). The last lines of the twelve runs go to
+  `facts/physics-4/thread-on-tails.md`, and a reader says whose the cause
+  is. When it is the instrument's or the fixture's and a fix is given, the
+  engineer builds it — not changing the meaning of the scenario for the runs
+  without the thread, nor the `PROBE` and `TRACE` lines (`:6147`) — and the
+  four cells fly again, beside the first cell without the thread as
+  `K1-p1-t0-fix`, which is read against the first series by
+  `first_motion_ms`: the same within 10 %, or "ИЗМЕНИЛСЯ" (`:6167-6176`) —
+  the rule's number, applied here by the draft. The traces of the failed
+  runs are copied under `-t1-failed-` names (`:6153-6158`), and the lines
+  go into the facts under "The physics thread after the instrument's fix"
+  (`:6178-6183`). When no repair stands, the reader's words go into the
+  facts as "the reader's words, not a measurement" (`:6191-6196`).
+- **Then the hypotheses** (`:6206`): two theorists and a skeptic are given
+  the rule and this supplement by name (`:6211`), and three notes are
+  named — `5.9a-…`, `5.9b-…` and `5.9c-…` (`:6236`, `:6252`, `:6463`). The
+  skeptic is asked what in this supplement is unsteady — the endpoints, the
+  thresholds, the session — and the draft writes that answer into its lines
+  and changes nothing by it (`:6001-6002`, `:6301`).
+
+**What the scribe checked itself, reading only**, between 18:04 and 18:14 of
+2026-12-26. It ran no `cargo`, no Godot and no script of the repository, and
+none of the quick checks.
+
+- **The tree and the runs.** `bf018185` (committed at 17:41:34) and clean
+  when the scribe began. The file of facts has 561 lines (`wc -l`): the
+  matrix of nine cells by three runs at `:489-531`, its medians and the
+  arithmetic at `:537-561`, and nothing after. The 27 traces under
+  `facts/physics-4/` are tracked (`git ls-files`: 27) and the newest is of
+  17:02:50; the demo's library is of 14:39:04, and no `override.cfg` is in
+  the demo. Under `research/rd05-new-math/` there is no note `5.9…` and, in
+  `facts/physics-4/`, no file but the traces. **That no candidate has flown
+  is the scenario's word**; the scribe found no run of one in these places.
+- **Every number of the base reproduced from the raw lines.** By a
+  `python3 -I` count over `:489-531` and by this line, from the root — the
+  cell, the run, the frames, the main thread's CPU over the collapse and
+  their quotient, a line to a run of the matrix:
+
+  ```sh
+  awk '/^#### /{c=$2;r=$4; if (match($0,/ frames=[0-9]+/)) f=substr($0,RSTART+8,RLENGTH-8); if (match($0,/collapse main=[0-9.]+/)) {m=substr($0,RSTART+14,RLENGTH-14); print c,r,f,m,m/f}}' research/rd05-new-math/facts/physics-4.md   # 27 lines
+  ```
+
+  The medians of `K1-p1-t0` and `K1-p1-t0-end`: `first_motion_ms` 369.0 and
+  367.2, `to_idle_ms` 8907.1 and 7702.2, the frames over 25 ms 2 and 2; the
+  quotient 6.583 and 6.417, and by cell 6.943, 6.836 and 6.749 for
+  `K4-p1-t0`, `K4-p2-t0` and `K4-p4-t0` — the task's 6.6, 6.4, 6.9, 6.8 and
+  6.7. The twelve runs of the four cells with the thread on end in exit 1
+  and `pass=0`; all twelve say `bodies=0` and `first_motion_ms`
+  30013.6–30023.8 (`:494-496`, `:504-506`, `:514-516`, `:524-526`).
+  **Why no body moved is in no record the scribe opened**: the end of a run
+  that did not pass is not written, as the rule's section says of the file.
+- **The laboratory.** Its six lines are in the facts as the table has them
+  (`:555-561`); the samples behind them are not kept, as the rule's section
+  says, so they are the scenario's arithmetic and the scribe recounted
+  nothing of them.
+- **The code this run executes — not compared.** Under `.zcode/workflow-runs/`
+  the newest lowered code, `dwfrun-702c5fc4-….mjs`, is of 14:15:14 — older
+  than the draft — and holds none of `physMainPerFrameR4`, of the phase's
+  name or of this section's title (`grep -c -F`: 0 each). The numbers the
+  task gave were computed by code the scribe did not see; from the raw lines
+  they are reproduced above.
+- **Not opened.** The probe (`rust/demo/tools/physics_probe.gd`), the scene
+  and Godot's source: what the `PROBE` lines mean is taken from the
+  introduction of the file of facts (`:107-215`), the engineer's.
+
 ### Round 2: the parsing corrected, and the rule as it was applied
 
 **The parsing.** What Criterion prints and what round 1 lost of it is under
