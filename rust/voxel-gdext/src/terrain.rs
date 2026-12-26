@@ -3737,6 +3737,7 @@ impl VoxelTerrain {
 
     #[func]
     fn set_material_override(&mut self, value: Option<Gd<Material>>) {
+        set_block_materials(&mut self.mesh_instances, value.as_ref());
         self.material_override_value = value;
     }
 
@@ -5151,12 +5152,10 @@ pub(crate) fn apply_pending_render_op(
                     .instance
                     .set_mesh(Gd::<godot::classes::Mesh>::null_arg());
             }
-            if let Some(material) = material_override {
-                rendered.instance.set_material_override(material);
-            } else {
-                // Each surface keeps the material its blocky model asked for.
-                set_surface_materials(&mut rendered.instance, &surfaces, surface_materials);
-            }
+            // Each surface keeps the material its blocky model asked for, and
+            // shows it once no override hides it.
+            set_surface_materials(&mut rendered.instance, &surfaces, surface_materials);
+            override_material(&mut rendered.instance, material_override);
             apply_transition_mask(&mut rendered.instance, transition_mask);
             // A level without collision gets no body: shapes are expensive,
             // and a block gets its collision when it is next meshed.
@@ -5487,6 +5486,24 @@ fn set_surface_materials(
         if let Some(Some(material)) = materials.get(surface.material_index()) {
             instance.set_surface_override_material(mesh_surface as i32, material);
         }
+    }
+}
+
+/// The material drawn over every surface of a block, `None` for none.
+fn override_material(instance: &mut Gd<MeshInstance3D>, material: Option<&Gd<Material>>) {
+    match material {
+        Some(material) => instance.set_material_override(material),
+        None => instance.set_material_override(Gd::<Material>::null_arg()),
+    }
+}
+
+/// Give the blocks on screen the material the next ones will come with.
+pub(crate) fn set_block_materials(
+    blocks: &mut HashMap<MeshBlockRenderId, RenderedMeshBlock>,
+    material: Option<&Gd<Material>>,
+) {
+    for rendered in blocks.values_mut() {
+        override_material(&mut rendered.instance, material);
     }
 }
 

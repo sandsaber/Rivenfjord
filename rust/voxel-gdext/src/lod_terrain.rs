@@ -1533,8 +1533,9 @@ impl VoxelLodTerrainGD {
     }
 
     #[func]
-    fn set_material_override(&mut self, value: Gd<Material>) {
-        self.material_override = Some(value);
+    fn set_material_override(&mut self, value: Option<Gd<Material>>) {
+        crate::terrain::set_block_materials(&mut self.mesh_instances, value.as_ref());
+        self.material_override = value;
     }
 
     /// Whether to generate trimesh collision for terrain blocks.
@@ -2139,7 +2140,7 @@ impl VoxelLodTerrainGD {
 
     #[func]
     fn set_material(&mut self, value: Option<Gd<Material>>) {
-        self.material_override = value;
+        self.set_material_override(value);
     }
 
     /// Physics collision layer applied to every block `StaticBody3D`.
