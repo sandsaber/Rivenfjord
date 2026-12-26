@@ -77,7 +77,7 @@ func _run() -> void:
 	_check(raven.stroke(0, raven.to_global(at), Vector3.ONE * 1.45), "Masonry cut refused")
 	await _idle()
 	var saved: Dictionary = JSON.parse_string(JSON.stringify(fort.snapshot()))
-	_check(saved.get("layout") == 3 and saved.objects.has("WatchDesk") and saved.objects.has("Raven"),
+	_check(saved.get("layout") == District.Structure.CURRENT_LAYOUT and saved.objects.has("WatchDesk") and saved.objects.has("Raven"),
 		"Missing tower or furniture damage")
 	_check(fort.restore(saved), "Restore refused")
 	await _idle()

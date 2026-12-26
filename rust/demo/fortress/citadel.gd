@@ -110,6 +110,15 @@ func _part(label: String, mesh: Mesh, position_m: Vector3, finish: String,
 	return piece
 
 
+## A piece with legs or boards thinner than a sample of the walls. The
+## district samples it finer.
+func _furniture(label: String, mesh: Mesh, position_m: Vector3, finish: String,
+		rests_on: Array, yaw: float) -> MeshInstance3D:
+	var piece := _part(label, mesh, position_m, finish, rests_on, yaw)
+	piece.set_meta("furniture", true)
+	return piece
+
+
 func _block(label: String, center: Vector3, size: Vector3, finish: String,
 		rests_on: Array, yaw := 0.0) -> MeshInstance3D:
 	return _part(label, _solids.box(size), center, finish, rests_on, yaw)
@@ -771,7 +780,7 @@ func _hall() -> void:
 	for side: int in [-1, 1]:
 		if _hollow:
 			_table("Feast%d" % side, slab + X * side * 2.17 - Z * .4, 3.8, 1.14, ["Court1_1"], -side * SIDE)
-			var bench := _part("Bench%d" % side, _solids.table(3.92, .63, .49, .21),
+			var bench := _furniture("Bench%d" % side, _solids.table(3.92, .63, .49, .21),
 				slab + X * side * 3.28 - Z * .4, "tar", [feet[side + 1], "Court1_1"], SIDE)
 			_trim.begin(bench)
 			for seat: float in [-1.22, 0., 1.22]:
@@ -841,7 +850,7 @@ func _furnish_tower(label: String, center: Vector3, yaw: float, base: String) ->
 	var place := center + axis * Vector3(-.44, 0, 2.06)
 	if label in ["Watch", "Crown", "Beacon"]:
 		_table(label + "Desk", place, 2.04, .81, [base], yaw)
-		var seat := _part(label + "Seat", _solids.table(.54, .52, .48, .16),
+		var seat := _furniture(label + "Seat", _solids.table(.54, .52, .48, .16),
 			place + axis * Vector3(.26, 0, -.77), "tar", [base], yaw)
 		_trim.begin(seat)
 		_trim.beam(Vector3(-.26, .51, 0), Vector3(.26, .51, 0), .5, .08, Color("427071"))
@@ -850,14 +859,14 @@ func _furnish_tower(label: String, center: Vector3, yaw: float, base: String) ->
 		_trim.beam(Vector3(-.27, .88, -.23), Vector3(.27, .88, -.23), .08, .18, Finish.PINE)
 		_trim.end()
 	else:
-		var cot := _part(label + "Bunk", _solids.table(2.06, .84, .43, .22), place, "tar", [base], yaw)
+		var cot := _furniture(label + "Bunk", _solids.table(2.06, .84, .43, .22), place, "tar", [base], yaw)
 		_trim.begin(cot)
 		_trim.blankets(UP * .51)
 		for x: float in [-.98, .98]:
 			_trim.beam(Vector3(x, .36, 0), Vector3(x, .81, 0), .1, .84, Finish.PINE)
 		_trim.end()
-	var chest := _block(label + "Chest", center + axis * Vector3(-.18, .35, -2.13),
-		Vector3(1.5, .7, .75), "cedar", [base], yaw)
+	var chest := _furniture(label + "Chest", _solids.box(Vector3(1.5, .7, .75)),
+		center + axis * Vector3(-.18, .35, -2.13), "cedar", [base], yaw)
 	_trim.begin(chest)
 	_trim.chest_bands()
 	_trim.end()
@@ -865,7 +874,7 @@ func _furnish_tower(label: String, center: Vector3, yaw: float, base: String) ->
 
 func _table(id: String, foot: Vector3, width: float, depth: float, rests: Array, yaw: float) -> void:
 	var r := width * .5
-	var table := _part(id, _solids.table(width, depth, .87, .24), foot, "oak", rests, yaw)
+	var table := _furniture(id, _solids.table(width, depth, .87, .24), foot, "oak", rests, yaw)
 	_trim.begin(table)
 	for x: float in [-r + .12, r - .12]:
 		for z: float in [-depth * .5 + .12, depth * .5 - .12]:

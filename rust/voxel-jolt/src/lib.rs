@@ -55,6 +55,9 @@ fn cook_compound(members: &[Member]) -> Result<(Shape, usize)> {
         if member.shapes.is_empty() || member.samples == 0 || member.material == 0 {
             return Err("missing member geometry or material".into());
         }
+        if !member.pitch.is_finite() || member.pitch <= 0. {
+            return Err("invalid member sample size".into());
+        }
         let rotation = Quat::from_array(member.rotation);
         let offset = Vec3::from_array(member.offset);
         // Box centers are rotated here before Oxijolt can validate the child pose.

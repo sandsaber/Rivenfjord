@@ -24,9 +24,8 @@ impl Part {
         let density = catalogue
             .density_scale(member.material.into())
             .ok_or("unknown member material")?;
-        // The authored members of a host share a voxel pitch. Use their
-        // solid samples and material density for the relative masses.
-        let weight = member.samples as f32 * density;
+        // Use the solid volume and material density for the relative masses.
+        let weight = member.samples as f32 * member.pitch.powi(3) * density;
         if !weight.is_finite() || weight <= 0. || !props.mass.is_finite() || props.mass <= 0. {
             return Err("invalid member mass".into());
         }

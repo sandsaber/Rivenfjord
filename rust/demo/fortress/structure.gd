@@ -3,7 +3,7 @@ extends RefCounted
 ## contact patches carry load. Cold neighbours need no baked volume.
 
 const Body = preload("res://addons/rivenfjord/debris_body.gd")
-const CURRENT_LAYOUT := 3
+const CURRENT_LAYOUT := 4
 const CONTACT_PITCH := 0.25
 const CONTACT_MARGIN := 0.28
 # A gravity load path can cross a small bearing. After cutting through

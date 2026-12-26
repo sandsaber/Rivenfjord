@@ -20,12 +20,20 @@ pub enum Shape {
     Hull(Vec<Point>),
 }
 
+fn wall_pitch() -> f32 {
+    0.25
+}
+
 /// Geometry is in member model space. The member pose maps it to body space.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Member {
     pub key: Key,
     pub material: u8,
     pub samples: usize,
+    /// Edge of one sample in metres. The members of a host can differ in it.
+    /// Records from before furniture had its own grid do not name it.
+    #[serde(default = "wall_pitch")]
+    pub pitch: f32,
     pub offset: Point,
     pub rotation: Quaternion,
     pub shapes: Vec<Shape>,
@@ -89,6 +97,7 @@ impl Body {
             key,
             material,
             samples: volume.solid_count(),
+            pitch: volume.blueprint().pitch(),
             offset: [0.; 3],
             rotation: IDENTITY,
             shapes,
@@ -109,6 +118,7 @@ impl Body {
             key,
             material: 1,
             samples: 1,
+            pitch: wall_pitch(),
             offset: [0.; 3],
             rotation: IDENTITY,
             shapes: vec![Shape::Box {

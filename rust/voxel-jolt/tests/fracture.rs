@@ -97,6 +97,22 @@ fn split_preserves_member_poses_and_mass_and_child_can_split_again() -> Result<(
 }
 
 #[test]
+fn split_weighs_members_by_volume_not_by_samples() -> Result<()> {
+    let mut server = Server::new(3, 1)?;
+    let mut body = stack();
+    // The same solid as the other two, on a grid five times as fine.
+    body.members[0].samples = 125;
+    body.members[0].pitch = body.members[1].pitch / 5.;
+    server.replace(&[], vec![body])?;
+    assert!(server.split_host(key(1, 1), 2)?);
+    let mut pieces = server.snapshot_bodies()?;
+    pieces.sort_by_key(|b| b.key);
+    assert!((pieces[0].mass - 100.).abs() < 0.01, "{}", pieces[0].mass);
+    assert!((pieces[1].mass - 200.).abs() < 0.01, "{}", pieces[1].mass);
+    Ok(())
+}
+
+#[test]
 fn equal_height_split_preserves_damage_through_restart() -> Result<()> {
     let mut server = Server::new(3, 1)?;
     server.enable_damage();

@@ -39,10 +39,17 @@ cabin has its own voxel grid. Even the bouquet can be cut. Removing
 the cells under a porch plank retires its ramp collider. The cabin
 does not participate in the district's rigid collapse simulation.
 
+The district samples furniture on a 0.1 m grid and everything else on
+0.25 m. A desk leg is 0.24 m thick, one sample of the wall grid. In the
+[check](../demo/tools/furniture_check.gd) a 0.35 m blow breaks a chair into
+at least four parts. On the wall grid it broke into two.
+
 District layouts 1 and 2 retain the meshes used by their saved deltas.
-New districts use layout 3. Cabin layout 1 keeps the closed door and
+Layout 3 has the meshes of today with its furniture on the wall grid.
+New districts use layout 4. Cabin layout 1 keeps the closed door and
 the original cell coordinates. Cabin layout 2 adds the porch ramp,
-open door and furnishings. Older builds cannot load a layout 3 district.
+open door and furnishings. A build cannot load a district of a newer
+layout.
 
 ## Checks on 21 December 2026
 

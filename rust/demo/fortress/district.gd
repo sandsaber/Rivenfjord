@@ -16,6 +16,7 @@ const HANGING_SHARE := 0.25
 const HANGING_DISTANCE := 0.5
 const MAX_JOBS := 10
 const PITCH := 0.25
+const FURNITURE_PITCH := 0.1
 const MARGIN := 2
 const WARM_JOBS := 4
 const AIM_DELAY_MS := 100
@@ -41,7 +42,8 @@ var _terrain: WeakRef
 var _warm_index := 0
 var _warming: Array[RivenVolume] = []
 var _warmed := 0
-# Layouts 1 and 2 retain their original meshes so existing volume deltas still match.
+# Layouts 1 and 2 retain their original meshes, and layout 3 the grid of its
+# furniture, so existing volume deltas still match.
 var _layout := Structure.CURRENT_LAYOUT
 # Bounded lookahead for a player who stays near a structure. Actual
 # ground requests and moving pieces keep their own residency guarantees.
@@ -172,7 +174,7 @@ func _spawn(id: String, saved: Dictionary) -> void:
 	part.managed = true
 	part.coordinated = true
 	part.preparation_source = _graph.preparation_source.bind(id)
-	part.pitch = PITCH
+	part.pitch = _pitch_of(source)
 	part.margin = MARGIN
 	part.tiles_per_frame = 12
 	part.apply_budget_us = 650
@@ -204,6 +206,10 @@ func _spawn(id: String, saved: Dictionary) -> void:
 		return
 	if not saved.is_empty():
 		_edited[id] = true
+
+
+func _pitch_of(piece: MeshInstance3D) -> float:
+	return FURNITURE_PITCH if _layout >= 4 and piece.has_meta("furniture") else PITCH
 
 
 ## Every material a publication of the district draws: the outside of each
@@ -1003,7 +1009,7 @@ func warm_templates() -> void:
 		var part: MeshInstance3D = _pieces[id]
 		var source := _graph.preparation_source(part.mesh, part.global_basis.get_scale(), id)
 		if source and source.has_method("fork_preparation"):
-			var field := source.fork_preparation(PITCH, MARGIN, true, true)
+			var field := source.fork_preparation(_pitch_of(part), MARGIN, true, true)
 			if not field:
 				break
 			_warming.append(field)

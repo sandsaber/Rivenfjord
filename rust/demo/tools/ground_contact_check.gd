@@ -2,6 +2,7 @@ extends "res://tools/castle_motion_check.gd"
 ## Live edits with a delayed terrain collider. Run with --fixed-fps 60.
 const FOOT := "NorthFoot1"
 const Archive = preload("res://archive.gd")
+const Structure = preload("res://fortress/structure.gd")
 var _publications := 0
 
 
@@ -92,7 +93,7 @@ func _check_live_edit() -> void:
 	var saved := district.snapshot()
 	var before := actor.solid_count()
 	var count := district.debris.active_count()
-	_check(not saved.is_empty() and saved.get("layout") == 3 and Archive.new()._valid_district(saved), "save contact layout")
+	_check(not saved.is_empty() and saved.get("layout") == Structure.CURRENT_LAYOUT and Archive.new()._valid_district(saved), "save contact layout")
 	_check(district.restore(saved), "restore cut")
 	if not await _wait_ready():
 		_check(false, "restore did not drain")
@@ -204,7 +205,7 @@ func _layout_two_restore() -> void:
 			if saved.get("layout") != 2 or not saved.get("objects", {}).has("Raven"):
 				_check(false, "layout 2 shaft damage was not persisted")
 				return
-			for unsupported in [4, 2.5, "2", true, null]:
+			for unsupported in [Structure.CURRENT_LAYOUT + 1, 2.5, "2", true, null]:
 				var invalid := saved.duplicate(true)
 				invalid.layout = unsupported
 				_check(not archive._valid_district(invalid) and not district.restore(invalid), "unsupported layout accepted")

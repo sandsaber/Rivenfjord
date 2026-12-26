@@ -150,7 +150,9 @@ func _built_in() -> void:
 	for id in ["WallLanding", "RavenStairs", "EastStair", "BeaconSeat"]:
 		var part := district.actor(id)
 		var box: AABB = part.source_mesh.get_aabb()
-		_check(part.stroke(0, part.to_global(box.end - box.size * Vector3(0.5, 0, 0.5)), Vector3.ONE * 0.3), "Nick rejected: " + id)
+		# Shallow enough not to cut the narrowest through.
+		var nick := minf(0.3, box.size.x * 0.25)
+		_check(part.stroke(0, part.to_global(box.end - box.size * Vector3(0.5, 0, 0.5)), Vector3.ONE * nick), "Nick rejected: " + id)
 		await _idle(district)
 		_check(part.solid_count() > 0.6 * part.initial_solid_count, id + " fell though it is built that way")
 	district.free()

@@ -41,7 +41,7 @@ func _member(body, host: RigidBody3D) -> Dictionary:
 				_check(false, "Unknown dynamic shape")
 	_check(not shapes.is_empty(), "Missing member geometry")
 	return {"key":_key(id), "material":district.debris.substrates[body.source_id],
-		"samples":body.volume.solid_count(), "offset":_v(pose.origin), "rotation":_q(pose), "shapes":shapes}
+		"samples":body.volume.solid_count(), "pitch":body.volume.actual_pitch(), "offset":_v(pose.origin), "rotation":_q(pose), "shapes":shapes}
 
 
 func _capture() -> void:

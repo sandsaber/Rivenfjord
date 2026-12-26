@@ -59,6 +59,7 @@ def verify(archive, jolt=False):
             (["--script", "res://tools/load_check.gd"], "LOAD PASS"),
             (["--script", "res://tools/loose_parts_check.gd"], "LOOSE PARTS PASS"),
             (["--script", "res://tools/balance_check.gd"], "BALANCE PASS"),
+            (["--script", "res://tools/furniture_check.gd"], "FURNITURE PASS"),
             (["--fixed-fps", "60", "--script", "res://tools/stress_check.gd"], "STRESS PASS"),
             (["--script", "res://tools/feedback_check.gd"], "FEEDBACK PASS"),
             (["--script", "res://tools/compute_check.gd"], "COMPUTE_CHECK "),
