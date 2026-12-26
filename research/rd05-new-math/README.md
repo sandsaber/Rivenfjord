@@ -246,6 +246,31 @@ from the [facts](facts/round-4.md) or 5.7's counts ([5.7](5.7-arms-of-round-4.md
   the budget of publication with rendering; real weak devices, ARM, Apple
   Silicon. **Not decided:** the period of K, which hypothesis goes next.
 
+**Round 4, the wait and the physics baseline.** 2026-12-26: the prototype's
+second attempt, adopted with the default 0, and the base of the physics
+([5.8](5.8-plan-wait-and-physics-baseline.md); the numbers are the
+scenario's, in the [facts](facts/round-4.md)). In short:
+
+- **Built, in the tree:** the wait in the core, **off by default** — its
+  setter in the binding, four counters, the probe's `--plan-wait=`
+  (`c2e2930c…`); the physics probe (`ac0f454a…`) and the baseline
+  (`f2b66799…`). **No default changed.**
+- **Measured — the wait on K, one library, three series, the session holds:
+  a win by the rule and the supplement** — (a) 0 → 2.5, (b) 2 → 12,
+  (c) 25 → 16; not the standing phases, 4/5/0/3 against 5/5/0/4. **The wait
+  stood and hit**: 3271 waits, 3256 hits in a run. *Keep* stands on a second
+  series — by the lowered code and the traces, flown after the confirmer's
+  *rework* on a library built again; the base's six did not fly again.
+- **The owner decides** whether the wait is on by default or in the demo on
+  the weak profile. **The physics: the base is taken, nine cells, and the
+  session does not hold** (`to_idle_ms` 8907.1 against 7702.2); the cells
+  with the physics thread on passed no run. First motion 369 ms on K1, 154
+  on K4 with the port's pool 4.
+- **Not measured.** The wait with a render, on a slower core, after two
+  merges of master; real weak devices, ARM, rendering and the GPU — K1 and
+  K4 are quotas of a cgroup. **Not decided:** the wait's default, the period
+  of K, which hypothesis goes next.
+
 The lines this note cites in the three files the metric changed —
 `rust/demo/tools/stream_probe.gd`,
 `rust/voxel-core/benches/block_task_bench.rs` and
