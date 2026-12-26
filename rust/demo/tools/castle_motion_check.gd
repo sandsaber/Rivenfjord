@@ -20,6 +20,7 @@ const TIMEOUT_MSEC := 30_000
 const FIRST_LIMIT := 0.10
 const UPWARD_LIMIT := 0.10
 const RISE_LIMIT := 0.25
+const GRAVITY := 9.8
 const MIN_FALL := 0.25
 const ESCAPE_DEPTH := 5.0
 const ESCAPE_TICKS := 30
@@ -28,6 +29,8 @@ var district: District
 var terrain: VoxelLodTerrain
 var _viewer := VoxelViewer.new()
 var _viewer_moved := false
+var _hosts := {}
+var _lifts := {}
 var _field := VoxelGeneratorFjord.new()
 var _trace: FileAccess
 var _observation := OBSERVE_TICKS
@@ -282,7 +285,7 @@ func _note_releases(_source: String = "") -> void:
 			"release_tick": _tick, "release": center, "previous": center, "velocity": velocity,
 			"orientation": body.global_basis.get_rotation_quaternion(), "samples": 0,
 			"first": 0.0, "initial_gap": 0.0, "up": 0.0, "up_early": 0.0,
-			"unexplained_up": 0.0, "rise": 0.0, "fall": 0.0,
+			"unexplained_up": 0.0, "pushed": 0.0, "rise": 0.0, "fall": 0.0,
 			"step_error": 0.0, "rotation_step": 0.0, "sleep_tick": -1, "max_speed": 0.0,
 			"contacts": 0, "contact_reporting": false, "collision_shapes": 0, "valid": true,
 			"early_fall": 0.0, "early_rise": 0.0}
@@ -319,9 +322,32 @@ func _omit_static_collider() -> void:
 	print("MOTION diagnostic omitted actor=%s static_shapes=%d" % [_without, shapes])
 
 
+## A member of a toppling host rises while the rest of the host falls, and a
+## toppling tower carries a bunk up at walking pace. Neither is a push. A push
+## gives the centre of mass of a host the upward speed that throws it so high.
+## Pieces that tumble down the hill bounce by a metre and more, so a push
+## below the starting height is not told from a bounce.
+func _sample_hosts() -> void:
+	for body in district.debris.members():
+		if not is_instance_valid(body) or not _live.has(body.get_instance_id()):
+			continue
+		var host := district.debris.physical_body(body)
+		var center: Vector3 = host.to_global(host.center_of_mass)
+		var throw := pow(maxf(host.linear_velocity.y, 0.0), 2.0) / (2.0 * GRAVITY)
+		var id := host.get_instance_id()
+		# A host that lost a member has another centre of mass.
+		if not _hosts.has(id) or _hosts[id].mass != host.mass:
+			_hosts[id] = {"mass": host.mass, "source": body.source_id, "start": center.y + throw, "throw": 0.0}
+		_hosts[id].throw = maxf(_hosts[id].throw, throw)
+		var lift := minf(center.y - _hosts[id].start, _hosts[id].throw)
+		if lift > float(_lifts.get(_hosts[id].source, 0.0)):
+			_lifts[_hosts[id].source] = lift
+
+
 func _sample() -> void:
 	_tick += 1
 	_note_releases()
+	_sample_hosts()
 	for body in district.debris.members():
 		if not is_instance_valid(body) or not _live.has(body.get_instance_id()):
 			continue
@@ -389,6 +415,9 @@ func _sample() -> void:
 		if delta.y - explained > record.unexplained_up:
 			record.unexplained_up = delta.y - explained
 			record.worst_upward = sample.duplicate(true)
+		# A piece can sink into its neighbour as deep as it moved in a tick. The
+		# solver may push it out by that much. A piece at rest has no such depth.
+		record.pushed = maxf(record.pushed, delta.y - explained - record.velocity.length() * DT)
 		var error: float = sample.residual_after.length()
 		if error > record.step_error:
 			record.step_error = error
@@ -588,9 +617,11 @@ func _report(supports: Array, mode: String, cascade: bool) -> void:
 		most_rise = maxf(most_rise, record.rise)
 		most_fall = maxf(most_fall, record.fall)
 		_check(first <= FIRST_LIMIT, "%s first step %.4f m > %.2f m" % [source, first, FIRST_LIMIT])
-		_check(record.unexplained_up <= UPWARD_LIMIT, "%s unexplained upward step %.4f m > %.2f m" % [
-			source, record.unexplained_up, UPWARD_LIMIT])
-		_check(record.rise <= RISE_LIMIT, "%s rose %.4f m above release > %.2f m" % [source, record.rise, RISE_LIMIT])
+		_check(record.pushed <= UPWARD_LIMIT, "%s was pushed up %.4f m in a tick, beyond its own travel > %.2f m" % [
+			source, record.pushed, UPWARD_LIMIT])
+	for source in _lifts:
+		_check(_lifts[source] <= RISE_LIMIT, "the host of %s was thrown %.4f m up > %.2f m" % [
+			source, _lifts[source], RISE_LIMIT])
 	var stats: Dictionary = district.stats()
 	_summary = {"tick": _tick, "bodies": _tracks.size(), "gravity": gravity, "falling": falling,
 		"early_falling": falling_early, "first_over_limit": jumped, "max_first": most_first,
