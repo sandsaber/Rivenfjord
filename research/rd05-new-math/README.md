@@ -2138,6 +2138,46 @@ repository, and none of the quick checks.
   code the run will execute holds the probe, the matrix and the session
   as the draft has them, the scribe cannot say.**
 
+**The second arrival of the scenario at this phase, 2026-12-26.** The
+scenario came into this phase a second time at 15:23 of 2026-12-26 —
+the lead's word, and the tree agrees with it: the rule already stood
+from `5ca02fa1` (13:17:27 of the same day, the commit of this section),
+and **it is not written a second time.** Between that commit and the
+strand's first measurement — of which the tree at `f925aa40` holds
+nothing: `git ls-files` gives no `facts/physics-4.md`, no
+`facts/physics-4/` and no `rust/demo/tools/physics_probe.gd` — two
+batches of master were merged into the branch: `92be0d92` (14:17:31;
+seven commits, to `4fd8388f`, *Address review 01 across terrain, Godot
+bindings and native hosts*) and `1c926044` (14:36:47; one commit, to
+`328a4ed7`, *Address review 02 across terrain persistence, paging and
+Godot demos*) — by `git log --first-parent` and `git rev-list --count`.
+On the merged tree the rule was read again against the ask that came
+the second time, and **left as written**: the scenario, the endpoints,
+the stands, the matrix, the thresholds of 10 % and 20 % and the check
+of the session — nothing moved.
+
+**What the merges changed in what the rule names**, by
+`git diff --stat 90e0b68..HEAD` — from the commit before the first
+merge to the tree of this reading. Not touched:
+`rust/demo/tools/castle_motion_check.gd`,
+`rust/scripts/bench-debris-physics.gd` and
+`rust/docs/NATIVE_PHYSICS.md`. Touched: `rust/docs/DESTRUCTION_PLAN.md`
+(16 lines in, 3 out — the passage the sixth point cites has moved from
+`:494-496` to `:507-509`, its text the same); the terrain core under
+`rust/voxel-core/src/terrain/` (six files, +1143 −357, mostly
+`voxel_terrain_core.rs`); the destruction path's
+`rust/voxel-core/src/destruction/service/workers.rs` and
+`rust/voxel-gdext/src/destruction.rs` (+122 −32 together);
+`rust/voxel-gdext/src/terrain.rs`, `rust/voxel-gdext/src/lod_terrain.rs`
+and `rust/demo/fortress/district.gd`; and seventeen files under
+`rust/scripts/` (+815 −101: `scripts/physics/`, `scripts/tests/`,
+`verify.sh`, `unwrap_ratchet.py` and its two baselines,
+`android-build.sh`, `package-desktop.py` — not the bench). **None of it
+is a reason to move a threshold: the rule stands as written above.**
+The line references of this section into the tree's files are those of
+`1bce4e0`, the tree they were read on; they are not renumbered here,
+but for the one passage named.
+
 ### Round 2: the parsing corrected, and the rule as it was applied
 
 **The parsing.** What Criterion prints and what round 1 lost of it is under
