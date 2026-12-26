@@ -523,6 +523,13 @@ pub(crate) enum PendingRenderOp {
 /// every kind, in microseconds from the terrain's beginning, growing only
 /// while a script reads the statistics. A wait is counted as it grows: one
 /// still open when the statistics are read counts up to then.
+/// `plan_wait_count` is how many updates stood waiting for a plan they had
+/// just asked the terrain's planner thread for, their pool empty, see
+/// `VoxelLodTerrain.set_idle_pool_plan_wait_usec`; `plan_wait_hits` how many
+/// of them got the plan within the wait, `plan_wait_usec_sum` the time they
+/// stood waiting and `plan_wait_usec_max` the longest of them, in
+/// microseconds. They are always kept, and 0 on a terrain of fixed LOD,
+/// which has no planner thread.
 /// `queue_max` is the most tasks that
 /// waited at once in the queue of the pool since the update began, the peak
 /// of that update, and 0 for one that queues nothing.
@@ -596,6 +603,12 @@ pub(crate) fn statistics_dictionary(
     dictionary.set("runner_parked_usec", saturating(runner.parked_usec));
     dictionary.set("runner_dispatch_usec", saturating(runner.dispatch_usec));
     dictionary.set("runner_task_usec", saturating(runner.task_usec));
+    // The waits of the updates for a plan they had just asked the planner
+    // thread for, their pool empty.
+    dictionary.set("plan_wait_count", saturating(stats.plan_wait_count));
+    dictionary.set("plan_wait_hits", saturating(stats.plan_wait_hits));
+    dictionary.set("plan_wait_usec_sum", saturating(stats.plan_wait_usec_sum));
+    dictionary.set("plan_wait_usec_max", saturating(stats.plan_wait_usec_max));
     dictionary.set("queue_max", count(core.queue_peak()));
     let parts = &timings.parts;
     dictionary.set("publish_collider_usec", microseconds(parts.collider));
@@ -3523,7 +3536,9 @@ impl VoxelTerrain {
     /// the sums of the time the threads of the pool spent waiting for work,
     /// in the loop of a worker outside a task and inside the tasks, and
     /// `queue_max` the most tasks that waited at once in its queue since the
-    /// update began;
+    /// update began; `plan_wait_count`, `plan_wait_hits`,
+    /// `plan_wait_usec_sum` and `plan_wait_usec_max` are 0, this terrain
+    /// having no planner thread to wait for;
     /// `publish_collider_usec`, `publish_free_usec` and `publish_array_usec`
     /// what the publication of the last update spent on colliders, on
     /// freeing what goes and on meshes;

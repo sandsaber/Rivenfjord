@@ -1,3 +1,4 @@
+use super::threaded_update::{hold_pool, wait_name, PLAN_FLIGHT_WAITS};
 use super::*;
 
 fn make_terrain(lods: u8, stream: Arc<MemoryStream>) -> VoxelTerrainCore {
@@ -192,16 +193,35 @@ fn live_grid_change_keeps_dirty_data_and_rejects_late_meshes() {
 
 #[test]
 fn resize_while_worker_owns_demand_cannot_publish_the_old_grid() {
-    let mut core = make_terrain(3, Arc::new(MemoryStream::new()));
-    core.set_threaded_update_enabled(true).unwrap();
-    core.try_process(&[viewer()]).unwrap();
-    assert!(core.pending_task_count() > 0);
-    core.try_set_mesh_block_size(16).unwrap();
-    settle(&mut core, &[viewer()]);
-    assert_eq!(core.variable_lod_settings().unwrap().mesh_block_size, 16);
-    assert!(core.mesh_blocks().contains_key(&Vector3i::new(-2, 0, 1)));
-    assert!(core.try_set_mesh_block_size(48).is_err());
-    assert_eq!(core.mesh_block_size(), 16);
+    for wait_usec in PLAN_FLIGHT_WAITS {
+        let mut core = make_terrain(3, Arc::new(MemoryStream::new()));
+        core.set_threaded_update_enabled(true).unwrap();
+        if let Some(wait_usec) = wait_usec {
+            core.set_idle_pool_plan_wait_usec(wait_usec);
+        }
+        // The pool is busy as the viewer arrives: the plan is asked for and
+        // left in flight, as it is without a wait, so the worker owns the
+        // demand.
+        let pool = hold_pool(&mut core);
+        core.try_process(&[viewer()]).unwrap();
+        assert!(core.pending_task_count() > 0, "{}", wait_name(wait_usec));
+        pool.release(&mut core);
+        core.try_set_mesh_block_size(16).unwrap();
+        settle(&mut core, &[viewer()]);
+        assert_eq!(
+            core.variable_lod_settings().unwrap().mesh_block_size,
+            16,
+            "{}",
+            wait_name(wait_usec)
+        );
+        assert!(
+            core.mesh_blocks().contains_key(&Vector3i::new(-2, 0, 1)),
+            "{}: the old grid was not published",
+            wait_name(wait_usec)
+        );
+        assert!(core.try_set_mesh_block_size(48).is_err());
+        assert_eq!(core.mesh_block_size(), 16);
+    }
 }
 
 #[test]

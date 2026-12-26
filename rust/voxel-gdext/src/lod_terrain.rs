@@ -215,6 +215,9 @@ pub struct VoxelLodTerrainGD {
     mesh_upload_time_budget_usec_value: i64,
     /// Whether the resident mesh blocks keep the geometry of their meshes.
     retain_mesh_geometry_value: bool,
+    /// How long an update waits for the plan it has just asked the planner
+    /// thread for when the pool is empty, in microseconds. Zero by default.
+    idle_pool_plan_wait_usec_value: u64,
     use_gpu_generation_value: bool,
     streaming_system_value: i32,
     process_callback_value: i32,
@@ -546,6 +549,7 @@ impl INode3D for VoxelLodTerrainGD {
             scene_generation: 0,
             mesh_upload_time_budget_usec_value: 0,
             retain_mesh_geometry_value: true,
+            idle_pool_plan_wait_usec_value: 0,
             use_gpu_generation_value: false,
             streaming_system_value: 1,
             process_callback_value: 0,
@@ -814,6 +818,7 @@ impl VoxelLodTerrainGD {
     fn install_core(&mut self, mut core: voxel_core::terrain::VoxelTerrainCore) {
         core.set_mesh_upload_budget(self.mesh_upload_budget as usize);
         core.set_retain_mesh_geometry(self.retain_mesh_geometry_value);
+        core.set_idle_pool_plan_wait_usec(self.idle_pool_plan_wait_usec_value);
         // A full-load worker owns its original settings. Reconcile changes
         // made in the inspector while the unpublished world was loading.
         if let Err(error) = core.try_set_mesh_block_size(self.mesh_block_size_value) {
@@ -1235,6 +1240,11 @@ impl VoxelLodTerrainGD {
     /// work, in the loop of a worker outside a task and inside the tasks, and
     /// `queue_max` the most tasks that waited at once in its queue since the
     /// update began;
+    /// `plan_wait_count` is how many updates stood waiting for a plan they
+    /// had just asked the planner thread for, their pool empty, see
+    /// `set_idle_pool_plan_wait_usec`, `plan_wait_hits` how many of them got
+    /// the plan within the wait, `plan_wait_usec_sum` the time they stood
+    /// waiting and `plan_wait_usec_max` the longest of them, in microseconds;
     /// `publish_collider_usec`, `publish_free_usec` and `publish_array_usec`
     /// what the publication of the last update spent on colliders, on
     /// freeing what goes and on meshes.
@@ -2258,6 +2268,50 @@ impl VoxelLodTerrainGD {
         self.retain_mesh_geometry_value = retain;
         if let Some(core) = self.core.as_mut() {
             core.set_retain_mesh_geometry(retain);
+        }
+    }
+
+    /// How long an update waits for the plan it has just asked the terrain's
+    /// planner thread for when the pool has nothing queued or running, in
+    /// microseconds. Zero, the default: the plan is committed by the next
+    /// update. The port's own.
+    #[func]
+    fn get_idle_pool_plan_wait_usec(&self) -> i64 {
+        i64::try_from(self.idle_pool_plan_wait_usec_value).unwrap_or(i64::MAX)
+    }
+
+    /// Sets how long an update waits, in microseconds, for the plan it has
+    /// just asked the terrain's planner thread for when the pool has nothing
+    /// queued or running. The plan is then committed, and the loads and the
+    /// meshes it asks for given out, in the same update instead of the next:
+    /// at an arrival and a teleport the terrain begins a frame sooner. A
+    /// busy pool, a plan asked for by an earlier update and a paused or a
+    /// shutting-down terrain are as without it. Zero, the default, waits
+    /// never. It changes nothing while `threaded_update_enabled` is off, the
+    /// plan being made on the main thread then.
+    ///
+    /// The price is the main thread's. A moving viewer asks for a plan in
+    /// every update, so in a flight the wait is taken nearly every frame, and
+    /// a plan is asked for in every update where without the wait it is in
+    /// every other. A planner that does not answer within the wait costs the
+    /// whole of it and gains nothing. With 4000, the value measured on K
+    /// (`VoxelTerrainCore::IDLE_POOL_PLAN_WAIT_USEC` of the core), headless:
+    /// 0.5–1.8 ms a frame of a flight on average, 6.7–6.9 % of the run, the
+    /// worst frame of a fast step of the ladder at 47 ms against 31–41, and
+    /// one of the three waits of the teleport a miss in every run. Nothing
+    /// is measured with a render on the main thread, nor on a slower core,
+    /// where a plan costs more than the wait. On K the plan made on the main
+    /// thread, `threaded_update_enabled` off, gave the same time to calm at
+    /// the arrival and the teleport: with the pool empty the wait is that
+    /// same work on another thread, waited for, with the misses on top.
+    /// `plan_wait_count`, `plan_wait_hits`, `plan_wait_usec_sum` and
+    /// `plan_wait_usec_max` of `get_statistics` say what it cost a terrain.
+    /// A negative value is 0. The port's own.
+    #[func]
+    fn set_idle_pool_plan_wait_usec(&mut self, microseconds: i64) {
+        self.idle_pool_plan_wait_usec_value = u64::try_from(microseconds).unwrap_or(0);
+        if let Some(core) = self.core.as_mut() {
+            core.set_idle_pool_plan_wait_usec(self.idle_pool_plan_wait_usec_value);
         }
     }
 

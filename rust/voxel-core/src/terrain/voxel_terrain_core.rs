@@ -366,6 +366,16 @@ pub struct VoxelTerrainStats {
     /// level and not a count, which rises when a block takes a mesh and falls
     /// when it takes another or leaves.
     pub resident_mesh_bytes: u64,
+    /// How many updates stood waiting for a plan they had just asked the
+    /// planner thread for, their pool empty; see
+    /// [`VoxelTerrainCore::set_idle_pool_plan_wait_usec`].
+    pub plan_wait_count: u64,
+    /// How many of those waits got the plan within the wait.
+    pub plan_wait_hits: u64,
+    /// The time those updates stood waiting, in microseconds.
+    pub plan_wait_usec_sum: u64,
+    /// The longest of them, in microseconds.
+    pub plan_wait_usec_max: u64,
 }
 
 /// Bytes of capacity the geometry of an accepted mesh reserves.
@@ -3335,6 +3345,11 @@ pub struct VoxelTerrainCore {
     /// still be discarded, while all authored voxels remain addressable.
     resident_world: bool,
     planner: Option<planner::Worker>,
+    /// How long an update waits for the plan it has just asked the planner
+    /// thread for when the pool is empty, in microseconds. Zero, the default,
+    /// waits never: the next update commits the plan. See
+    /// [`Self::set_idle_pool_plan_wait_usec`].
+    idle_pool_plan_wait_usec: u64,
     mesh_upload_budget: usize,
     mesh_block_size: i32,
     data: Arc<SharedVoxelData>,
@@ -3489,6 +3504,10 @@ pub struct VoxelTerrainCore {
     fixed_dirty_owner_probe_for_test: Option<(BlockLocation, Arc<AtomicUsize>)>,
     #[cfg(test)]
     fixed_stream_error_retirement_probe_for_test: Option<(usize, Arc<AtomicBool>)>,
+    /// How long the planner thread waits before it prepares a request, for
+    /// the tests of the wait on an idle pool.
+    #[cfg(test)]
+    planner_slow_down_for_test: std::time::Duration,
 }
 
 impl VoxelTerrainCore {
@@ -3674,6 +3693,7 @@ impl VoxelTerrainCore {
         Self {
             resident_world: false,
             planner: None,
+            idle_pool_plan_wait_usec: 0,
             mesh_upload_budget: 0,
             mesh_block_size: variable_lod.as_ref().map_or_else(
                 || data.block_size() as i32,
@@ -3779,6 +3799,8 @@ impl VoxelTerrainCore {
             fixed_dirty_owner_probe_for_test: None,
             #[cfg(test)]
             fixed_stream_error_retirement_probe_for_test: None,
+            #[cfg(test)]
+            planner_slow_down_for_test: std::time::Duration::ZERO,
         }
     }
 
@@ -12957,11 +12979,19 @@ impl VoxelTerrainCore {
         }
         let started = self.start_phase();
         // The planner makes the tasks of the blocks inside: their time is
-        // the request's, not the detection's.
+        // the request's, not the detection's. The wait for a plan asked of
+        // the planner thread on an idle pool is the owner's, and is in this
+        // phase with the commit.
         let requested = self.requested_so_far();
-        let committed = match self.next_variable_plan(clipbox_viewers) {
-            Ok(Some(plan)) => self.commit_variable_plan(plan),
-            Ok(None) => Ok(()),
+        let committed = match self.plan_or_ask(
+            clipbox_viewers,
+            std::time::Duration::from_micros(self.idle_pool_plan_wait_usec),
+        ) {
+            Ok(planner::SoughtPlan {
+                plan: Some(plan), ..
+            }) => self.commit_variable_plan(plan),
+            Ok(planner::SoughtPlan { plan: None, .. }) => Ok(()),
+            // The phase is timed below whatever the plan gave.
             Err(error) => Err(error),
         };
         let within = self.requested_so_far().saturating_sub(requested);

@@ -67,9 +67,36 @@ extends SceneTree
 ## of its owner, with the thread of the planner off: a mode the engine
 ## supports, and the only thing the flag changes. Without it the planner thread
 ## is on. Before the phases a `PROBE build=<hash> godot=<version> plan=<plan>
-## budget_msec=<n>` line names the build of the library, the version of Godot,
-## the plan the terrain ran with, `threaded` or `inline`, and the budget of an
-## update in milliseconds, eight without `--budget-msec=`.
+## budget_msec=<n> plan_wait=<n>` line names the build of the library, the
+## version of Godot, the plan the terrain ran with, `threaded` or `inline`, the
+## budget of an update in milliseconds, eight without `--budget-msec=`, and the
+## wait for a plan in microseconds, the `--plan-wait=` below.
+## `--plan-wait=<n>` is how long an update of the terrain waits, in
+## microseconds, for the plan it has just asked the planner thread for when
+## the pool has nothing queued or running: `set_idle_pool_plan_wait_usec` of
+## the terrain, set before it enters the tree, so before its first update.
+## The plan is then committed, and the loads and the meshes it asks for given
+## out, in the same update instead of the next. A busy pool and a plan asked
+## for by an earlier update are as without it. Zero, the one without the
+## flag, waits never. It changes nothing with `--plan=inline`, the plan being
+## made on the main thread then. The price is the main thread's: a moving
+## viewer asks for a plan in every update, so in a flight the wait is taken
+## nearly every frame and the main thread stands still for the planner, and a
+## planner that does not answer within the wait costs the whole of it and
+## gains nothing. 4000 is the value measured on K (`IDLE_POOL_PLAN_WAIT_USEC`
+## of the core).
+## Before the `PROBE` line of each of the four phases and of each step of the
+## ladder, after the `PROBE quota` line, the probe prints
+## `PROBE planwaits <phase> waits=<n> hits=<n> usec_sum=<n> usec_max=<n>`,
+## over the same span as the quota line: `waits` is how many updates stood
+## waiting for a plan that way, `hits` how many of them got the plan within
+## the wait, `usec_sum` the time they stood waiting in all and `usec_max` the
+## longest of them, in microseconds. `<phase>` is as the quota line names it.
+## The counts and the sum are the growth of the statistics of the terrain
+## from the first frame of the phase; the longest is read from the time the
+## sum grew in the frame a wait ended in, which is exact while one update
+## ends one wait, as the terrain is built. Without `--plan-wait` the line
+## prints zeroes.
 ## `--quota` takes no value. With it the probe reads the `cpu.stat` of the
 ## cgroup of the process: the path is that of the line `0::<path>` of
 ## `/proc/self/cgroup`, under `/sys/fs/cgroup`, found once as the probe begins.
@@ -190,6 +217,8 @@ var edits := false
 var retaining := true
 # The plan of the updates of the terrain, as the build line names it: `threaded` without --plan=inline, `inline` with it.
 var plan := "threaded"
+# How long an update waits for the plan it has just asked the planner thread for when the pool is empty, in microseconds, as the build line names it: 0 without --plan-wait=.
+var plan_wait := 0
 # Whether the quota of the cgroup is read with --quota, and the cpu.stat it is read from: empty when there is none.
 var quota := false
 var quota_path := ""
@@ -237,6 +266,8 @@ func _arguments() -> bool:
 			retaining = value == "1"
 		elif arg == "--plan=inline":
 			plan = "inline"
+		elif arg.begins_with("--plan-wait=") and value.is_valid_int() and int(value) >= 0:
+			plan_wait = int(value)
 		elif arg == "--quota":
 			quota = true
 		# The path is the rest of the argument, with any `=` in it.
@@ -250,12 +281,12 @@ func _arguments() -> bool:
 					return false
 			ladder = speeds
 		else:
-			push_error("stream_probe: %s is not --budget=N, --budget-msec=N, --threads=N, --profile=P, --retain-geometry=0|1, --plan=inline, --quota, --edit, --trace=FILE or --sweep=S,S" % arg)
+			push_error("stream_probe: %s is not --budget=N, --budget-msec=N, --threads=N, --profile=P, --retain-geometry=0|1, --plan=inline, --quota, --plan-wait=USEC, --edit, --trace=FILE or --sweep=S,S" % arg)
 			return false
 	if Engine.max_fps != 60:
 		push_error("stream_probe: start under --max-fps 60, Engine.max_fps is %d" % Engine.max_fps)
 		return false
-	print("PROBE build=%s godot=%s plan=%s budget_msec=%d" % [VoxelEngine.get_version_git_hash().left(8), Engine.get_version_info().string, plan, budget_msec])
+	print("PROBE build=%s godot=%s plan=%s budget_msec=%d plan_wait=%d" % [VoxelEngine.get_version_git_hash().left(8), Engine.get_version_info().string, plan, budget_msec, plan_wait])
 	return true
 
 
@@ -298,6 +329,8 @@ func _run() -> void:
 	terrain.set_stream(stream)
 	Quality.apply(profile, terrain, viewer, root)
 	terrain.set_threaded_update_enabled(plan == "threaded")
+	# Before the terrain enters the tree, so before its first update.
+	terrain.set_idle_pool_plan_wait_usec(plan_wait)
 	terrain.set_collision_update_delay(0)
 	terrain.set_mesh_upload_budget(budget)
 	terrain.set_mesh_upload_time_budget_usec(budget_msec * 1000)
@@ -357,7 +390,9 @@ func _settle(flying := false, editing := false, traced := "", tailed := false) -
 		"uploads": 0, "upload_sum": 0, "loaded": 0, "meshed": 0, "load_usec": 0, "mesh_usec": 0,
 		"parked": 0, "dispatch": 0, "runner_task": 0, "queue_max": 0,
 		"collider": 0, "collider_max": 0, "free": 0, "free_max": 0, "array": 0, "array_max": 0,
-		"trace": traced, "tail": tailed, "quota": {}}
+		"trace": traced, "tail": tailed, "quota": {},
+		"plan_waits": 0, "plan_hits": 0, "plan_wait_sum": 0, "plan_wait_max": 0,
+		"waited": 0, "waited_sum": 0}
 	while _tick(p):
 		await process_frame
 	# What the phase wrote to the trace is on the disk once the phase is over.
@@ -443,6 +478,18 @@ func _tick(p: Dictionary) -> bool:
 		p.parked = int(statistics["runner_parked_usec"])
 		p.dispatch = int(statistics["runner_dispatch_usec"])
 		p.runner_task = int(statistics["runner_task_usec"])
+	# The plan waits the terrain counted when the phase begins: the planwaits line prints their growth to the end of the phase.
+	var plan_waits: int = statistics["plan_wait_count"]
+	var plan_wait_sum: int = statistics["plan_wait_usec_sum"]
+	if p.frame == 1:
+		p.plan_waits = plan_waits
+		p.plan_hits = int(statistics["plan_wait_hits"])
+		p.plan_wait_sum = plan_wait_sum
+	elif plan_waits > p.waited:
+		# Waits ended in the update before this frame, and the longest of them took what the time grew by when it was one: an update ends one wait at most.
+		p.plan_wait_max = maxi(p.plan_wait_max, (plan_wait_sum - p.waited_sum) / (plan_waits - p.waited))
+	p.waited = plan_waits
+	p.waited_sum = plan_wait_sum
 	p.probe = maxi(p.probe, Time.get_ticks_usec() - probe)
 	# What the cgroup has counted when a phase that reports begins, read outside the time of the probe: the quota line prints its growth to the end of the phase.
 	if quota and p.frame == 1 and not p.trace.is_empty():
@@ -539,7 +586,7 @@ func _shown(stroke: Stroke) -> bool:
 
 
 func _report(phase: String, p: Dictionary) -> void:
-	# The quota line comes before the `PROBE` line, read as the phase has calmed.
+	# The quota line comes before the `PROBE` line, read as the phase has calmed, and the line of the plan waits after it.
 	if quota:
 		_report_quota(p)
 	# The time to calm counts from the arrival, the teleport or the last frame of the flight.
@@ -564,6 +611,7 @@ func _report(phase: String, p: Dictionary) -> void:
 	var dispatch: int = int(statistics["runner_dispatch_usec"]) - p.dispatch
 	var runner_task: int = int(statistics["runner_task_usec"]) - p.runner_task
 	var queue_max: int = maxi(p.queue_max, int(statistics["queue_max"]))
+	_report_plan_waits(p, statistics)
 	print("PROBE %s max_fps=%d budget=%d budget_msec=%d threads=%d profile=%s retain=%d hardware_threads=%d pool_threads=%d calm_ms=%.1f worst_ms=%.1f over18=%d over25=%d probe_us=%d publish_usec_max=%d publish_usec_sum=%d render_ops=%d render_uploads=%d publish_usec_op=%.0f publish_usec_upload=%.0f resident_mesh_bytes=%d retained_mesh_bytes=%d stream_starved_updates=%d longest_stream_starved_run=%d blocks_loaded=%d meshes_built=%d load_usec=%d mesh_usec=%d runner_parked_usec=%d runner_dispatch_usec=%d runner_task_usec=%d queue_max=%d publish_collider_usec_sum=%d publish_collider_usec_max=%d publish_free_usec_sum=%d publish_free_usec_max=%d publish_array_usec_sum=%d publish_array_usec_max=%d" % [
 		phase, Engine.max_fps, budget, budget_msec, threads, profile, int(retaining), VoxelEngine.get_hardware_threads(), int(pool.thread_count),
 		calm, p.worst * .001, p.over18, p.over25, p.probe, p.publish, p.publish_sum, p.ops, p.uploads,
@@ -630,6 +678,18 @@ func _report_quota(p: Dictionary) -> void:
 	print("PROBE quota %s nr_periods=%d nr_throttled=%d throttled_usec=%d" % [phase,
 		int(after["nr_periods"]) - int(before["nr_periods"]), int(after["nr_throttled"]) - int(before["nr_throttled"]),
 		int(after["throttled_usec"]) - int(before["throttled_usec"])])
+
+
+# The line of the plan waits before the `PROBE` line of a phase, after the
+# quota line: how many updates stood waiting for a plan the planner thread
+# was asked for on an empty pool from the first frame of the phase to the
+# frame it calmed on, how many of them got the plan within the wait, and how
+# long they stood waiting, in microseconds, in all and at the longest. The
+# phase is named as the quota line names it.
+func _report_plan_waits(p: Dictionary, statistics: Dictionary) -> void:
+	print("PROBE planwaits %s waits=%d hits=%d usec_sum=%d usec_max=%d" % [p.trace,
+		int(statistics["plan_wait_count"]) - p.plan_waits, int(statistics["plan_wait_hits"]) - p.plan_hits,
+		int(statistics["plan_wait_usec_sum"]) - p.plan_wait_sum, p.plan_wait_max])
 
 
 func _print_stroke(stroke: Stroke) -> void:

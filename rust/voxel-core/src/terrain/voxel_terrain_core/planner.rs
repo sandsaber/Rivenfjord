@@ -4,6 +4,7 @@
 use super::*;
 use std::sync::mpsc::{self, Receiver, SyncSender, TryRecvError};
 use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
 
 struct Request {
     settings: LodClipboxSettings,
@@ -15,6 +16,9 @@ struct Request {
     acceptances: Vec<CoverageInput>,
     deferred: Vec<MeshBlockLocation>,
     consumed: usize,
+    /// How long the planner thread waits before it prepares the request.
+    #[cfg(test)]
+    slow_down: Duration,
 }
 
 pub(super) struct CoveragePlan {
@@ -34,6 +38,14 @@ pub(super) struct Plan {
 }
 
 type ResultPlan = Result<Plan, VoxelTerrainRuntimeError>;
+
+/// What one ask for a plan gives: the plan to commit when one is ready, and
+/// whether the ask sent a request to the planner thread. A struct, not an
+/// enum: `Plan` is by far the larger part.
+pub(super) struct SoughtPlan {
+    pub plan: Option<Plan>,
+    pub asked: bool,
+}
 
 impl Request {
     fn prepare(self) -> ResultPlan {
@@ -119,6 +131,12 @@ impl Worker {
             .name("voxel-lod-plan".into())
             .spawn(move || {
                 while let Ok(request) = requests.recv() {
+                    // A test holds the planner back, to leave a request in
+                    // flight or past the wait.
+                    #[cfg(test)]
+                    if !request.slow_down.is_zero() {
+                        std::thread::sleep(request.slow_down);
+                    }
                     if results.send(request.prepare()).is_err() {
                         break;
                     }
@@ -141,6 +159,21 @@ impl Worker {
         if self.pending && self.ready.is_none() {
             self.ready = self.receiver.recv().ok();
         }
+    }
+
+    /// Blocks up to `timeout` for the reply to the request in flight, and
+    /// keeps it for [`Self::result`]. Whether a plan came: a reply that is
+    /// an error is no plan. It and a planner thread that is gone answer as a
+    /// timeout does: the next `result` tells of them, as it does without the
+    /// wait.
+    fn wait_timeout(&mut self, timeout: Duration) -> bool {
+        if !self.pending {
+            return false;
+        }
+        if self.ready.is_none() {
+            self.ready = self.receiver.recv_timeout(timeout).ok();
+        }
+        self.ready.as_ref().is_some_and(|plan| plan.is_ok())
     }
 
     fn result(&mut self) -> Result<Option<ResultPlan>, ()> {
@@ -183,6 +216,99 @@ impl VoxelTerrainCore {
 
     pub fn threaded_update_enabled(&self) -> bool {
         self.planner.is_some()
+    }
+
+    /// The wait for a plan on an idle pool as it was measured on K, in
+    /// microseconds: headless, on one x86 core. There the update that
+    /// planned, committed and gave out the arrival took 2.06–2.08 ms as a
+    /// whole (`research/rd05-new-math/facts/round-4/trace-K-arm-B-{1,2,3}.txt`,
+    /// `TRACE arrival f=2`: 2081, 2057 and 2068 µs) and the planner alone
+    /// 0.5–2.7 ms, so 4000 covers a plan there and is a quarter of a frame.
+    ///
+    /// What it cost there, with the planner thread on
+    /// (`research/rd05-new-math/facts/round-4.md`, "The prototype, second
+    /// attempt"): a moving viewer asks for a plan in every update, so in a
+    /// flight the wait was taken in 268–301 frames of 300 and the main thread
+    /// stood 0.5–1.8 ms a frame, 6.7–6.9 % of the run; the worst frame of a
+    /// fast step of the ladder came to 47 ms, from 31–41; at the teleport one
+    /// of the three waits was a miss in every run. A planner that does not
+    /// answer within the wait costs the whole of it, 4.07 ms, and gains
+    /// nothing. The value is fitted to that machine: on a slower core a plan
+    /// costs more than the wait and every wait is a miss, by estimates made
+    /// for other code (`research/rd05-new-math/survey/measures.md`), not
+    /// measured, and nothing is measured with a render on the main thread.
+    /// On K the plan made on the owner, the planner thread off, gave the same
+    /// time to calm at the arrival and at the teleport: with the pool empty
+    /// the wait is that same work on another thread, waited for.
+    pub const IDLE_POOL_PLAN_WAIT_USEC: u64 = 4000;
+
+    /// How long an update waits for the plan it has just asked the planner
+    /// thread for when the pool is empty, in microseconds. Zero by default,
+    /// which is today's behaviour: the plan is committed by the next update.
+    pub fn idle_pool_plan_wait_usec(&self) -> u64 {
+        self.idle_pool_plan_wait_usec
+    }
+
+    /// See [`Self::idle_pool_plan_wait_usec`]. An update that has just sent
+    /// a request to the planner thread, and whose pool has nothing queued or
+    /// running, waits up to `microseconds` for the plan and commits it, when
+    /// it comes and is still current, in the same update: its loads and
+    /// meshes are given out a frame sooner. The owner holds no lock of the
+    /// core and calls nothing of the engine while it waits. A busy pool, a
+    /// plan asked for by an earlier update and a paused or a shutting-down
+    /// terrain are as without it.
+    ///
+    /// The price is the owner's time, and a moving viewer asks for a plan in
+    /// every update: in a flight the wait is taken nearly every update, the
+    /// plan in every update where without the wait it is in every other, and
+    /// a planner that does not answer within the wait costs the whole of it,
+    /// for nothing. What that came to on K is in [`Self::IDLE_POOL_PLAN_WAIT_USEC`].
+    ///
+    /// # Examples
+    ///
+    /// A terrain of several levels, its planner thread on, given the wait as
+    /// it was measured on K:
+    ///
+    /// ```
+    /// use std::sync::Arc;
+    /// use voxel_core::engine::MeshingDependency;
+    /// use voxel_core::math::{Box3i, Vector3i};
+    /// use voxel_core::meshers::TransvoxelMesher;
+    /// use voxel_core::storage::VoxelData;
+    /// use voxel_core::streams::MemoryStream;
+    /// use voxel_core::terrain::lod_clipbox::LodClipboxSettings;
+    /// use voxel_core::terrain::VoxelTerrainCore;
+    ///
+    /// let mut data = VoxelData::new();
+    /// data.set_bounds(Box3i::new(Vector3i::splat(-256), Vector3i::splat(512)));
+    /// let mesher = Arc::new(TransvoxelMesher::new());
+    /// let mut core = VoxelTerrainCore::new_variable_lod(
+    ///     data,
+    ///     Arc::new(MemoryStream::new()),
+    ///     MeshingDependency::new(mesher, None),
+    ///     LodClipboxSettings {
+    ///         data_block_size: 16,
+    ///         mesh_block_size: 16,
+    ///         lod_count: 3,
+    ///         lod0_distance_voxels: 16,
+    ///         secondary_distance_voxels: 16,
+    ///         unload_hysteresis_blocks: 2,
+    ///     },
+    /// )
+    /// .unwrap();
+    /// core.set_threaded_update_enabled(true).unwrap();
+    /// core.set_idle_pool_plan_wait_usec(VoxelTerrainCore::IDLE_POOL_PLAN_WAIT_USEC);
+    /// assert_eq!(core.idle_pool_plan_wait_usec(), VoxelTerrainCore::IDLE_POOL_PLAN_WAIT_USEC);
+    /// ```
+    pub fn set_idle_pool_plan_wait_usec(&mut self, microseconds: u64) {
+        self.idle_pool_plan_wait_usec = microseconds;
+    }
+
+    /// Test only: how long the planner thread waits before it prepares each
+    /// request it is sent.
+    #[cfg(test)]
+    pub(super) fn slow_down_planner_for_test(&mut self, delay: Duration) {
+        self.planner_slow_down_for_test = delay;
     }
 
     fn committed_viewers(&self) -> Result<Vec<ClipboxViewerUpdate>, VoxelTerrainRuntimeError> {
@@ -246,6 +372,9 @@ impl VoxelTerrainCore {
             acceptances: Vec::new(),
             deferred: Vec::new(),
             consumed: runtime.pending_mesh_acceptances.len(),
+            // Prepared here, by the owner.
+            #[cfg(test)]
+            slow_down: Duration::ZERO,
         }
         .prepare_update(update)
     }
@@ -306,6 +435,8 @@ impl VoxelTerrainCore {
             acceptances,
             deferred,
             consumed,
+            #[cfg(test)]
+            slow_down: self.planner_slow_down_for_test,
         })
     }
 
@@ -356,18 +487,86 @@ impl VoxelTerrainCore {
             })
     }
 
+    /// The plan to commit now: `None` while the planner thread has one in
+    /// flight and when there is nothing to do. Never waits for the planner.
+    /// The updates ask through [`Self::plan_or_ask`]; this is the ask of the
+    /// tests that need no wait.
+    #[cfg(test)]
     pub(super) fn next_variable_plan(
         &mut self,
         viewers: Vec<ClipboxViewerUpdate>,
     ) -> Result<Option<Plan>, VoxelTerrainRuntimeError> {
+        Ok(self.plan_or_ask(viewers, Duration::ZERO)?.plan)
+    }
+
+    /// [`Self::next_variable_plan`], and whether the ask sent a request to
+    /// the planner thread. With a wait, an update that has just sent one
+    /// while its pool had nothing queued or running stands waiting for the
+    /// plan, up to `wait`: no task can be waiting on this thread then, and
+    /// the plan's tasks would else wait a whole update for it. A plan that
+    /// comes is taken as the next update would have taken it, checked
+    /// against the live state; one that is still current is returned, and
+    /// committed and given out in this update. A request sent by an earlier
+    /// update, a busy pool, a planner that does not answer in the wait and
+    /// one that answers with an error are as without it: the next update
+    /// takes that answer.
+    pub(super) fn plan_or_ask(
+        &mut self,
+        viewers: Vec<ClipboxViewerUpdate>,
+        wait: Duration,
+    ) -> Result<SoughtPlan, VoxelTerrainRuntimeError> {
+        // The request takes the viewers; the answer is checked against them.
+        let wait = if wait.is_zero() {
+            None
+        } else {
+            Some((wait, viewers_again(&viewers)?))
+        };
+        let sought = self.seek_plan(viewers)?;
+        let Some((wait, viewers)) = wait else {
+            return Ok(sought);
+        };
+        if sought.plan.is_some() || !sought.asked || self.task_runner.remaining_task_count() != 0 {
+            return Ok(sought);
+        }
+        self.stats.plan_wait_count = self.stats.plan_wait_count.saturating_add(1);
+        let started = Instant::now();
+        let plan_came = self
+            .planner
+            .as_mut()
+            .is_some_and(|worker| worker.wait_timeout(wait));
+        let waited = micros(started.elapsed());
+        self.stats.plan_wait_usec_sum = self.stats.plan_wait_usec_sum.saturating_add(waited);
+        self.stats.plan_wait_usec_max = self.stats.plan_wait_usec_max.max(waited);
+        if !plan_came {
+            // As without a wait: the next update takes the answer, a plan or
+            // an error.
+            return Ok(sought);
+        }
+        self.stats.plan_wait_hits = self.stats.plan_wait_hits.saturating_add(1);
+        self.seek_plan(viewers)
+    }
+
+    /// The plan ready to commit, or a request sent to the planner thread.
+    fn seek_plan(
+        &mut self,
+        viewers: Vec<ClipboxViewerUpdate>,
+    ) -> Result<SoughtPlan, VoxelTerrainRuntimeError> {
         let mut conflict = false;
         if let Some(worker) = self.planner.as_mut().filter(|worker| worker.pending) {
             match worker.result() {
-                Ok(None) => return Ok(None),
+                Ok(None) => {
+                    return Ok(SoughtPlan {
+                        plan: None,
+                        asked: false,
+                    })
+                }
                 Ok(Some(result)) => {
                     let plan = result?;
                     if self.plan_still_current(&plan, &viewers) {
-                        return Ok(Some(plan));
+                        return Ok(SoughtPlan {
+                            plan: Some(plan),
+                            asked: false,
+                        });
                     }
                     conflict = true;
                 }
@@ -385,7 +584,10 @@ impl VoxelTerrainCore {
                     paired.prev_state.clone_from(&paired.state);
                 }
             }
-            return Ok(None);
+            return Ok(SoughtPlan {
+                plan: None,
+                asked: false,
+            });
         }
         let request = self.plan_request(viewers)?;
         // A stream of edits replacing accepted revisions must not starve
@@ -399,15 +601,40 @@ impl VoxelTerrainCore {
             {
                 Ok(()) => {
                     worker.pending = true;
-                    Ok(None)
+                    Ok(SoughtPlan {
+                        plan: None,
+                        asked: true,
+                    })
                 }
                 Err(error) => {
                     self.planner = None;
-                    error.0.prepare().map(Some)
+                    Ok(SoughtPlan {
+                        plan: Some(error.0.prepare()?),
+                        asked: false,
+                    })
                 }
             }
         } else {
-            request.prepare().map(Some)
+            Ok(SoughtPlan {
+                plan: Some(request.prepare()?),
+                asked: false,
+            })
         }
     }
+}
+
+/// A copy of the viewers a request is built from, which the request takes.
+fn viewers_again(
+    viewers: &[ClipboxViewerUpdate],
+) -> Result<Vec<ClipboxViewerUpdate>, VoxelTerrainRuntimeError> {
+    let mut copy = Vec::new();
+    copy.try_reserve_exact(viewers.len())
+        .map_err(|_| VoxelTerrainRuntimeError::CompletionDrainCapacityFailed)?;
+    copy.extend_from_slice(viewers);
+    Ok(copy)
+}
+
+/// The microseconds of a time the owner stood waiting.
+fn micros(waited: Duration) -> u64 {
+    u64::try_from(waited.as_micros()).unwrap_or(u64::MAX)
 }
