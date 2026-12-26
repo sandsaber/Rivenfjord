@@ -1,0 +1,123 @@
+TRACE cut f=1 dt_us=29651 window_us=13277 awake=0 moving=0
+TRACE cut f=2 dt_us=3210 window_us=50 awake=0 moving=0
+TRACE cut f=3 dt_us=16636 window_us=34 awake=0 moving=0
+TRACE cut f=4 dt_us=16647 window_us=24 awake=0 moving=0
+TRACE cut f=5 dt_us=16689 window_us=34 awake=0 moving=0
+TRACE cut f=6 dt_us=18011 window_us=28 awake=0 moving=0
+TRACE cut f=7 dt_us=15289 window_us=28 awake=0 moving=0
+TRACE cut f=8 dt_us=16673 window_us=33 awake=0 moving=0
+TRACE cut f=9 dt_us=16716 window_us=62 awake=0 moving=0
+TRACE cut f=10 dt_us=16629 window_us=44 awake=0 moving=0
+TRACE cut f=11 dt_us=16702 window_us=62 awake=0 moving=0
+TRACE cut f=12 dt_us=16656 window_us=44 awake=0 moving=0
+TRACE cut f=13 dt_us=16680 window_us=65 awake=0 moving=0
+TRACE cut f=14 dt_us=17513 window_us=271 awake=0 moving=0
+TRACE cut f=15 dt_us=16605 window_us=341 awake=0 moving=0
+TRACE cut f=16 dt_us=16596 window_us=271 awake=0 moving=0
+TRACE cut f=17 dt_us=16521 window_us=353 awake=0 moving=0
+TRACE cut f=18 dt_us=22141 window_us=5737 awake=0 moving=0
+TRACE cut f=19 dt_us=13681 window_us=2984 awake=12 moving=12
+TRACE cut f=20 dt_us=17834 window_us=3640 awake=12 moving=12
+TRACE cut f=25 dt_us=15105 window_us=4458 awake=20 moving=20
+TRACE cut f=30 dt_us=17333 window_us=6978 awake=24 moving=24
+TRACE cut f=35 dt_us=8747 window_us=5829 awake=29 moving=29
+TRACE cut f=40 dt_us=8962 window_us=5150 awake=36 moving=34
+TRACE cut f=45 dt_us=17898 window_us=6434 awake=36 moving=36
+TRACE cut f=50 dt_us=14861 window_us=5811 awake=36 moving=36
+TRACE cut f=55 dt_us=16974 window_us=6292 awake=36 moving=36
+TRACE cut f=60 dt_us=17742 window_us=7033 awake=36 moving=31
+TRACE cut f=65 dt_us=17984 window_us=7510 awake=36 moving=28
+TRACE cut f=70 dt_us=13906 window_us=6515 awake=36 moving=28
+TRACE cut f=75 dt_us=17329 window_us=8425 awake=36 moving=24
+TRACE cut f=80 dt_us=17719 window_us=7986 awake=36 moving=21
+TRACE cut f=85 dt_us=13791 window_us=7129 awake=36 moving=24
+TRACE cut f=90 dt_us=17597 window_us=7878 awake=29 moving=21
+TRACE cut f=95 dt_us=17903 window_us=8701 awake=29 moving=21
+TRACE cut f=100 dt_us=17568 window_us=7054 awake=29 moving=20
+TRACE cut f=105 dt_us=16349 window_us=7503 awake=29 moving=20
+TRACE cut f=110 dt_us=15997 window_us=7152 awake=29 moving=20
+TRACE cut f=115 dt_us=14641 window_us=6518 awake=29 moving=20
+TRACE cut f=120 dt_us=16295 window_us=6502 awake=25 moving=20
+TRACE cut f=125 dt_us=17155 window_us=6682 awake=25 moving=20
+TRACE cut f=130 dt_us=16233 window_us=5928 awake=24 moving=20
+TRACE cut f=135 dt_us=17264 window_us=6712 awake=24 moving=20
+TRACE cut f=140 dt_us=17517 window_us=6269 awake=24 moving=24
+TRACE cut f=145 dt_us=16549 window_us=6799 awake=24 moving=24
+TRACE cut f=150 dt_us=16475 window_us=6560 awake=24 moving=24
+TRACE cut f=155 dt_us=16964 window_us=6944 awake=24 moving=24
+TRACE cut f=160 dt_us=16355 window_us=6319 awake=24 moving=24
+TRACE cut f=165 dt_us=17727 window_us=6249 awake=24 moving=24
+TRACE cut f=170 dt_us=17193 window_us=6037 awake=24 moving=24
+TRACE cut f=175 dt_us=17473 window_us=6490 awake=24 moving=24
+TRACE cut f=180 dt_us=17428 window_us=6530 awake=24 moving=24
+TRACE cut f=185 dt_us=15254 window_us=6002 awake=24 moving=24
+TRACE cut f=190 dt_us=16190 window_us=6346 awake=24 moving=24
+TRACE cut f=195 dt_us=16825 window_us=6652 awake=24 moving=24
+TRACE cut f=200 dt_us=16127 window_us=6446 awake=24 moving=24
+TRACE cut f=205 dt_us=14977 window_us=6268 awake=24 moving=24
+TRACE cut f=210 dt_us=18165 window_us=6863 awake=24 moving=24
+TRACE cut f=215 dt_us=15437 window_us=6391 awake=24 moving=24
+TRACE cut f=220 dt_us=14239 window_us=6308 awake=24 moving=24
+TRACE cut f=225 dt_us=16644 window_us=6576 awake=24 moving=24
+TRACE cut f=230 dt_us=14824 window_us=6346 awake=24 moving=24
+TRACE cut f=235 dt_us=17178 window_us=6466 awake=24 moving=24
+TRACE cut f=240 dt_us=17122 window_us=6294 awake=24 moving=24
+TRACE cut f=245 dt_us=16633 window_us=6527 awake=24 moving=21
+TRACE cut f=250 dt_us=17158 window_us=6689 awake=24 moving=20
+TRACE cut f=255 dt_us=17747 window_us=7479 awake=24 moving=20
+TRACE cut f=260 dt_us=17415 window_us=6071 awake=24 moving=20
+TRACE cut f=265 dt_us=17648 window_us=6444 awake=24 moving=20
+TRACE cut f=270 dt_us=16284 window_us=5489 awake=24 moving=20
+TRACE cut f=275 dt_us=16599 window_us=5959 awake=24 moving=20
+TRACE cut f=280 dt_us=14992 window_us=5547 awake=24 moving=20
+TRACE cut f=285 dt_us=16218 window_us=5716 awake=24 moving=20
+TRACE cut f=290 dt_us=16802 window_us=6060 awake=24 moving=20
+TRACE cut f=295 dt_us=16270 window_us=5451 awake=24 moving=20
+TRACE cut f=300 dt_us=16921 window_us=6331 awake=24 moving=20
+TRACE cut f=305 dt_us=15996 window_us=5992 awake=24 moving=20
+TRACE cut f=310 dt_us=16733 window_us=5749 awake=24 moving=20
+TRACE cut f=315 dt_us=17232 window_us=7025 awake=24 moving=20
+TRACE cut f=320 dt_us=16071 window_us=5500 awake=24 moving=20
+TRACE cut f=325 dt_us=15729 window_us=5703 awake=24 moving=20
+TRACE cut f=330 dt_us=16350 window_us=6166 awake=24 moving=20
+TRACE cut f=335 dt_us=16342 window_us=5844 awake=24 moving=20
+TRACE cut f=340 dt_us=17032 window_us=5836 awake=24 moving=20
+TRACE cut f=345 dt_us=16078 window_us=6388 awake=24 moving=20
+TRACE cut f=350 dt_us=17540 window_us=6072 awake=24 moving=20
+TRACE cut f=355 dt_us=15172 window_us=5412 awake=24 moving=12
+TRACE cut f=360 dt_us=17155 window_us=5764 awake=16 moving=12
+TRACE cut f=365 dt_us=16534 window_us=5663 awake=16 moving=12
+TRACE cut f=370 dt_us=17675 window_us=5732 awake=16 moving=12
+TRACE cut f=375 dt_us=17110 window_us=6197 awake=16 moving=16
+TRACE cut f=380 dt_us=16693 window_us=6157 awake=16 moving=16
+TRACE cut f=385 dt_us=16397 window_us=5448 awake=16 moving=16
+TRACE cut f=390 dt_us=16837 window_us=5321 awake=16 moving=16
+TRACE cut f=395 dt_us=16021 window_us=5932 awake=16 moving=16
+TRACE cut f=400 dt_us=15563 window_us=6022 awake=16 moving=16
+TRACE cut f=405 dt_us=16370 window_us=5319 awake=16 moving=16
+TRACE cut f=410 dt_us=16577 window_us=5693 awake=16 moving=16
+TRACE cut f=415 dt_us=15948 window_us=5233 awake=16 moving=16
+TRACE cut f=420 dt_us=18101 window_us=6171 awake=16 moving=16
+TRACE cut f=425 dt_us=16687 window_us=5847 awake=16 moving=16
+TRACE cut f=430 dt_us=15694 window_us=5328 awake=16 moving=16
+TRACE cut f=435 dt_us=16477 window_us=5792 awake=16 moving=16
+TRACE cut f=440 dt_us=17413 window_us=6550 awake=16 moving=16
+TRACE cut f=445 dt_us=16066 window_us=5602 awake=16 moving=16
+TRACE cut f=450 dt_us=18040 window_us=6255 awake=16 moving=16
+TRACE cut f=455 dt_us=15905 window_us=5432 awake=16 moving=16
+TRACE cut f=460 dt_us=17515 window_us=6535 awake=16 moving=16
+TRACE cut f=465 dt_us=15954 window_us=5164 awake=16 moving=16
+TRACE cut f=470 dt_us=18686 window_us=7109 awake=0 moving=0
+TRACE thread tid=2684323 comm=godot group=main
+TRACE thread tid=2684326 comm=godot group=other
+TRACE thread tid=2684327 comm=WorkerThread 0 group=jobs
+TRACE thread tid=2684328 comm=WorkerThread 1 group=jobs
+TRACE thread tid=2684329 comm=WorkerThread 2 group=jobs
+TRACE thread tid=2684330 comm=libusb_event group=other
+TRACE thread tid=2684331 comm=libusb group=other
+TRACE thread tid=2684332 comm=godot group=other
+TRACE thread tid=2684333 comm=godot group=other
+TRACE thread tid=2684335 comm=godot group=pool
+TRACE thread tid=2684336 comm=voxel-lod-plan group=pool
+TRACE thread tid=2684338 comm=RivenBake-0 group=pool
+TRACE proc sweeps=5 read_us_max=939 read_us_sum=3018
