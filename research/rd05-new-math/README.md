@@ -1574,6 +1574,167 @@ the quick checks.
   whether its code holds the fourth to the ninth point as written here,
   the scribe does not say.
 
+**The prototype's second attempt, written before it is measured.** The first
+attempt of the prototype of
+[paging-plan-same-tick](hypotheses/paging-plan-same-tick.md) flew with the
+wait switched off. The reviewer's third item asked for the default **0 = as
+today** before the measurement — rightly, by the scenario's word — and the
+engineer set it so; but the task of that attempt allowed no file of the
+binding and none of the probe, so it had neither a setter to switch the wait
+on with nor a flag to ask for it, and the session set the base against the
+base ([5.7, The prototype](5.7-arms-of-round-4.md#the-prototype), its items
+2 and 4). **So the hypothesis is not refuted: it was not measured.** The
+second attempt is written down here, before its measurement. **It is the
+lead's decision; the owner was not asked.** *"The lead"* is the word of the
+task, as under the rule's fourth point. What follows is the scenario's word
+as it handed it to the scribe — the four points with their names and their
+numbers; what the scribe checked itself is the last block.
+
+**The rule of the attempt, as the scenario gave it:**
+
+1. **The wait** — a mechanism in the core with the default **0**, switched
+   on by the binding's setter `set_idle_pool_plan_wait_usec`. The probe
+   gets the flag `--plan-wait=<µs>` and the line `PROBE planwaits <phase>
+   waits=<n> hits=<n> usec_sum=<n> usec_max=<n>`: how many times an update
+   waited for a plan with the pool empty, how many times it waited and got
+   the plan, and how long it waited.
+2. **One library.** The base — the same library with the lever off (the
+   default; its "as today" is held by the test
+   `without_a_wait_the_plan_comes_in_the_next_update`); the candidate — the
+   lever on, **W = 4000 µs**; the session — base ×3, candidate ×3, base ×3.
+   **This departs from the ninth point of the supplement**, which has a
+   prototype judged in one session of two libraries; the departure is
+   written down here, before the measurement.
+3. **The judge** — the fifth and the sixth point of the supplement, the
+   same.
+4. **If the candidate wins and the confirmer gives *keep***, what is
+   accepted into the tree is the mechanism with the default **0**. Whether
+   the wait is switched on by default, or in the demo on the weak profile,
+   is the owner's decision; the round brings him the numbers.
+
+**Where the values are, and what the draft holds beside the rule.** In the
+scenario's draft, `.zcode/workflow-drafts/poc-new-math-seed.dwf.ts` —
+ignored by git and on this machine alone, as for the rule — as it stood at
+09:51:47 of 2026-12-26, its second attempt at `:5134-5389`. Written down
+now, before anything of it is measured:
+
+- **Nothing of the attempt is built until this paragraph is in the tree.**
+  If the README does not change after two asks of the scribe, the attempt is
+  "not started" (`:5158`, `:5184-5203`); else the paragraph is committed and
+  pushed first (`:5204-5206`), and only then is the engineer asked
+  (`:5208-5223`) — to build the wait again, since the code of the first
+  attempt is in no tree, and to add what it lacked.
+- **The values.** `R4C_WAIT_USEC = 4000` (`:5136`). The base's arm has no
+  flag of its own and the candidate's has one, `--plan-wait=4000`, both on
+  K's own period (`:5137-5138`, `:4119`). The library is built once, before
+  the series (`:5256`, `:4098-4106`); then the base ×3 (`:5258`), the
+  candidate ×3 (`:5260`) and the base ×3 (`:5272`), each run with the
+  standing flags of the arms and a trace beside (`:3918`, `:4124-4155`).
+- **The judge is the arms'.** `judgeArmR4` on the candidate against the six
+  runs of the base (`:5285`; the function at `:3982-4027`) and
+  `sessionHoldsR4` on the base before and after (`:5275`; `:4030-4042`); a
+  win is the verdict's and the session's together (`:5286`). A run passes
+  on its exit status, its four phase lines, ten edit lines, a `PROBE sweep`
+  line a step and neither `SCRIPT ERROR` nor `ERROR` (`:4166`).
+- **Kept only on *keep* and a green smoke run** (`:5348-5359`): then what
+  is committed is what changed under `rust/` and in the facts, and it is
+  pushed. On *rework* the engineer repairs, the library is built again and
+  the candidate's three fly again against the base's six (`:5331-5347`). On
+  *drop*, on no win and on a smoke run that is not green the attempt is
+  reverted, and the demo's library is built from the tree again
+  (`:5361-5373`).
+- **A series that did not pass is not judged, and the attempt is reverted**
+  (`:5273-5276`, `:5309`, `:5365-5373`): the candidate passes with three of
+  three runs, each base with two of three at least. A run of the candidate
+  that did not pass is repaired once, the library is built again and the
+  candidate's three fly again (`:5261-5271`).
+- **More than the four points say** — the scenario's words to the engineer;
+  whether they are made is the engineer's and the reviewer's: a field
+  `plan_wait=<n>` in the `PROBE build=…` line; the `planwaits` line before
+  each `PROBE` line of the four phases and each `PROBE sweep`, its values
+  the growth since the start of the phase or of the step's flight and
+  `usec_max` the longest since the phase's start, as the `PROBE quota` line
+  (`:5220`); four counters in the terrain's statistics — `plan_wait_count`,
+  `plan_wait_hits`, `plan_wait_usec_sum` and `plan_wait_usec_max` (`:5218`);
+  a getter (`:5219`); the constant
+  `VoxelTerrainCore::IDLE_POOL_PLAN_WAIT_USEC = 4000` (`:5216`); four tests
+  more than the one named (`:5217`).
+- **Less than the ninth point says.** The draft calls no bench for the
+  attempt, and no whole check in round 4: `verify.sh` is called at four
+  places, all before `:3034` (`:633`, `:1412`, `:2011`, `:2929`). The smoke
+  run is `rust/voxel-gdext/smoke_test/run_smoke_test.sh
+  --script-callbacks` (`:2145-2152`); the quick checks after the engineer
+  are the four of `GATES` (`:991-996`, `:1019-1027`).
+- **Where its numbers will be.** In `facts/round-4.md`, under "The
+  prototype, second attempt" — the raw lines of the nine runs, the verdict
+  by the rule, and the outcome (`:5298-5312`, `:5377`); the traces as
+  `trace-K-wait-off-a-<n>.txt`, `trace-K-wait-on-<n>.txt` and
+  `trace-K-wait-off-b-<n>.txt` (`:4190`, `:5258`, `:5260`, `:5272`).
+
+**Readings of the attempt's words, the scribe's.** *The fifth and the sixth
+point*: the fifth opens with "the session holds", which is the fourth
+point's test, so the fourth is in by the fifth's words, and "the base of the
+session" is the six runs with the lever off. *After a repair, two
+libraries*: three of the base fly before the candidate (`:5258`) and three
+after it (`:5272`), and none of the six flies again. The library is built
+again after every repair of the engineer — of a run that did not pass
+(`:5270`) and of the confirmer's *rework* (`:5338`) — and only the
+candidate's three fly again, on the library after the repair. After the
+first kind the base's first three flew on the library before the repair and
+its last three on the one after; after the second kind all six flew on the
+one before. Whether the two then "differ in this change alone", as the ninth
+point asks, is not written. *That the wait flew*: the fifth and the sixth
+point do not look at the `planwaits` line. A *no win* of the candidate is a
+measurement of the wait only when its `planwaits` lines show a wait that got
+its plan; without that it is the first attempt again. The board of the
+hypothesis reads it so — *Выигрыша нет* only when the wait stood and hit,
+else *Переработать* (`:5381-5388`); the judge does not (`:3982-4027`). *The
+name*: the note of the hypothesis designs its field as `inline_plan_wait_usec`,
+"0 = today" ([the note](hypotheses/paging-plan-same-tick.md), its
+Experiment); the attempt names it `idle_pool_plan_wait_usec` (`:5216`). The
+note is not rewritten by this paragraph. *W*: the first attempt's, and its
+reason is there ([5.7](5.7-arms-of-round-4.md#the-prototype), its item 2).
+
+**What the scribe checked itself, reading only**, at 09:59 of 2026-12-26. It
+ran no `cargo`, no Godot and no script of the repository, and none of the
+quick checks.
+
+- **The tree.** `902f270` and clean when the scribe began. **None of the
+  attempt is in it.** At HEAD, under `rust/`, `git grep -F` finds no line
+  with `set_idle_pool_plan_wait_usec`, `idle_pool_plan_wait_usec`,
+  `IDLE_POOL_PLAN_WAIT`, `plan-wait`, `planwaits`,
+  `without_a_wait_the_plan_comes_in_the_next_update` or
+  `inline_plan_wait_usec` — 0 each. `rust/demo/tools/stream_probe.gd` (650
+  lines) has none of `idle_pool`, `plan_wait` and `wait_usec`
+  (`grep -c`, 0).
+- **Where the wait will stand, today.** `next_variable_plan` sends the
+  request to the planner thread and returns `Ok(None)`
+  (`rust/voxel-core/src/terrain/voxel_terrain_core/planner.rs:393-403`);
+  the answer is taken by a later call through a `try_recv` (`:146-158`);
+  `Worker::wait` blocks without a bound (`:140-144`). The owner commits only
+  a returned plan
+  (`rust/voxel-core/src/terrain/voxel_terrain_core.rs:12962-12966`) and
+  dispatches after it (`:12970`); the paused path returns before a plan is
+  asked for (`:12931-12938`). The binding's setter of the planner thread is
+  `rust/voxel-gdext/src/lod_terrain.rs:2203-2212`, its default off (`:543`).
+  The probe parses `--plan=inline`
+  (`rust/demo/tools/stream_probe.gd:238-239`) and prints its build line
+  (`:258`), which names the plan and the budget and no wait.
+- **Nothing of it measured.** `facts/round-4.md` has 1548 lines — the nine
+  runs of the first attempt at `:1527-1537`, the last heading at `:1542` —
+  and none of `plan-wait`, `planwaits` and the setter's name; nor do the 36
+  traces under `facts/round-4/`, the newest of 08:38:21. The demo's library
+  is of 08:44:03; under `rust/target/criterion` no file is newer than
+  20:34:11 of 2026-12-25.
+- **The code this run executes — not compared.** This scribe's task is the
+  draft's `:5175-5180`, read side by side. The lowered code under
+  `.zcode/workflow-runs/`, `dwfrun-191fb2bb….mjs`, is of 06:38:15: it holds
+  the first attempt (`R4_PROTO_ARM`) and none of the second — `R4C_`,
+  `r4cWait` and the four names give 0 each. **Whether the code the run will
+  execute holds the four points as written here, the scribe cannot say.**
+  The functions `judgeArmR4` and `sessionHoldsR4` were read in the draft
+  alone.
+
 ### Round 2: the parsing corrected, and the rule as it was applied
 
 **The parsing.** What Criterion prints and what round 1 lost of it is under
