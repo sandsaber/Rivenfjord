@@ -2,6 +2,8 @@ extends Node3D
 ## Pool for RivenVolume fragments and disconnected structural pieces. Put this
 ## under an unscaled world node. Keep source IDs stable across streaming loads.
 ## Actor batches share the install budget with the ordinary spawn queue.
+# Seconds until a kept body is asked about again.
+const KEPT_FOR := 5.0
 const Body = preload("res://addons/rivenfjord/debris_body.gd")
 const State = preload("res://addons/rivenfjord/debris_state.gd")
 const Assembly = preload("res://addons/rivenfjord/debris_assembly.gd")
@@ -28,6 +30,10 @@ signal secondary_hit(source_id: String, target_id: String, generation: int)
 ## Zero disables damage from moving debris. Each piece gets one contact.
 @export_range(0, 4) var chain_depth := 0
 @export_range(0.1, 4.0, 0.1) var secondary_radius := 1.1
+
+## Answers for a body whether it must not vanish yet. One that is kept does not
+## expire, and makes room only once no other body at rest is left.
+var keeps: Callable
 
 # Prepared bodies remain frozen, invisible and outside all collision layers.
 # Only the actor that owns a batch may publish it alongside its static tiles.
@@ -201,8 +207,8 @@ func available_count(for_actor: Node = null) -> int:
 	return maxi(0, max_bodies - _active.size() - _queued.size() - _reserved - _staged - held)
 
 
-## Retire bodies at rest, the lightest first, until `slots` are free or none
-## is left at rest. Call it before a hit that should not be refused for what
+## Retire bodies at rest, the lightest first and kept ones last, until `slots`
+## are free or none is left at rest. Call it before a hit that should not be refused for what
 ## earlier ones left behind. Moving bodies, edited ones and `struck` stay.
 ## Returns the free slots.
 func make_room(slots: int, struck: Body = null) -> int:
@@ -214,6 +220,10 @@ func make_room(slots: int, struck: Body = null) -> int:
 				and not (struck and body.assembly and body.assembly == struck.assembly):
 			resting.append(body)
 	resting.sort_custom(func(a: Body, b: Body) -> bool: return a.mass < b.mass)
+	if keeps.is_valid():
+		var kept := resting.filter(keeps)
+		resting = resting.filter(func(body: Body) -> bool: return not kept.has(body))
+		resting.append_array(kept)
 	for body in resting:
 		if available_count() >= slots:
 			break
@@ -1319,7 +1329,10 @@ func _process(delta: float) -> void:
 		elif body.remaining > 0:
 			body.remaining -= delta
 			if body.remaining <= 0:
-				_retire(body, "expired")
+				if keeps.is_valid() and keeps.call(body):
+					body.remaining = KEPT_FOR
+				else:
+					_retire(body, "expired")
 	while _active.size() > maxi(1, max_bodies):
 		if not _evict():
 			break

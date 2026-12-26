@@ -820,5 +820,10 @@ func unsupported_ids() -> Array[String]:
 	return result
 
 
+## The pose and the relative mass a piece was built with.
+func built_as(id: String) -> Array:
+	return [_cold[id][1], _original[_index[id]]] if _index.has(id) else []
+
+
 func is_gone(id: String) -> bool:
 	return _removed.has(id)

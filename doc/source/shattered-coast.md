@@ -200,7 +200,10 @@ to a new process at the saved tick.
 Within each object, Rust checks face-connected solid cells against the
 joints it still rests on. Cut a beam twice and the middle falls. Cut it
 once and each half falls too, unless its weight still lies over its own
-end. The same rule takes a bridge span that lost one of its piers.
+end. The same rule lets go of a whole beam or a bridge span that lost one
+of its supports. The neighbours can still jam it: two spans between the
+bank and the tower lean on each other like an arch and only sag. Such a
+piece does not expire while it hangs there, and a hit can bring it down.
 Between objects, a directed graph links parts to their supports. Losing a
 contact can break a link. An alternative connected support can carry the
 load. A narrow, connected pier can still fail if the weight above it

@@ -54,7 +54,9 @@ rejected one publication. The 64-body limit is unchanged.
   outside its seats than that of the intact member. It then transmits no
   load, so the edge of a capital does not tip under a span that is leaving
   it. The [check](../demo/tools/balance_check.gd) covers beams, spans,
-  pieces built out of a wall and an end let into the ground.
+  pieces built out of a wall and an end let into the ground. The graph
+  does not know what touches a piece from the side. A span, a gate or a
+  roof that its neighbours jam becomes a body and hardly moves.
 - The [section calculation](../voxel-core/src/destruction/load.rs)
   caches six double-precision moments per original height on first
   demand, 48 bytes per row. Subsequent queries adjust the original

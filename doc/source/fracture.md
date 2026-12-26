@@ -1088,7 +1088,8 @@ Use `pool.owns(hit.collider)` to route a moving-body ray hit to
 `pool.sculpt(hit, radius, add)`. This path supports spherical cuts and
 additions. The largest connected piece keeps the body when it splits.
 Set `lifetime = 0` to disable timed retirement. The `max_bodies` limit
-still applies. Listen to `retired(source_id, reason)` for eviction,
+still applies. Set `keeps` to a `Callable` that answers for a body whether
+it must not vanish yet: it then does not expire and makes room last. Listen to `retired(source_id, reason)` for eviction,
 expiry, destruction, or a body the game freed (`freed`). `spawns_per_frame` and `activation_budget_us` limit
 body preparation per frame. Staged members install tiles and shapes in
 steps. A single native call can still exceed the budget. A staged batch

@@ -3,6 +3,7 @@ extends SceneTree
 ## was built with: half of a beam, or a span without one of its piers. What is
 ## built out of a wall stays, also with a nick in it, and a weight over the
 ## joint holds the free end, as the bank does with the first span of the bridge.
+## What its neighbours jam in its place does not vanish from there.
 const District = preload("res://fortress/district.gd")
 const BEAM := "Tie1"
 var failed := false
@@ -18,10 +19,11 @@ func _check(ok: bool, label: String) -> void:
 		push_error(label)
 
 
-func _open(saved: Dictionary) -> District:
+func _open(saved: Dictionary, yard := false) -> District:
 	var field := VoxelGeneratorFjord.new()
 	field.seed = 731
 	var district := District.new()
+	district.include_yard = yard
 	root.add_child(district)
 	district.setup(field, saved)
 	await _idle(district)
@@ -39,6 +41,10 @@ func _fallen(district: District, id: String) -> int:
 		if body.source_id == id:
 			samples += body.volume.solid_count()
 	return samples
+
+
+func _bodies(district: District, id: String) -> Array:
+	return district.debris.members().filter(func(body): return body.source_id == id)
 
 
 func _axis(box: AABB) -> Vector3:
@@ -67,6 +73,12 @@ func _halves() -> void:
 	var whole: int = beam.initial_solid_count
 	_check(beam.solid_count() == 0 and _fallen(district, BEAM) > whole * 0.8, "Half of a beam hangs on its own end")
 	_check(district.stats().failed == 0, "A release was refused")
+	var pose: Transform3D = district._graph.built_as(BEAM)[0]
+	for i in 150:
+		await physics_frame
+	for body in _bodies(district, BEAM):
+		var center: Vector3 = body.center_of_mass
+		_check((pose * center).y - (body.global_transform * center).y > 1.0, "A half was let go and did not fall")
 	var saved: Dictionary = JSON.parse_string(JSON.stringify(district.snapshot(), "", true, true))
 	var fallen := _fallen(district, BEAM)
 	district.free()
@@ -94,9 +106,15 @@ func _topple(district: District, id: String) -> void:
 
 func _pier() -> void:
 	var district := await _open({})
+	district.debris.lifetime = 1.0
 	await _topple(district, "Pier2")
 	for id in ["Span1", "Span2"]:
-		_check(district.actor(id).solid_count() == 0 and _fallen(district, id) > 0, id + " hangs on one pier")
+		_check(district.actor(id).solid_count() == 0 and _fallen(district, id) > 0, id + " still counts as standing")
+	for i in 240:
+		await physics_frame
+	# The two lean on each other, the capital that lay between them is rubble.
+	_check(not _bodies(district, "Span1").is_empty() and not _bodies(district, "Span2").is_empty(), "A jammed span vanished")
+	_check(_bodies(district, "Capital2").is_empty(), "Rubble must expire")
 	_check(not district._graph.is_gone("Capital3"), "The span took the capital under its other end along")
 	await _topple(district, "Pier1")
 	_check(not district._graph.is_gone("Span0"), "The bank holds Span0")
@@ -140,9 +158,10 @@ func _built_in() -> void:
 
 func _run() -> void:
 	create_timer(50).timeout.connect(func(): quit(2))
-	var district := await _open({})
-	_intact(district)
-	district.free()
+	for yard: bool in [false, true]:
+		var district := await _open({}, yard)
+		_intact(district)
+		district.free()
 	await _halves()
 	await _stub()
 	await _pier()

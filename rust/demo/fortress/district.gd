@@ -11,6 +11,9 @@ const Debris = preload("res://addons/rivenfjord/debris.gd")
 const LAYER := 8
 const CENTER := Vector3(-65, 24, -54)
 const MATERIALS := ["stone", "wood", "brick", "concrete", "metal", "glass"]
+# A body this large that is still this near to where it was built hangs there.
+const HANGING_SHARE := 0.25
+const HANGING_DISTANCE := 0.5
 const MAX_JOBS := 10
 const PITCH := 0.25
 const MARGIN := 2
@@ -142,6 +145,7 @@ func setup(generator: VoxelGeneratorFjord, saved: Dictionary, terrain: VoxelLodT
 	if feedback:
 		add_child(feedback)
 		debris.hard_contact.connect(feedback.landing)
+	debris.keeps = _hangs
 	debris.failed.connect(_failure)
 	debris.body_changed.connect(_body_changed)
 	debris.moving_split.connect(func(additional: int): _stats.collapsed += additional)
@@ -869,6 +873,16 @@ func _drop_tipping() -> bool:
 	_graph.let_go(going)
 	_recheck = not going.is_empty()
 	return _recheck
+
+
+# Neighbours can jam a piece where it was built, as two spans that lean on
+# each other. It moves when struck, but must not vanish from its place.
+func _hangs(body: Debris.Body) -> bool:
+	var built: Array = _graph.built_as(body.source_id)
+	if built.is_empty() or body.mass < HANGING_SHARE * built[1] * debris.density:
+		return false
+	var center := body.center_of_mass
+	return (body.global_transform * center).distance_to(built[0] * center) < HANGING_DISTANCE
 
 
 func _slots_for(pieces: Array[String]) -> int:
