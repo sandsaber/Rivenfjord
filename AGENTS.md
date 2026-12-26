@@ -26,7 +26,6 @@ The main Cargo workspace and independent packages under `rust/` include the foll
 |---|---|---|
 | [`voxel-core`](rust/voxel-core/) | The engine: math, storage, meshing, generation, terrain, streams, format. All hot paths. | **No** — pure Rust, `cargo test` without Godot. |
 | [`voxel-gdext`](rust/voxel-gdext/) | Thin Godot 4 GDExtension binding. `#[func]`/`#[var]` wrappers delegate to `voxel-core`; canonical compatibility is partial. | Yes — only crate depending on the `godot` crate. |
-| [`voxel-rapier`](rust/voxel-rapier/) | Opt-in 60 Hz rigid server and fixed-LOD terrain adapter. | No. |
 | [`riven-crowd`](rust/riven-crowd/) | Grid-based pedestrian routing with shared reservations and congestion forecasts. | No. |
 | [`tsan`](rust/tsan/) | ThreadSanitizer tests (concurrency / paging / locks). | No. |
 | [`voxel-jolt`](rust/voxel-jolt/) | Opt-in Jolt server using Oxijolt. Separate workspace with a native C++ build. | No. |
@@ -95,7 +94,7 @@ one:
 cargo build --workspace                 # build everything
 cargo test --workspace                  # run the current test inventory
 cargo clippy --workspace --all-targets  # must be warning-clean
-cargo fmt -p voxel-core -p voxel-gdext -p voxel-rapier -p riven-crowd -p tsan --check
+cargo fmt -p voxel-core -p voxel-gdext -p riven-crowd -p tsan --check
 cargo build -p voxel-core --target aarch64-linux-android   # cross-compile (pure-Rust core)
 ```
 
@@ -412,9 +411,8 @@ callbacks and general-purpose networked rigid replication remain deferred.
 The [live castle](rust/docs/LIVE_CASTLE.md) uses a local Jolt authority
 with fixed ownership. Test it with `python3 scripts/physics/check_live.py`
 and an extracted fixture directory from `rust/`. The
-[standalone Rapier pilot](rust/docs/SERVER_PHYSICS.md) is a separate
-workspace package outside the default build. The [native Jolt comparison](rust/docs/NATIVE_PHYSICS.md)
-uses a separate workspace. Run `cargo test --locked --release --manifest-path voxel-jolt/Cargo.toml`
+[native Jolt server](rust/docs/NATIVE_PHYSICS.md) uses a separate workspace.
+Run `cargo test --locked --release --manifest-path voxel-jolt/Cargo.toml`
 from `rust/` for its checks. The optional
 [compute baker](rust/docs/COMPUTE_PROBE.md) prepares small object templates.
 Rigid debris uses the project's Godot physics backend. The default core

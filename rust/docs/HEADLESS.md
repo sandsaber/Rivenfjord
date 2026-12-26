@@ -14,11 +14,8 @@ It opens no listening socket. Use a fresh world directory because the
 example edits the world it opens.
 
 The [standalone Jolt server](CASTLE_RESTART.md) supports damage, terrain
-collision updates and cold restart during a collapse. The [Rapier 3D pilot](SERVER_PHYSICS.md)
-remains available for pure Rust builds. Both run the
-[standalone comparison](NATIVE_PHYSICS.md) without Godot.
-Run `cargo run --locked --release -p voxel-rapier --example rigid_server`
-from `rust/`. The two-peer terrain example below has no rigid transport.
+collision updates and cold restart during a collapse. It also runs the
+[standalone replay](NATIVE_PHYSICS.md) without Godot. The two-peer terrain example below has no rigid transport.
 The playable Godot demo still uses Jolt.
 
 For two real TCP clients use the [live castle server](LIVE_CASTLE.md).

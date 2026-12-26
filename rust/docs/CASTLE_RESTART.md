@@ -60,7 +60,7 @@ Use server poses for network correction. The water is visual only.
   files up to 256 MiB into a new server. The game must supply source assets
   to display or edit saved voxel deltas.
 - [TerrainSync](../voxel-core/src/terrain/collision_sync.rs) shares fixed
-  LOD0 mesh publication across Jolt and Rapier. Save its snapshot alongside
+  LOD0 mesh publication with the core. Save its snapshot alongside
   the matching terrain if the owner stays alive. Reset the mapping before
   syncing a new owner whose revisions start over. The castle builds a
   larger seed-731 Fjord at startup so both falling towers can reach the
@@ -95,7 +95,6 @@ and FFmpeg. Build and install the [demo extension](INTEGRATION.md) in
 ```sh
 cargo build --locked --release --manifest-path voxel-jolt/Cargo.toml --bins
 cargo test --locked --release --manifest-path voxel-jolt/Cargo.toml
-cargo test --locked -p voxel-rapier --test terrain
 out=$(mktemp -d)
 godot --headless --path demo --fixed-fps 60 \
     --script "$PWD/scripts/physics/export.gd" -- "$out" restart

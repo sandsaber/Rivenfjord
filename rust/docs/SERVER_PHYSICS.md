@@ -1,100 +1,41 @@
 # Standalone rigid physics · stage 7a
 
-For the later comparison of **two native servers** on macOS and Android,
-see [stage 7b](NATIVE_PHYSICS.md). This page records the Godot-hosted
-Jolt baseline.
+Rapier 3D was the first standalone server. [Stage 7b](NATIVE_PHYSICS.md)
+then measured native Jolt against it. The ten-support collapse took 65 ms
+instead of 319 ms on an M5 Pro with four threads and 384 ms instead of
+2.5 s on a Galaxy A16 with one. Jolt became the server backend, and the
+Rapier package left the repository in December 2026. Revision `328a4ed7`
+is the last on `master` that has it. This page keeps the stage 7a record.
+For a server use [the Jolt castle](CASTLE_RESTART.md).
 
 Inspect the [measurements and input hashes](benchmarks/server-physics.json).
-The playable demo keeps Jolt. Use the optional Rust server when Godot is
-absent. Keep 60 Hz and start with four workers for one busy district on
-the tested desktop. The Galaxy A16 missed that budget under load.
 
-## Run without Godot
+## Handoff
 
-From `rust/` on Linux or macOS with the pinned Rust toolchain, run
-
-```sh
-cargo run --locked --release -p voxel-rapier --example rigid_server
-cargo test --locked -p voxel-rapier --all-targets
-cargo test --locked -p voxel-rapier --all-targets --features parallel
-cargo tree --locked -p voxel-core --edges normal
-```
-
-The example drops a body, checks impact speed and sleep, excavates its
-support and replaces it with a new generation. It prints `RIGID SERVER OK`
-after 270 ticks. With two paths it reads a local scene and writes a JSON
-trace. The separate [two-peer example](HEADLESS.md) still replicates terrain
-only. A plain workspace build omits the solver package. An explicit
-`--workspace` includes it. The default core tree contains neither Godot nor
-Rapier.
-
-The [adapter](../voxel-rapier/src/lib.rs) accepts trusted local data.
 The [handoff](../voxel-core/src/destruction/rigid.rs) carries SI units and
 xyzw unit quaternions. A member maps model coordinates to body coordinates.
 The body maps those to world coordinates. Linear velocity belongs to the
 centre of mass. Use the voxel mass, local centre and diagonal inertia.
 Collision geometry contributes no extra mass.
 
-1. Pump terrain updates and call `TerrainSync::sync` after publication on
-   a fixed LOD0 terrain with retained geometry. A fresh bridge owns the
-   server's whole terrain ID space. Pending edits keep the previous accepted
-   surface. Empty revisions, lost demand and unload remove it. Direct
-   `replace_terrain` also accepts explicit triangle meshes.
-2. Stage all retirements and births for the current tick in one
-   `Server::replace`. Slots count members, including compound children.
-   Retired body and member IDs require newer generations. Invalid requests
-   leave the old group intact. The host owns the sample partition.
-3. Call `step` once per tick, then read `states`. Each approaching member
-   pair yields the strongest point impulse once per contact episode.
-   `Hit::response` applies the core material threshold. The host decides
-   when to commit a fracture. No automatic secondary cuts run in the replay.
-4. Save `checkpoint()` with the matching terrain and object state. On
-   `Server::restore` reinstall terrain before the next step. The checkpoint
-   keeps poses, velocities, sleep flags, generations and contact pairs.
-   Rebuilding manifolds can wake a sleeping island. Handles and solver
-   caches stay local. Keep terrain IDs stable if resuming contact episodes.
-
-The tests cover real voxel fracture, mass and sample conservation, failed
-replacement, a full pool, contact identity on an offset member, fast
-collision at 250 m/s, sleep and reload, paging, excavation and reentry.
-The live Jolt motion checks (single, bridge, six and ten) and the capacity
-handoff check also passed. Network authority, peer reconciliation, late
-join and atomic recovery across all three stores belong to
-[stage 8](DESTRUCTION_PLAN.md#8-persistence-networking-and-release).
-
-## Replay the comparison
+## Export the scenes
 
 Build the [demo extension](INTEGRATION.md) into `demo/bin` first. Use Godot
-4.8, Python 3.9+ on macOS or Linux, and FFmpeg for the optional video.
-Use a fresh folder for each export.
+4.8 and a fresh folder for each export.
 
 ```sh
 out=$(mktemp -d)
-cargo build --locked --release -p voxel-rapier --features parallel --example rigid_server
 for scene in single bridge six ten; do
     godot --headless --path demo --fixed-fps 60 --script "$PWD/scripts/physics/export.gd" -- "$out" "$scene" || exit 1
 done
-python3 scripts/physics/compare.py "$out"
 ```
 
 The exporter uses the original castle cuts, seed 731 and medium collision
 profile. It freezes each group at handoff and collects the local static
-triangles after the cuts. Both solvers release all groups at tick zero
+triangles after the cuts. A solver releases all groups at tick zero
 against that same final scenery. Export order and terrain arrival may vary
-across runs. Compare engines within one export. The file hash identifies
-that input. The video restores the district meshes and drives them with
-the recorded four-worker transforms. Each camera restarts the same trace.
-The ambient track comes from the first camera pass. Playback shows
-simulation time, independent of capture speed.
-
-```sh
-for solver in jolt rapier; do
-    dir="$out/${solver:0:1}film"
-    godot --path demo --fixed-fps 60 --resolution 1920x1080 --write-movie "$dir.avi" \
-        --script "$PWD/scripts/physics/film.gd" -- "$out" "$solver" "$dir" > "$dir.log" 2>&1 || exit 1
-done
-bash scripts/physics/encode.sh "$out" "$out/comparison.mp4"
-```
+across runs. Compare runs within one export. The file hash identifies
+that input.
 
 ## Results · 21 December 2026
 
@@ -135,19 +76,9 @@ at six seconds. Investigate settling before sizing concurrent districts.
 
 ## Galaxy A16
 
-SM-A166B, Android 17, arm64. Build the Android binary with
-`ANDROID_API=24 bash scripts/android-build.sh --server --strip`. Copy the
-executable and unchanged scene files to a fresh device scratch directory.
-Run `RAYON_NUM_THREADS=4 toybox time -v ./rigid_server ten.json trace.json`
-and repeat with one worker. The static Linux executable also ran on the
+SM-A166B, Android 17, arm64. The static Linux executable also ran on the
 phone's Linux kernel, including the 270-tick check and the ten-support
 trace. A separate Linux distribution was not tested.
-
-```sh
-rustup target add aarch64-unknown-linux-musl
-CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld cargo build --locked \
-    --target aarch64-unknown-linux-musl --release -p voxel-rapier --features parallel --example rigid_server
-```
 
 | Native Rapier | Workers | p50 ms | p95 ms | p99 ms | Steps over 16.67 ms |
 |---|---:|---:|---:|---:|---:|

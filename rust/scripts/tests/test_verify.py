@@ -228,7 +228,7 @@ class VerifyScript(unittest.TestCase):
         self.stub("cargo", "python3")
         expected = workflow_cargo_commands() + [PYTHON_TESTS]
         clippy = "cargo clippy --locked -p voxel-gdext --all-targets --features script-callbacks -- -D warnings"
-        for failing, code in [(None, 0), ("cargo fmt -p voxel-core -p voxel-gdext -p voxel-rapier -p riven-crowd -p tsan --check", 101), (clippy, 1),
+        for failing, code in [(None, 0), ("cargo fmt -p voxel-core -p voxel-gdext -p riven-crowd -p tsan --check", 101), (clippy, 1),
                               ("cargo build --locked --workspace", 2), (PYTHON_TESTS, 3)]:
             with self.subTest(failing=failing):
                 result = self.verify(fail=failing, code=code)

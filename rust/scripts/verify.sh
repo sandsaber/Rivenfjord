@@ -113,7 +113,7 @@ if [[ -n "$WITH_API" ]]; then
 fi
 
 # The `verify` job of .github/workflows/rust.yml, in its order.
-run cargo fmt -p voxel-core -p voxel-gdext -p voxel-rapier -p riven-crowd -p tsan --check
+run cargo fmt -p voxel-core -p voxel-gdext -p riven-crowd -p tsan --check
 run cargo fmt --manifest-path standalone-world/Cargo.toml --check
 run cargo test --locked --manifest-path standalone-world/Cargo.toml
 run cargo clippy --locked --manifest-path standalone-world/Cargo.toml --all-targets -- -D warnings

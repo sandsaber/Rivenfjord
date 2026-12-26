@@ -17,8 +17,6 @@
 # Usage:
 #   ./android-build.sh                      # voxel-gdext release .so, aarch64 (device)
 #   ./android-build.sh --target x86_64-linux-android   # .so for emulator
-#   ./android-build.sh --server           # standalone Rapier replay executable
-#   ./android-build.sh --server-serial      # Rapier without the Rayon backend
 #   ./android-build.sh --jolt-server        # standalone Jolt replay executable
 #   ./android-build.sh --core               # voxel-core staticlib (.a) only
 #   ./android-build.sh --core --so          # voxel-core cdylib (.so)
@@ -55,8 +53,6 @@ while [[ $# -gt 0 ]]; do
         --a)         OUT_TYPE=staticlib; CRATE=core; shift;;
         --core)      CRATE=core; shift;;
         --gdext)     CRATE=gdext; shift;;
-        --server)    BINARY=server; shift;;
-        --server-serial) BINARY=serial; shift;;
         --jolt-server) BINARY=jolt; shift;;
         --test)      BINARY=test; NAME="$2"; shift 2;;
         --bench)     BINARY=bench; NAME="$2"; shift 2;;
@@ -158,19 +154,12 @@ esac
 
 OUTPUT_DIR="${CARGO_TARGET_DIR:-target}/$TARGET/$PROFILE"
 
-if [[ "$BINARY" == "server" || "$BINARY" == "serial" || "$BINARY" == "jolt" ]]; then
-    if [[ "$BINARY" == "jolt" ]]; then
-        export ANDROID_NDK_HOME="$NDK_ROOT"
-        export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-target}"
-        export RUSTFLAGS="$RUSTFLAGS -C link-arg=-lc++_static -C link-arg=-lc++abi -C link-arg=-llog"
-        cargo build --locked $CARGO_PROFILE_FLAG --target "$TARGET" --manifest-path voxel-jolt/Cargo.toml --bin jolt_server
-        OUT="$OUTPUT_DIR/jolt_server"
-    else
-        features=(--no-default-features)
-        if [[ "$BINARY" == "server" ]]; then features=(--features parallel); fi
-        cargo build --locked $CARGO_PROFILE_FLAG --target "$TARGET" -p voxel-rapier "${features[@]}" --example rigid_server
-        OUT="$OUTPUT_DIR/examples/rigid_server"
-    fi
+if [[ "$BINARY" == "jolt" ]]; then
+    export ANDROID_NDK_HOME="$NDK_ROOT"
+    export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-target}"
+    export RUSTFLAGS="$RUSTFLAGS -C link-arg=-lc++_static -C link-arg=-lc++abi -C link-arg=-llog"
+    cargo build --locked $CARGO_PROFILE_FLAG --target "$TARGET" --manifest-path voxel-jolt/Cargo.toml --bin jolt_server
+    OUT="$OUTPUT_DIR/jolt_server"
     if [[ "$STRIP" == "1" ]]; then
         "$NDK_BIN/llvm-strip" "$OUT"
     fi

@@ -30,7 +30,7 @@ Run Cargo in `rust/` for the pinned toolchain.
 
 ```sh
 cd rust
-cargo fmt -p voxel-core -p voxel-gdext -p voxel-rapier -p riven-crowd -p tsan --check
+cargo fmt -p voxel-core -p voxel-gdext -p riven-crowd -p tsan --check
 cargo fmt --manifest-path standalone-world/Cargo.toml --check
 cargo test --locked --manifest-path standalone-world/Cargo.toml
 cargo test --locked --workspace

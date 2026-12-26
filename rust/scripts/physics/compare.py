@@ -1,18 +1,10 @@
-"""Replay a common early-activation snapshot on Rapier and Godot Jolt.
-
-Run from rust/. Export the castle fixtures with export.gd first (see SERVER_PHYSICS.md).
-"""
-import argparse
-import hashlib
+"""Scenes of the rigid replays and the checks of their traces, for native.py."""
 import json
 import math
 import os
-from pathlib import Path
 import subprocess
 import sys
-import tempfile
 
-ROOT = Path(__file__).resolve().parents[2]
 CASTLE = ("single", "bridge", "six", "ten")
 
 
@@ -45,10 +37,9 @@ def controls(folder):
     return list(scenes)
 
 
-def run(command, log, workers):
+def run(command, log):
     with log.open("w") as stream:
-        env = dict(os.environ, RAYON_NUM_THREADS=str(workers))
-        with subprocess.Popen(command, env=env, stdout=stream, stderr=subprocess.STDOUT) as proc:
+        with subprocess.Popen(command, stdout=stream, stderr=subprocess.STDOUT) as proc:
             _, status, usage = os.wait4(proc.pid, 0)
             proc.returncode = os.waitstatus_to_exitcode(status)
     if proc.returncode or "ERROR:" in log.read_text():
@@ -119,43 +110,3 @@ def metrics(scene, trace):
                 asleep=sum(s["sleeping"] for s in frames[-1]),
                 step_ms=[round(times[math.ceil(steps*p)-1]/1000, 4) for p in (.50, .95, .99, 1.)],
                 over_budget=sum(t > 1e6/60 for t in times))
-
-
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("folder", type=Path)
-    parser.add_argument("--binary", type=Path, default=ROOT/"target/release/examples/rigid_server")
-    parser.add_argument("--godot", default="godot")
-    args = parser.parse_args()
-    folder = args.folder.resolve()
-    rows = []
-    cases = list(CASTLE) + controls(folder)
-    for workers in (1, 4):
-        with tempfile.TemporaryDirectory() as tmp:
-            settings = (ROOT/"demo/project.godot").read_text().replace(
-                "[threading]", f"[threading]\nworker_pool/max_threads={workers}")
-            (Path(tmp)/"project.godot").write_text(settings)
-            for name in cases:
-                fixture = folder/f"{name}.json"
-                scene = json.loads(fixture.read_bytes())
-                for engine in ("jolt", "rapier"):
-                    stem = f"{name}-{engine}-{workers}"
-                    path = folder/f"{stem}.json"
-                    path.unlink(missing_ok=True)
-                    cmd = [args.binary.resolve(), fixture, path] if engine == "rapier" else [
-                        args.godot, "--headless", "--path", tmp, "--fixed-fps", "60",
-                        "--script", ROOT/"scripts/physics/jolt.gd", "--", fixture, path]
-                    rss = run(cmd, folder/f"{stem}.log", workers)
-                    trace = json.loads(path.read_bytes())
-                    if engine == "jolt" and trace["workers"] != workers:
-                        raise ValueError("Worker setting did not apply")
-                    row = dict(scene=name, engine=engine, workers=workers, peak_mib=round(rss, 1),
-                               input_sha256=hashlib.sha256(fixture.read_bytes()).hexdigest(),
-                               **metrics(scene, trace))
-                    print(stem, row["step_ms"], row["asleep"], row["rise_m"], flush=True)
-                    rows.append(row)
-    (folder/"comparison.json").write_text(json.dumps(rows, indent=2)+"\n")
-
-
-if __name__ == "__main__":
-    main()

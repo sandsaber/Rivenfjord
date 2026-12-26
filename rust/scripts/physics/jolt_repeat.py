@@ -113,8 +113,8 @@ def run(inputs, out, device):
 
     trials("desktop", lambda path, t: subprocess.run([JOLT, fixture, path, str(t)], check=True))
     if device:
-        with phone(device, {"jolt": Path("target/aarch64-linux-android/release/jolt_server")}, inputs) as measure:
-            trials("device", lambda path, t: measure("jolt", fixture, path, t))
+        with phone(device, Path("target/aarch64-linux-android/release/jolt_server"), inputs) as measure:
+            trials("device", lambda path, t: measure(fixture, path, t))
     (out/"repeat.json").write_text(json.dumps(results, indent=2)+"\n")
     print(json.dumps(results, indent=2))
     return all(r["first_difference"] is None for r in results["runs"].values())

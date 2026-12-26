@@ -156,14 +156,15 @@ to a foundation at the instant of the cut gives it no advance warning.
 The [desktop measurements](https://github.com/sandsaber/Rivenfjord/blob/master/rust/docs/MOTION_LATENCY.md)
 include both approaches.
 
-Jolt and the Rapier 3D server receive the same 60 released parts in 25 rigid bodies. Each camera
+Jolt and a Rapier 3D server received the same 60 released parts in 25 rigid bodies. Each camera
 replays the same ten-support cut from the beginning. Watch the roof of
 Salt tower, the writing desk in Watch and the north wall landing.
 This isolates motion after release. The playable demo keeps Jolt.
 The [server report](https://github.com/sandsaber/Rivenfjord/blob/master/rust/docs/SERVER_PHYSICS.md)
 includes desktop and Galaxy A16 measurements.
 
-Standalone Jolt and Rapier run without Godot on Mac and Galaxy A16.
+Standalone Jolt and Rapier ran without Godot on Mac and Galaxy A16. Jolt
+was several times faster and is the server backend now.
 The [native measurements](https://github.com/sandsaber/Rivenfjord/blob/master/rust/docs/NATIVE_PHYSICS.md)
 include serial runs and the number of steps over budget.
 

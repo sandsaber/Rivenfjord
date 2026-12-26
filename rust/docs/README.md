@@ -31,7 +31,7 @@ and [engine status](../../doc/source/status.md) for compatibility.
 | Draw a wall in a Rust window | [Haulage 04](../riven-host/README.md) | [Cell, mesh, motion query and reload checks](../../research/d1-host/README.md) |
 | Run a Rust server or tool | [Headless integration](HEADLESS.md) | [Two simulated peers and a reload](../../doc/source/demos/server.md) |
 | Use the Godot extension | [Build and install](INTEGRATION.md) | [Class coverage](API_COMPATIBILITY_PLAN.md) and [smoke tests](../../doc/source/contributing.md) |
-| Add server physics | [Rapier pilot](SERVER_PHYSICS.md) and [native Jolt comparison](NATIVE_PHYSICS.md) | [Authoritative castle](LIVE_CASTLE.md) and [restart](CASTLE_RESTART.md) |
+| Add server physics | [Native Jolt](NATIVE_PHYSICS.md) and the [Rapier record](SERVER_PHYSICS.md) | [Authoritative castle](LIVE_CASTLE.md) and [restart](CASTLE_RESTART.md) |
 | Understand the engine | [Architecture](../../doc/source/concepts/architecture.md) and [architecture audit](ARCHITECTURE_AUDIT.md) | [Original migration](../../REPORT.md) and [historical release gate](RELEASE_GATE.md) |
 
 ## Follow one wall from import to collapse

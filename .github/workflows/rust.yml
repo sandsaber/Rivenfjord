@@ -48,7 +48,7 @@ jobs:
 
       # --all follows local dependencies into the unformatted vendor source.
       - name: Check workspace formatting
-        run: cargo fmt -p voxel-core -p voxel-gdext -p voxel-rapier -p riven-crowd -p tsan --check
+        run: cargo fmt -p voxel-core -p voxel-gdext -p riven-crowd -p tsan --check
 
       - name: Verify the independent world client
         run: |

@@ -127,8 +127,8 @@ Public release remains on hold.
 Start with the [destruction implementation plan](rust/docs/DESTRUCTION_PLAN.md)
 for priorities, acceptance criteria, current work and commands to resume
 on another machine. The demo uses Jolt Physics by default. The server has
-[Rapier](rust/docs/SERVER_PHYSICS.md) and [native Jolt](rust/docs/NATIVE_PHYSICS.md)
-pilots with a shared replay harness. Jolt is the selected server backend.
+[native Jolt](rust/docs/NATIVE_PHYSICS.md) as its backend. It replaced the
+[Rapier pilot](rust/docs/SERVER_PHYSICS.md), which was several times slower.
 The [cold restart](rust/docs/CASTLE_RESTART.md) resumes a live collapse
 in a new process.
 The default voxel core stays independent of both physics engines.

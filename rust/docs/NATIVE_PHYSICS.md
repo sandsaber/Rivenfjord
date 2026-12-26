@@ -6,9 +6,10 @@ Download the [inputs](benchmarks/native-physics/fixtures.tar.xz) and
 For the ten-support collapse, start with **four threads on the M5 Pro and
 one on the Galaxy A16** for Jolt. These were the fastest tested Jolt
 configurations on each device. The native Jolt adapter also used less
-process memory. Keep the Rapier adapter available for pure Rust builds
-and its existing damage and checkpoint features. The playable demo keeps
-its Godot physics settings.
+process memory. Because of these results Jolt is the server backend, and
+the Rapier package left the repository in December 2026. Revision
+`328a4ed7` is the last on `master` that has it. The playable demo keeps its
+Godot physics settings.
 
 ## Measurements · 21 December 2026
 
@@ -96,7 +97,7 @@ different algorithms and settings.
 The [common replay loop](../scripts/physics/replay.rs) times motion
 including collision resolution. It excludes terrain installation, gameplay
 contact reporting, sampling and I/O. Both load the same files, checked by
-SHA-256 on device. The [original exports](SERVER_PHYSICS.md#replay-the-comparison)
+SHA-256 on device. The [original exports](SERVER_PHYSICS.md#export-the-scenes)
 capture the parts at release, starting all groups together against the
 post-cut scenery. Preparation reverses clockwise triangles and removes
 the triangles the Jolt cooker rejects from both inputs. This removed 18
@@ -107,18 +108,14 @@ results. Do not extrapolate to arbitrary games or full multiplayer load.
 ## Reproduce from rust/
 
 Use Rust 1.101.0, a C++ compiler, CMake and Python 3.9+. The archived
-fixtures need no Godot installation. The setup below uses release builds
-and separate directories to preserve both Rapier variants.
+fixtures need no Godot installation. The commands replay the Jolt half.
 
 ```sh
 out=$(mktemp -d)
 tar -xf docs/benchmarks/native-physics/fixtures.tar.xz -C "$out"
 cargo test --locked --release --manifest-path voxel-jolt/Cargo.toml
 cargo build --locked --release --manifest-path voxel-jolt/Cargo.toml
-cargo build --locked --release -p voxel-rapier --features parallel --example rigid_server
-cargo build --locked --release -p voxel-rapier --example rigid_server --target-dir target/serial
 python3 scripts/physics/native.py "$out/mac" --inputs "$out/inputs"
-python3 scripts/physics/native.py "$out/control" --inputs "$out/inputs" --serial-target target/serial
 ```
 
 For Android use Ninja on PATH, an NDK, adb and an authorized arm64 device.
@@ -129,10 +126,7 @@ and API 24. Set `SERIAL` to the identifier reported by `adb devices`.
 rustup target add aarch64-linux-android
 export ANDROID_API=24
 bash scripts/android-build.sh --jolt-server --strip
-bash scripts/android-build.sh --server --strip
-CARGO_TARGET_DIR=target/serial bash scripts/android-build.sh --server-serial --strip
 python3 scripts/physics/native.py "$out/a16" --inputs "$out/inputs" --device "$SERIAL"
-python3 scripts/physics/native.py "$out/mobile-control" --inputs "$out/inputs" --device "$SERIAL" --serial-target target/serial
 ```
 
 Each run needs a fresh output directory. With fresh stage 7a snapshots
@@ -146,10 +140,6 @@ FFmpeg, and use Bash with the same `out` directory as above.
 ```bash
 cp -R "$out/inputs" "$out/mac/"
 cp "$out/ten.visual.json" "$out/mac/"
-for solver in jolt rapier; do
-    dir="$out/${solver:0:1}film"
-    godot --path demo --fixed-fps 60 --resolution 1920x1080 --write-movie "$dir.avi" \
-        --script "$PWD/scripts/physics/film.gd" -- "$out/mac" "$solver" "$dir" "$out/a16" > "$dir.log" 2>&1 || exit 1
-done
-bash scripts/physics/encode.sh "$out" "$out/comparison.mp4"
+godot --path demo --fixed-fps 60 --resolution 1920x1080 --write-movie "$out/film.avi" \
+    --script "$PWD/scripts/physics/film.gd" -- "$out/mac" "$out/film" "$out/a16"
 ```

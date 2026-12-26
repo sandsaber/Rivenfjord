@@ -38,6 +38,26 @@ fn sleep_excavation_and_stale_revisions() -> Result<()> {
 }
 
 #[test]
+fn a_fast_body_does_not_pass_through_the_ground() -> Result<()> {
+    for threads in [1, 4] {
+        let mut server = Server::new(1, threads)?;
+        server.replace_terrain(1, 1, [0.; 3], ground())?;
+        let mut body = cube(1);
+        // Over four metres a step, from two metres above a surface of no depth.
+        body.position[1] = 2.;
+        body.linear[1] = -250.;
+        server.replace(&[], vec![body])?;
+        for _ in 0..240 {
+            server.step()?;
+            assert!(server.states()?[0].position[1] > 0.);
+        }
+        let rest = &server.states()?[0];
+        assert!((rest.position[1] - 0.5).abs() < 0.03 && rest.sleeping);
+    }
+    Ok(())
+}
+
+#[test]
 fn replacement_is_atomic_at_capacity_even_on_native_rejection() -> Result<()> {
     let mut server = Server::new(2, 1)?;
     let parent = cube(1);

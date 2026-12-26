@@ -1,11 +1,10 @@
 extends SceneTree
-## Render recorded poses with the original district meshes. Neither engine
-## gets to advance the replay while a frame is being drawn.
+## Render recorded poses with the original district meshes. The solver does
+## not advance the replay while a frame is being drawn.
 const World = preload("res://world.tscn")
 var world
 var models := {}
 var overlay := Control.new()
-var solver := ""
 var shot := ""
 var tick := 0
 var device := ""
@@ -20,13 +19,13 @@ func _draw() -> void:
 	var size := root.get_visible_rect().size
 	var scale := size.y / 1080.
 	var font: Font = world.hud.bold
-	var ink := Color("ffdb91") if solver == "jolt" else Color("83edd5")
+	var ink := Color("ffdb91")
 	var panel := StyleBoxFlat.new()
 	panel.bg_color = Color("0d222bf2")
 	panel.set_corner_radius_all(roundi(10 * scale))
-	var name := "JOLT   /   GODOT" if solver == "jolt" else "RAPIER 3D   /   SERVER"
+	var name := "JOLT   /   GODOT"
 	if device:
-		name = ("JOLT" if solver == "jolt" else "RAPIER 3D") + "   /   " + device + "   ·   4 threads"
+		name = "JOLT   /   " + device + "   ·   4 threads"
 	var left := size.x * .5 - 440 * scale
 	for i in 2:
 		var line := name if i == 0 else "%s     /     %4.2f s" % [shot, tick / 60.]
@@ -72,21 +71,20 @@ func _view(i: int) -> void:
 
 func _run() -> void:
 	var args := OS.get_cmdline_user_args()
-	if args.size() < 3 or args[1] not in ["jolt", "rapier"] or DirAccess.dir_exists_absolute(args[2]) or DirAccess.make_dir_recursive_absolute(args[2]) != OK:
+	if args.size() < 2 or DirAccess.dir_exists_absolute(args[1]) or DirAccess.make_dir_recursive_absolute(args[1]) != OK:
 		quit(2)
 		return
-	solver = args[1]
 	var path := args[0].path_join("ten")
 	var visual: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(path + ".visual.json"))
-	var native := args.size() >= 4 and args[3] != "preview"
+	var native := args.size() >= 3 and args[2] != "preview"
 	var scene_path := args[0].path_join("inputs/ten") if native else path
 	var scene: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(scene_path + ".json"))
-	var trace: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(path + "-" + solver + "-4.json"))
+	var trace: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(path + "-jolt-4.json"))
 	var mobile: Dictionary
 	if native:
-		mobile = JSON.parse_string(FileAccess.get_file_as_string(args[3].path_join("ten-" + solver + "-4.json")))
+		mobile = JSON.parse_string(FileAccess.get_file_as_string(args[2].path_join("ten-jolt-4.json")))
 		for run in [trace, mobile]:
-			if not run.engine.to_lower().begins_with(solver) or run.threads != 4 or run.frames.size() != 361 or run.times_us.size() != 360:
+			if not run.engine.to_lower().begins_with("jolt") or run.threads != 4 or run.frames.size() != 361 or run.times_us.size() != 360:
 				push_error("Expected a complete native trace")
 				quit(2)
 				return
@@ -102,7 +100,7 @@ func _run() -> void:
 			trace = mobile
 			elapsed = trace.times_us.reduce(func(a, b): return a + b, 0.) / 1000.
 		_view(i - 360 if native and i >= 360 else i)
-		if not await _render(trace.frames[tick], args[2], i, count):
+		if not await _render(trace.frames[tick], args[1], i, count):
 			return
 	world.stop(0)
 
