@@ -299,9 +299,10 @@ pub trait ThreadedTask: Send + Any + 'static {
         false
     }
 
-    /// Static debug name for explicit third-party diagnostics.
+    /// The name the runner's statistics give this task.
     ///
-    /// The runner itself deliberately never invokes this user callback.
+    /// A worker asks for it once per run, before [`Self::run`]. One that
+    /// panics leaves the task `<unnamed>`.
     fn debug_name(&self) -> &'static str {
         "<unnamed>"
     }

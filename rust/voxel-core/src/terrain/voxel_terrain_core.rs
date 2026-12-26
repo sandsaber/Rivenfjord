@@ -18933,8 +18933,8 @@ impl ThreadedTask for LoadBlockForTerrainTask {
 }
 
 /// Take typed outputs through the runner-retained task object's `Any` bound.
-/// The runner never calls the user-provided `debug_name` callback while
-/// dispatching or normalizing completions.
+/// The kind of a task is its type and never its `debug_name`, which another
+/// task may give itself too.
 fn try_take_load_output(task: &mut dyn ThreadedTask) -> Option<TerrainLoadOutput> {
     let task = (task as &mut dyn std::any::Any).downcast_mut::<LoadBlockForTerrainTask>()?;
     task.output.take()
