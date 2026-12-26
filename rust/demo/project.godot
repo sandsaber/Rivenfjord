@@ -17,6 +17,9 @@ window/size/window_height_override=900
 window/stretch/mode="canvas_items"
 window/stretch/aspect="expand"
 window/vsync/vsync_mode=1
+; Godot paces Android frames with Swappy. Its automatic modes held the A16
+; at a quarter of its 90 Hz whatever the scene cost.
+window/frame_pacing/android/swappy_mode=0
 handheld/orientation=4
 
 [threading]

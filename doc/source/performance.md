@@ -33,6 +33,28 @@ for replay controls and raw samples. Use the separate
 [frame pacing test](https://github.com/sandsaber/Rivenfjord/blob/master/research/mine-pacing/README.md)
 to examine presentation and GPU waits.
 
+## Frame pacing on Android
+
+Set `display/window/frame_pacing/android/swappy_mode` to
+`pipeline_forced_on` (0) in your project. Godot 4.8 paces Android frames
+with Swappy, and its default mode picks the frame rate by itself. On a
+Galaxy A16 with a 90 Hz display it settled on one frame in four refreshes.
+The frame stayed at 44 ms with half the resolution, without the terrain and
+without shadows. The GPU clock follows the load, so the GPU time looked
+like a full frame as well.
+
+| `swappy_mode` | FPS | Median frame |
+|---|---:|---:|
+| `auto_fps_auto_pipeline`, the default | 22.4 and 23.5 | 44 ms |
+| `pipeline_forced_on` | 38.8 and 41.5 | 23 ms |
+| `enable_frame_pacing` off | 38.6 and 41.1 | 24 ms |
+
+These are two runs of 20 seconds each of the demo's `stream` workload in the
+`low` profile. The order of the modes was turned around for the second runs.
+Keep Swappy on: without it, ready frames waited longer for the display in
+the [mine](https://github.com/sandsaber/Rivenfjord/blob/master/research/mine-pacing/README.md),
+which ran at 43 FPS with the automatic mode too.
+
 ## Rendering the fortress
 
 The following desktop tests use a release GDExtension on Linux x86-64,
