@@ -557,3 +557,339 @@ gh api -H "Accept: application/vnd.github.raw" "repos/Zylann/godot_voxel/content
 Not run: `cargo`, Godot and the scripts of the repository; no trace of an
 arrival on K exists. `android-1/README.md` was not opened; its figure is
 quoted from `survey/measures.md`. The r/VoxelGameDev page was not opened.
+
+## Round 4
+
+Written 2026-12-26 on `poc_new_math_formula` at `d85f647`, after the first
+half of round 4, by the theorist of the lens *frames to calm*. Read-only on
+the repository: nothing was built or run from it — no `cargo`, no Godot, no
+script of it. Run here: reading the code at the lines given (the tree at
+`d85f647`; the lines the sections above cite have moved since `97a074e5`);
+the file of facts [`facts/round-4.md`](../facts/round-4.md) and the three
+traces under [`facts/round-4/`](../facts/round-4/) that
+[5.6](../5.6-capacity.md) records; `python3 -I` over the traces (the script
+is at the end of the Round 4 section of
+[paging-plan-same-tick](paging-plan-same-tick.md#round-4)); `gh api` for one
+file of upstream at the pinned revision; two pages of the web. Every number
+below is **trace** (summed on a trace by that script), **facts** (a line of
+the file of facts), **code** (read at the lines given) or **derived**
+(arithmetic on those).
+
+### The trace the screening asked for first
+
+Step 0 of the screening's decisive experiment: *«The premise holds only if
+the last busy update starts with no task pending and moves `meshes_built` and
+no `blocks_loaded`.»* The traces of round 4 are that trace, and the premise
+holds in all nine standing phases (trace). The last busy update is the one
+before the calm read.
+
+| Run, phase | Last busy update | Starts with | Moves | Publishes |
+|---|---|---|---|---|
+| 1, arrival | update 9 | `pending` 0; `task_us` final since f9 | `meshes_built` +79, `blocks_loaded` +0 | 6253 µs (5576 arrays) |
+| 2, arrival | update 7 | `pending` 0; `task_us` final since f7 | +272, +0 | 3937 µs (3523 arrays) |
+| 3, arrival | update 7 | `pending` 0; `task_us` final since f7 | +254, +0 | 4474 µs (3962 arrays) |
+| 1 / 2 / 3, teleport | update 5 | `pending` 0; `task_us` final since f5 | +192 / +187 / +192, +0 | 7468 / 7406 / 7480 µs (3682 / 3703 / 3729 arrays) |
+| 1 / 2 / 3, step back | update 4 | `pending` 0; `task_us` final since f4 | +32, +0 | 5365 / 4924 / 5070 µs (4659 / 4415 / 4517 colliders) |
+
+The screening's second reading holds too: a publication follows the calm
+read — 126–783 µs, two updates after the last acceptance at the arrival and
+the teleport, one at the step back — and `calm_ms` does not count it.
+
+### The claim, as changed: the owner waits for the last wave, it does not run it
+
+When an update has applied loads and posted the meshes they made ready, or
+committed a plan and posted its loads, and the pool's remaining work is short
+enough to end inside the update's time budget, the owner waits for the pool —
+for a bound — and applies what came through the same `try_process_timed`
+path and publishes it under the same gate, in the same frame; and again,
+while the bound lasts and something keeps coming. No task runs on the owner.
+The pooled path applies, the direct path is not used, and a mesher still
+runs on the pool under the runner's `catch_unwind`.
+
+Why the form changed: objections 1, 6 and 7 of the screening are objections
+to the running. (1) The gate could refuse update *k* because the pool holds
+no load there: here the condition is the pool's unfinished work itself, and
+at the point of the wait it holds the wave just posted. (6) The direct path
+is not the pooled one: nothing goes through it. (7) A panic is no longer
+contained: no task code runs on the owner. Objections 2, 5, 8 and 9 stand
+and are kept below.
+
+### Where the frames are, on the lines
+
+In every standing phase the pool finishes its last wave 1.3–6.8 ms into an
+interval and then has no task for the rest of it; the update at the end of
+that interval applies and publishes the wave in 3.9–7.5 ms; the read after
+it is the calm (trace).
+
+| Run, phase, interval | Pool in tasks | Pool with no task | What the owner's update of that interval did |
+|---|---|---|---|
+| 2, arrival, f6→f7 | 5866 µs | 11168 µs | accepted 583 loads and 160 meshes, published 5762 µs, posted 272 meshes |
+| 3, arrival, f6→f7 | 6787 | 10263 | accepted 542 loads and 178 meshes, published 6058, posted 254 |
+| 2, arrival, f7→f8 | 0 | 16898 | accepted 272 meshes, published 3937 — the calm |
+| 3, arrival, f7→f8 | 0 | 16569 | accepted 254, published 4474 — the calm |
+| 1, arrival, f8→f9 | 3488 | 13529 | accepted 102 loads and 353 meshes, published 7945, posted 79 |
+| 1, arrival, f9→f10 | 0 | 16297 | accepted 79, published 6253 — the calm |
+| 1 / 2 / 3, teleport, f4→f5 | 6835 / 5823 / 6034 | 9695 / 11286 / 11097 | accepted 498 / 483 / 510 loads and 64 / 69 / 64 meshes, published 8563 / 8411 / 8511 |
+| 1 / 2 / 3, teleport, f5→f6 | 0 | 17162 / 16865 / 16724 | accepted 192 / 187 / 192, published 7468 / 7406 / 7480 — the calm |
+| 1 / 2 / 3, step back, f3→f4 | 1653 / 1387 / 1277 | 15566 / 15350 / 15605 | accepted 72 loads, posted 32 meshes |
+| 1 / 2 / 3, step back, f4→f5 | 0 | 16244 / 16463 / 16964 | accepted 32, published 5365 / 4924 / 5070 — the calm |
+
+The last wave, then, costs the frame it is published in on top of the frame
+it is built in: one frame of the time to calm in every standing phase. The
+code (code): a completion stays in the runner's queue until the owner drains it
+(`rust/voxel-core/src/tasks/threaded_task_runner.rs:1461-1465`,
+`:487-498`), which happens at the start of the next update
+(`rust/voxel-core/src/terrain/voxel_terrain_core.rs:12918-12926`); the
+meshes are posted by the update that accepted the loads
+(`:16879-16970`; readiness is every block of the halo resident,
+`:5362-5370`); the publication is the binding's
+(`rust/voxel-gdext/src/lod_terrain.rs:903-907`, the gate
+`rust/voxel-core/src/terrain/publication_gate.rs:116-118`, `:299-310`). The
+pool, meanwhile, is parked on its semaphore
+(`rust/voxel-core/src/tasks/threaded_task_runner.rs:1129-1130`).
+
+### After the change
+
+In `advance` (`rust/voxel-gdext/src/lod_terrain.rs:855-921`) the update
+becomes a loop: `try_process_timed`, `take_reported`, `publish_waiting`,
+`apply_due_colliders`, as today, once; then, while a field of the terrain —
+`tail_wait_usec`, 0 as today — leaves time and the pool has unfinished tasks,
+wait for the pool's next completion until `start + tail_wait_usec`, and on a
+completion run the same four steps again. Each pass is a whole
+`try_process_timed`: it drains the runner's completions and applies their
+prefix — a load becomes resident, a mesh becomes its block's upload and an
+event for the binding, which uploads its arrays and collider
+(`rust/voxel-core/src/terrain/voxel_terrain_core.rs:12918-12926`, `:16353`;
+`rust/voxel-gdext/src/lod_terrain.rs:903-907`) — then asks the planner for a
+plan, the showing of the accepted meshes included
+(`rust/voxel-core/src/terrain/voxel_terrain_core/planner.rs:253-310`), and
+dispatches (`voxel_terrain_core.rs:12906-12971`). So a mesh built by the
+wave is uploaded in the second pass, and asked for in it: the order the
+screening asked for in objection 2. With the planner thread on that plan is
+committed an update later at the earliest; with the plan's hop removed
+([paging-plan-same-tick](paging-plan-same-tick.md#round-4)) it is committed
+in the pass, and the wave is shown in the update that posted it. New in the
+core: `wait_pool_completed_until(deadline) -> bool` on the runner — the
+condvar the worker signals at each completion
+(`rust/voxel-core/src/tasks/threaded_task_runner.rs:1475`), with
+`wait_timeout`; unbounded waits exist (`:1017-1027`,
+`voxel_terrain_core.rs:5664-5672`), a bounded one does not. The wait is taken
+only when the pool's remaining work is estimated to end inside the bound —
+unfinished tasks times the mean task time of the statistics
+(`task_us ÷ (blocks_loaded + meshes_built)`) — so a long wave, the arrival's
+1104 loads, is not waited for.
+
+### Arithmetic on K
+
+All derived on the traces and the facts. F is the wait's bound, a deadline
+at `start + F` of the update: 14 ms on K, at rest and in flight alike, by
+the arithmetic under *What it costs*.
+
+1. **Step back: one frame.** Update 3 accepts 72 loads and posts 32 meshes;
+   the pool builds them in 1277–1653 µs, beside the owner's publication of
+   543–555 µs. With the wait the second pass drains them and publishes them
+   in update 3 for 4924–5365 µs; the update is about 7 ms; the calm read is
+   f4, 50.2 / 48.9 / 49.0 ms, instead of f5, 66.4 / 65.4 / 65.9.
+2. **Arrival: one frame in every run.** Runs 2 and 3, update 6: accepts the
+   last 542–583 loads and 160–178 meshes and publishes 5762–6058 µs while the
+   pool builds the 254–272 meshes it posts (5866–6787 µs) — both end at about
+   8 ms; the second pass drains and publishes them for 3937–4474 µs, the
+   update is 12–13 ms, and the calm read is f7, 67.3 / 67.5 ms, instead of
+   f8, 84.2 / 84.0. Run 1, update 8: 102 loads and 353 meshes (7945 µs
+   published), 79 posted (3488 µs on the pool, done before the publication
+   is); the second pass publishes 6253 µs; the update is 16.5 ms, the frame
+   at most about 17.5; the calm read is f9, 84.0 ms, instead of f10, 100.3.
+   `over18` is not expected to move, `over25` nothing. The earlier updates
+   wait for nothing: 1104 loads are 23–32 ms, the remainder at update 5 of
+   runs 2 and 3 is 12–16 ms, past the deadline. Medians: 84.2 → 67.3.
+3. **Teleport: one frame in every run.** Update 4 accepts 498–510 loads and
+   64–69 meshes, posts 187–192 meshes (5823–6835 µs on the pool) and
+   publishes 8411–8563 µs — the gate's budget — while the pool builds, done
+   before the publication is; at about 10.5 ms the second pass drains and
+   publishes them for 7406–7480 µs. The update is 18.3–18.6 ms, the frame
+   about 19: `over18` gains one, `over25` nothing. The calm read is f5,
+   66.0 / 66.3 / 65.9 ms, instead of f6, 83.2 / 83.2 / 82.6. The loads that
+   update 2 posts (792; 10.1 and 14.1–14.7 ms of tasks in the two intervals
+   after they are posted; trace) are not waited for. The screen: the prefix of the
+   second pass uploads the wave, and its acceptance is a plan, asked for
+   through the planner in that pass
+   (`rust/voxel-core/src/terrain/voxel_terrain_core/planner.rs:378-390`,
+   `:393-403`) and committed an update later at the earliest. Today the last
+   wave is shown two updates after the calm read (the commit of the batch
+   before, then the wave's request, then its commit — one plan to an
+   update); with the wait the second pass either commits that batch's plan
+   or finds the planner busy, so the wave is shown one or two updates
+   earlier at the arrival and the step back, none or one at the teleport —
+   never later.
+4. **The ladder, this change alone.** The chain of a crossing with the
+   planner thread as today: request (n), then one update that commits, posts,
+   waits, accepts the loads, posts the meshes, waits again, accepts and
+   publishes (n+1). What remains of the tail is the gate's: the last batch
+   of the crossing takes as many updates as its publication needs at 8 ms. By
+   the estimate of the lens of the main thread — the step's publication per
+   upload times the uploads of the meshes taken in after f=300
+   ([binding-publish-budget-tail](binding-publish-budget-tail.md), its cost
+   model) — that batch is 9.12 ms at steps 1 and 2.5, 10.65 at 4, 18.64 at
+   3, 19.76 at 5, 14.70 at 6, 24.9–30.9 at 8–12: two updates at 8 ms for the
+   first three, three for 3 and 5, two for 6, four for 8–12. The tail is
+   then those updates, where the chain closes inside the deadline: **two
+   frames at steps 1, 2, 2.5 and 4 — 33 ms, they hold (the pool's time after
+   `f=300` is 5.3–9.8 ms, inside it); three at 3 and 5, the rule's coin (a
+   three-frame window on the traced flights is 49.4–51.1 ms, 50.0 or less in
+   34 of 90); two or three at 6 (two updates of the gate, but 12.5–17.1 ms
+   of pool time, at the deadline's edge); four at 8–12 (19.0–35.8 ms of pool
+   time, mostly past it).** The capacity becomes a number where today's is
+   n/a: 4 or 5–6 where step 3's three frames pass — 4096 × 21996 ÷ 300 =
+   300,319 samples a frame at step 4, 377,324 at 5, 450,560 at 6 — and 2
+   where they do not. The frames over 25 ms are not touched: 0 at steps 1–5
+   today.
+5. **With the plan's hop removed too**
+   ([paging-plan-same-tick](paging-plan-same-tick.md#round-4)): the crossing
+   closes in the update that sees it; the tail is the gate's updates for the
+   last batch, less one: one frame or none at steps 1, 2, 2.5 and 4, one or
+   two at 5 and 6 (the deadline), two at 3, three at 8–12. Steps 1–6 hold in
+   every run by the tail; step 6's `over25` is 1 / 0 / 0 today (facts): the
+   capacity reads 5 in every run and 6 as the median — 450,560 samples a
+   frame at step 6. At 8–12 the tail is three frames, the coin again, and the
+   frames over 25 ms besides. The standing phases, calm read two updates
+   earlier: arrival 84.2 → 50.2 (three frames less than the base's 100.3),
+   teleport 83.2 → 49.1 (49.4 / 49.1 / 48.6), step back 66.4 → 32–33.
+
+### What it costs
+
+The update grows by the second pass — its publication, 3.9–7.5 ms at the
+standing phases — more than by the wave, which the pool builds beside the
+first pass's publication: the waited updates of items 1–3 are 7, 12–13, 16.5
+and 18.3–18.6 ms. In flight every crossing's update would wait its
+crossing — the pool's 1.0–3.8 ms a frame at steps 1–4, 5.7–8.2 at 8–12 — so
+the owner would spend that and its own publication (5–6 ms a frame at 8–12,
+facts) in one frame: 11–14 ms and more, frames of 17–20 ms, and worse
+wherever the quota freezes the process
+([paging-k-quota-freeze-frames](paging-k-quota-freeze-frames.md)). The
+experiment reads `over18` and `over25` at every step for that; if they grow
+at 8–12, the wait needs a smaller bound in flight than at rest. The bound
+has an arithmetic of its own: a waited update is at most F, then a pass of
+about a millisecond, the gate's 8 ms and its one event past the budget (1.86
+ms; `rust/docs/RELEASE_GATE.md:45`) — 28.9 ms at F = 18, over the rule's
+25; 24.86 at F = 14 (derived: 14 + 1 + 8 + 1.86). So F is 14 on K, at rest
+as in flight: at rest the wave ends beside the first pass's publication, the
+waited updates of items 1–3 are 7–18.6 ms, and nothing more is asked of the
+bound. Where the
+frame leaves the terrain no slack — a phone at 60 fps with 10–12 ms of other
+work on the owner, the screening's objection 9 — the bound is 0, the update
+is today's, and nothing is gained. The quota can give back what the wait
+takes (objection 5): the same CPU is spent, sooner.
+
+### Experiment
+
+1. **The core, no Godot.** A test in
+   `rust/voxel-core/src/terrain/voxel_terrain_core/tests/threaded_update.rs`,
+   `the_last_wave_is_applied_in_the_update_that_posted_it`: the planner
+   thread off; `try_process(&[viewer()])`;
+   `wait_pool_completed_until(a second ahead)`; `try_process(&[])`; the wait
+   again; `try_process(&[])`; then `stats().meshes_built` equals what the
+   module's convergence gives (`wait_for_pending_tasks` and `try_process`
+   until `pending_task_count() == 0`). Without the two waits the same three
+   `try_process` leave it short. A clock is not asserted on: the deadline is
+   a second, so it holds in the gate's debug build.
+   `cargo test --locked -p voxel-core --lib terrain::voxel_terrain_core::tests::threaded_update -- --nocapture`
+   - confirms: passes with the waits; the same three calls without them
+     leave `meshes_built` short;
+   - refutes: with the waits the third pass still leaves meshes unbuilt —
+     the second pass posted none.
+2. **K, the prototype behind its flag.** `tail_wait_usec` on the binding (a
+   setter, and the class reference rendered again), `--tail=<usec>` on the
+   probe; the library built; K's command of the round
+   ([`facts/round-4.md`](../facts/round-4.md#the-flags-the-numbers-were-taken-with),
+   `:166-172`) three times with `--tail=14000 --trace` — the flight's bound,
+   14 ms, since the ladder is in the same runs; at rest the wait ends with
+   the wave, at most 6.8 ms after it was posted and 12.3 ms after the start
+   of its update (derived: the teleport's commit 5.5 + 6.8), so the smaller
+   bound takes nothing from the standing phases.
+   - confirms: at the step back `calm_ms` ≤ 51 in every run (today 65.4–66.4)
+     and on the trace the last rise of `meshed` is on the read right after
+     the last rise of `task_us`; at the arrival ≤ 68 in every run (today
+     84.0–100.3); at the teleport ≤ 67 in every run (today 82.6–83.2); the
+     tails of steps 1, 2, 2.5 and 4 ≤ 34 ms and of step 3 ≤ 51 (today
+     33.3–100.2; item 4 above says why step 3 keeps three frames);
+   - refutes: the step back's calm read stays two reads after the last task,
+     or the arrival's or the teleport's is a frame lower in fewer than two
+     of three runs;
+   - the price, read in the same runs: `worst_ms`, `over18`, `over25` of
+     every line and every step.
+3. **Both hops.** The same with `rust/demo/tools/stream_probe.gd:259` set to
+   `false` (the other note's one-line experiment): arrival ≤ 51, teleport
+   ≤ 50, step back ≤ 35, tails of steps 1–4 ≤ 34 ms, and the capacity a
+   number from 5.
+
+### Correctness
+
+- **Bits and order.** Every pass is today's `try_process_timed`: the same
+  commits on the owner, through the same prepared transactions and fences;
+  events keep their FIFO; the gate sees each pass's events as a batch of its
+  own, so the budget's semantics are unchanged. No voxel changes; the meshes
+  are the pool's.
+- **The wait.** It holds no lock of the core; the condvar wait releases the
+  runner's state mutex (`rust/voxel-core/src/tasks/threaded_task_runner.rs:1054-1058`);
+  it ends at the deadline whatever the pool does, so a task waiting on the
+  main thread (`AGENTS.md`, *a task can be waiting on the main thread*) costs
+  the owner at most the bound. A paused or shutting-down terrain returns
+  before any of it (`rust/voxel-core/src/terrain/voxel_terrain_core.rs:13566-13599`).
+- **The instrument.** `try_process_timed` resets the update's timings and the
+  queue peak on every call (`:13491-13499`): with passes in one update the
+  binding must add the passes' timings, or `publish_us` and `queue_max` on a
+  line stop meaning the update.
+- **Tests by name to keep green** (`rust/voxel-core/src/terrain/voxel_terrain_core/tests/threaded_update.rs`
+  and the module of the gate): `plans_on_worker_and_joins_without_publishing_abandoned_work`,
+  `pause_retires_a_ready_worker_plan_without_replaying_its_uploads`,
+  `reconfiguration_invalidates_a_ready_job_and_idle_ticks_do_not_queue_work`,
+  `limited_ticks_keep_fifo_ownership_and_finish_the_same_frontier`,
+  `follow_up_tasks_are_enqueued_when_completed_tasks_are_drained`
+  (`rust/voxel-core/src/tasks/threaded_task_runner.rs`),
+  `a_batch_goes_on_while_the_budget_lasts`, `what_the_budget_leaves_waits_and_comes_first`
+  (`rust/voxel-core/src/terrain/publication_gate.rs`); `cargo test --workspace`;
+  `scripts/verify.sh --with-tsan` — a second waiter on the runner's condvar;
+  the smoke driver's `runtime_correctness.tscn`, `reentrancy.tscn` and
+  `shutdown_failure.tscn` with the flag on; and what `AGENTS.md` asks of a
+  change to publication or streaming: `checkpoint_check.gd`,
+  `coverage_check.gd`, `quality_check.gd`.
+
+### Prior art, added
+
+- Waiting on a pool inside the frame is the engines' own primitive: Godot's
+  `WorkerThreadPool.wait_for_task_completion` — "Pauses the thread that calls
+  this method until the task with the ID is completed"
+  ([Class reference](https://docs.godotengine.org/en/stable/classes/class_workerthreadpool.html));
+  Unity's job system — "It's best practice to call Complete as late as
+  possible in your code"
+  ([Create and run a job](https://docs.unity3d.com/6000.4/Documentation/Manual/job-system-creating-jobs.html)).
+  A wait bounded by the frame's budget and taken only when the remainder is
+  short is the detail neither names.
+- Upstream at `44ef4bf1` budgets what it defers on the owner —
+  `process_deferred_collision_updates(VoxelEngine::get_singleton().get_main_thread_time_budget_usec())`
+  (`terrain/variable_lod/voxel_lod_terrain.cpp:1234`, the function at
+  `:2329`) — and applies its update task only when a later `_process` finds
+  it complete (`:1242-1245`); it never waits.
+- In this repository: the seed of the task runner, «a mode that runs load and
+  mesh inline on the owner thread inside a time slice»
+  (`research/rd05-new-math/survey/paging.md`, Seeds 4) is the running form;
+  the seed of the tick, «Give a mesh task to a block whose last data block
+  landed in the same tick, not in the next» (`survey/measures.md`, Seeds 4),
+  is the frame this section takes from the other end.
+- The screening's list stands for the rest.
+
+### Not verified
+
+- The bound F and the estimate that gates the wait: 14 ms is the
+  arithmetic's value for K, headless (the rule's 25 ms less the gate's 8 and
+  its one event); no frame of a real machine was measured, and the estimate —
+  unfinished tasks times the mean task time of the statistics — was not read
+  against a trace's remainder.
+- Whether the publication two updates after the last acceptance is one plan's
+  or two: with the planner thread the acceptance costs a round trip; with the
+  other note's wait the first moves into the accepting update.
+- Which frames of a ladder's tail the hops take: the lines of a sweep are
+  every tenth frame.
+- The price in flight at steps 8–12, where the worst updates are already
+  27.3–46.7 ms (facts).
+- Nothing was built or run.

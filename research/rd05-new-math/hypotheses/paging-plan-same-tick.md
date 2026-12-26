@@ -471,3 +471,339 @@ change passes in anywhere from 0 to 87 % of series (1), a test that fails in
 the gate's debug build (3), a correctness list that never runs the new path
 (4), no way for the probe to enable it (5) — and the benefit is confined to
 cores where a plan costs less than W (2).
+
+## Round 4
+
+Written 2026-12-26 on `poc_new_math_formula` at `d85f647`, after the first
+half of round 4, by the theorist of the lens *frames to calm*. Read-only on
+the repository: nothing was built or run from it — no `cargo`, no Godot, no
+script of it. Run here: reading the code at the lines given (the tree at
+`d85f647`; the lines the sections above cite have moved since `97a074e5`);
+the file of facts [`facts/round-4.md`](../facts/round-4.md) and the three
+traces under [`facts/round-4/`](../facts/round-4/) that
+[5.6](../5.6-capacity.md) records; `python3 -I` over the traces, the script
+at the end of this section; `gh api` for one file of upstream at the pinned
+revision; two pages of the web for the prior art. Every number below is **trace** (summed on a trace by that script),
+**facts** (a line of the file of facts), **code** (read at the lines given) or
+**derived** (arithmetic on those by `python3 -I`).
+
+### The claim, as round 4 leaves it
+
+Unchanged: when an update asks the planner thread for a plan and the pool has
+nothing queued or running, the owner waits for that plan, for at most W, and
+commits and dispatches it in the same update. What round 4 adds is the frame
+on the lines of every phase and of every step of the ladder, and a reading of
+what the hop alone can give on the ladder: no step, by the rule's letter.
+
+### What the trace showed
+
+1. **The frame this note predicted is on every trace, one frame exactly.**
+   In each of the nine standing phases the pool does nothing for the first
+   whole frame, and the first batch of the phase reaches the pool in the
+   update right after it (trace). `The idle frame` is the read whose
+   `dt_us` is a frame and on which every counter of the pool and of the
+   blocks is still 0; `no task` is that interval less the growth of
+   `task_us` and `dispatch_us`.
+
+   | Run, phase | Reads within 0.2 ms of f1, `dt_us` | The idle frame, `dt_us` | Pool with no task in it | First read with `queue_max > 0` | From f1 to the read before the posting update |
+   |---|---|---|---|---|---|
+   | 1, arrival | f2 89, f3 80, f4 28 | f5: 17428 | 17428 µs | f6 | 17.6 ms |
+   | 2, arrival | f2 111, f3 22 | f4: 17166 | 17166 µs | f5 | 17.3 ms |
+   | 3, arrival | f2 139, f3 22 | f4: 17157 | 17157 µs | f5 | 17.3 ms |
+   | 1, teleport | none | f2: 16521 | 16521 µs (parked 16605) | f3 | 16.5 ms |
+   | 2, teleport | none | f2: 16077 | 16077 µs (parked 16163) | f3 | 16.1 ms |
+   | 3, teleport | none | f2: 15926 | 15926 µs (parked 16016) | f3 | 15.9 ms |
+   | 1, step back | none | f2: 16520 | 16520 µs (parked 16588) | f3 | 16.5 ms |
+   | 2, step back | none | f2: 16300 | 16300 µs (parked 16393) | f3 | 16.3 ms |
+   | 3, step back | none | f2: 15838 | 15838 µs (parked 15933) | f3 | 15.8 ms |
+
+   At the arrival `parked_us` stays 0 on those lines: the pool's wait began
+   before the terrain's timers were on, and such a wait is not summed
+   (`rust/voxel-core/src/tasks/threaded_task_runner.rs:939-992`).
+
+2. **Where the code is** (code). `next_variable_plan` sends the request and
+   returns `Ok(None)`
+   (`rust/voxel-core/src/terrain/voxel_terrain_core/planner.rs:393-403`); the
+   answer is taken by a later call through `Worker::result`, a `try_recv`
+   (`:146-158`); the caller commits only a returned plan
+   (`rust/voxel-core/src/terrain/voxel_terrain_core.rs:12962-12966`) and
+   dispatches after it (`:12970`); the batch is linked and woken at the very
+   end of the commit (`:10615-10621`, after `fence.finish()`). The first
+   frames of the process come un-paced — three reads within 0.2 ms, four in
+   run 1 — which is Godot's start and was not read.
+
+3. **The two arrivals, 84 and 100 ms, differ in this hop alone** (trace).
+   Run 1 has one un-paced read more than runs 2 and 3, so the first update a
+   frame after the request is update 5 instead of 4, and the calm read f10
+   instead of f8. The base of the round shows the same two values, 83.5,
+   100.3 and 100.3 (facts). With the plan in the first update all three runs
+   take the same frames. [This reading assumes the request is sent in one of
+   the un-paced updates and answered within a frame; the planner's time is on
+   no line.]
+
+4. **What else the time to calm holds** (trace; the window is from f1 to the
+   calm read, the last read on which `meshed` rose).
+
+   | Phase | Window, ms | Pool in tasks | Pool with no task | Of it, before the posting update | Of it, in the posting interval, before the batch reached the pool | Publication of the updates to the calm |
+   |---|---|---|---|---|---|---|
+   | arrival | 100.3 / 84.2 / 84.0 | 45.0 / 31.9 / 33.0 | 54.2 / 51.5 / 50.2 | 17.6 / 17.3 / 17.3 | 3.02 / 2.85 / 2.27 | 14.20 / 9.70 / 10.53 |
+   | teleport | 83.2 / 83.2 / 82.6 | 31.2 / 30.4 / 30.9 | 51.3 / 52.0 / 51.0 | 16.5 / 16.1 / 15.9 | 5.69 / 5.60 / 5.65 | 16.52 / 16.30 / 16.47 |
+   | step back | 66.4 / 65.4 / 65.9 | 4.6 / 4.9 / 4.8 | 61.7 / 60.4 / 61.0 | 16.5 / 16.3 / 15.8 | 13.37 / 12.25 / 12.58 | 5.91 / 5.47 / 5.62 |
+
+   Three idles, then, and no more, in every phase: this note's frame; the
+   time the owner spends committing before the pool gets its batch — 2.3–3.0
+   ms at the arrival, 5.5–5.7 at the teleport (the only lines of the trace
+   with tasks pending at the read and the pool waiting: f3, 486–513 pending),
+   12.3–13.4 at the step back — which is less than a frame and judges by no
+   rule of the round; and the frames in which the pool has finished and its
+   work waits for the owner's next update
+   ([paging-inline-remesh-slice](paging-inline-remesh-slice.md#round-4), its
+   changed form). `main_us` and `physics_us` are 0 on every line to the calm
+   of the arrival and the teleport: the time of the owner is on the lines as
+   the publication alone.
+
+### What the hop removed gives, by the lines
+
+**Standing phases** (derived). If the plan is committed in the update that
+first sees the viewer — by this note's wait, or by the planner thread being
+off — every event of the phase happens one update earlier and nothing else
+changes: the waves stay the waves, each publication stays in its own update.
+Each phase loses exactly the frame between the last un-paced update and the
+posting one: the calm read of today less the last interval before it.
+
+| Phase | `calm_ms` today, runs 1 / 2 / 3 | With the plan in the first update | Frames |
+|---|---|---|---|
+| arrival | 100.3 / 84.2 / 84.0 | 84.0 / 67.3 / 67.5 | 6 → 5, 5 → 4 |
+| teleport | 83.2 / 83.2 / 82.6 | 66.0 / 66.3 / 65.9 | 5 → 4 |
+| step back | 66.4 / 65.4 / 65.9 | 50.2 / 48.9 / 49.0 | 4 → 3 |
+
+Medians: arrival 84.2 → 67.3, teleport 83.2 → 66.0, step back 66.4 → 49.0;
+against the base of the round (100.3, 82.8, 66.4; facts): −33.0, −16.8 and
+−17.4 ms. The third point of the rule asks of a change to the paging *a time
+to calm at the arrival and at the teleport under the base's by at least a
+frame in both phases*: met by this arithmetic. The condition is that the
+planner answers within the frame: its time on K, P, plus the 2.3–3.0 ms of
+the arrival's commit stay under 16.7 ms. P is not measured.
+
+**The ladder** (derived on the trace). The tail of a step is the chain of the
+last crossing of the viewer: today plan (frame n), commit and post (n+1),
+accept the loads and post the meshes (n+2), accept and publish (n+3), calm
+read at n+4 — four frames; with the plan in update n, three. Three frames is
+the rule's 50 ms itself: the traced three-frame windows of the flight are
+49.4–51.1 ms (per run 1 / 2 / 3: minimum 49.7 / 49.5 / 49.4, median 50.5 /
+50.2 / 49.9, maximum 51.1 / 51.0 / 50.7), and 50.0 ms or less in 4, 10 and 20
+of the 30 windows of each run — 34 of 90. So the tails 4 / 2 / 4 / 6 / 4 / 5 /
+5 / 5 / 5 / 5 frames of steps 1 to 12 (facts: 66.3, 33.3, 66.8, 100.2, 66.9,
+83.5, 82.3–83.4, 82.4–83.2, 67.1–83.9, 83.1–83.9 ms) become 3 / 1 / 3 / 5 /
+3 / 4 / 4 / 4 / 4 / 4: steps 1, 2.5 and 4 hold in the runs where their three
+frames sum to 50.0 ms or less (about two of five), step 3 does not (five
+frames), steps 5 to 12 do not (four). **By the rule's letter the capacity
+does not become a number by this hop alone: n/a as today, or 2 where step 1's
+three frames pass.** The wait is taken at most crossings — the pool is idle
+51–94 % of the flight (trace, f10 to f300: inside tasks 6.1 % at step 1,
+25.2 % at 5, 34.5 % at 8, 48.8 % at 12) — so the hop does go.
+
+The fourth frame of the tails at steps 1, 2.5 and 4 is not a hand-over: by
+the estimate of the lens of the main thread the last batch of the crossing is
+29–40 uploads, 9.1–10.7 ms of publication, two updates of the 8 ms gate
+([binding-publish-budget-tail](binding-publish-budget-tail.md), its cost
+model; recomputed here by the recount at the end of this section: 9.12 /
+9.12 / 10.65 ms, medians). After the read of `f=300` those steps still load
+168 blocks and take in 80–112 meshes (trace), so their tail is plan (n+1),
+load (n+2), accept and publish (n+3), the gate's spill (n+4): four frames,
+and the two levers each take one. This hop alone leaves three frames, the
+rule's coin; the gate at 12 ms alone, a flag of the probe, leaves three as
+well; the two together leave two, 33 ms, and they hold. It is worth a step
+with the completions' hop removed too: with
+[paging-inline-remesh-slice](paging-inline-remesh-slice.md#round-4) in its
+changed form the crossing closes in the update that sees it, and the tail is
+the gate's updates for the last batch, less one: at most two frames at steps
+1–6, which hold by the tail, and three at 8–12. The capacity is then read by
+the frames over 25 ms — today 0 at steps 1–5 and 1 / 0 / 0 at step 6
+(facts): 5 in every run, 6 in two of three, which is 4096 × 33000 ÷ 300 =
+450,560 samples a frame.
+
+**The screen, not `meshes_built`.** The objection the skeptic made to the
+sibling note holds of this chain too (code): a mesh that enters is born
+invisible (`rust/voxel-gdext/src/terrain.rs:74-78`, `:1403`, `:5518-5519`)
+and is shown by the `RenderTopologyChanged` of the plan that accepts it
+(`:1439-1471`); an acceptance is asked for through the planner thread like
+any plan (`rust/voxel-core/src/terrain/voxel_terrain_core/planner.rs:261-298`,
+`:378-390`). The trace agrees: after the calm read of every standing phase one
+update still publishes 126–783 µs — two updates after the last meshes were
+accepted at the arrival and the teleport (lines f10 of runs 2 and 3 and f12 of
+run 1; f8 at the teleport), one at the step back (f6) — and `calm_ms` does not
+count it. So the ground shows one to two frames later than the probe's calm.
+With the wait on idle the pool is empty after the last acceptance, and that
+plan is committed in the accepting update; whether the publication two
+updates later is that plan's or a second one's is not read.
+
+### Experiment, as round 4 would run it
+
+**The smallest decisive one changes one line and no Rust.** The port already
+has the plan made on the owner: with the planner thread off,
+`next_variable_plan` prepares the request itself
+(`rust/voxel-core/src/terrain/voxel_terrain_core/planner.rs:404-411`), which
+is upstream's other mode and its default (upstream `voxel_lod_terrain.cpp`,
+`44ef4bf1`: with the flag off `task->run(ctx)` and
+`apply_main_thread_update_tasks()` in the same `_process`, `:1279-1285`; the
+header's default is the screening's word). The probe turns the thread on at
+`rust/demo/tools/stream_probe.gd:259`.
+
+1. Change `rust/demo/tools/stream_probe.gd:259` to
+   `terrain.set_threaded_update_enabled(false)` (or a flag of the probe that
+   does it), build the library, and run K's command of the round
+   ([`facts/round-4.md`](../facts/round-4.md#the-flags-the-numbers-were-taken-with),
+   `:166-172`) three times with `--trace`.
+   - confirms: in the three traces the arrival's first `queue_max > 0` is on
+     f2, and f2 of the teleport and of the step back has task time;
+     `calm_ms` at the arrival ≤ 68 in every run (today 84.0, 84.2, 100.3), at
+     the teleport ≤ 67 (today 82.6–83.2), at the step back ≤ 51 (today
+     65.4–66.4); the tails of steps 1, 2.5 and 4 at most three frames (today
+     66.3–66.9 ms) and of step 3 at most five (today 100.0–100.2).
+   - refutes: the first `queue_max > 0` stays on f4 or later, or a standing
+     phase's `calm_ms` is not a frame lower in at least two of three runs
+     (the planner took longer than a frame on K, or the pool was not idle).
+   - the price, read in the same runs: `worst_ms`, `over18` and `over25` of
+     every line — the owner now pays the planner's time at every crossing,
+     and the worst updates of steps 8–12 are already 27.3–46.7 ms (facts) —
+     and `probe_us`.
+   The inline run is the upper bound of the wait-on-idle: it pays P at every
+   crossing, the wait only where the pool is idle. If the inline run confirms
+   and its price in flight is small, K — headless, its owner idle most of
+   every frame — may not need the wait at all; a machine whose owner has no
+   slack does.
+2. The wait form, if it is wanted: the core test of the screening's
+   decisive experiment stands as written there (`paired_viewers.len() == 1`
+   and `undrained_task_count() > 0` after one `try_process`, the field at
+   seconds), and needs the setter in the binding the screening named.
+
+### Correctness
+
+As the screening's objection 8 left it: the plan is the object the next update
+would have committed, made by the same code, checked by the same
+`plan_still_current` (`rust/voxel-core/src/terrain/voxel_terrain_core/planner.rs:312-357`);
+the owner holds no lock of the core while it waits; the paused and the
+shutting-down paths return before a plan is asked for
+(`rust/voxel-core/src/terrain/voxel_terrain_core.rs:12929-12938`). For the
+one-line experiment nothing changes in the engine: the planner thread off is
+a supported mode, and the tests that pin the threaded one
+(`plans_on_worker_and_joins_without_publishing_abandoned_work`, `:117` of
+`rust/voxel-core/src/terrain/voxel_terrain_core/tests/threaded_update.rs`)
+do not run in the probe. Tests by name to keep green with the wait form: as
+in the sections above.
+
+### Prior art, added
+
+- Upstream at `44ef4bf1`, read this time in the file itself through `gh api`
+  (`terrain/variable_lod/voxel_lod_terrain.cpp`): `_process` applies the
+  finished task's outputs, builds the next `VoxelLodTerrainUpdateTask`, and
+  with `threaded_update_enabled` pushes it to the engine pool, where on K's
+  one pool thread it would queue behind the loads; with the flag off it runs
+  it and applies it in the same call (`:1242-1285`). Nothing waits inside a
+  frame; the port keeps both modes and the one-update latency of the first.
+- Godot's own pool gives the blocking primitive and no bound:
+  `WorkerThreadPool.wait_for_task_completion` — "Pauses the thread that calls
+  this method until the task with the ID is completed"
+  ([Class reference](https://docs.godotengine.org/en/stable/classes/class_workerthreadpool.html)).
+- The rest is as above: CDLOD and geometry clipmaps select inside the frame;
+  Unity's job system asks to `Complete` "as late as possible in your code"
+  ([Create and run a job](https://docs.unity3d.com/6000.4/Documentation/Manual/job-system-creating-jobs.html)).
+
+### Checks run for this section
+
+Read-only. `git rev-parse --short HEAD` → `d85f647`; the tree clean.
+
+```sh
+python3 -I <below> research/rd05-new-math/facts/round-4/trace-K-instruments-{1,2,3}.txt arrival   # and teleport, back
+python3 -I   # over the same traces: sums of dt_us to the calm read and of three-frame windows; the pool's share of each step, f10 to f300
+gh api "repos/Zylann/godot_voxel/contents/terrain/variable_lod/voxel_lod_terrain.cpp?ref=44ef4bf1e9914fed7c02b5577c494ff11342d2d2"
+```
+
+```python
+#!/usr/bin/env python3
+# Recount of a trace of round 4, per frame, to the calm read of a standing phase.
+# python3 -I <this> <trace> <phase>
+import sys
+CUM = ("loaded", "meshed", "task_us", "parked_us", "dispatch_us")
+rows = []
+for line in open(sys.argv[1], encoding="utf-8"):
+    p = line.split()
+    if p[:2] == ["TRACE", sys.argv[2]]:
+        rows.append({k: int(v) for k, v in (w.split("=") for w in p[3:])} | {"f": int(p[2][2:])})
+calm = max(i for i in range(1, len(rows)) if rows[i]["meshed"] != rows[i - 1]["meshed"])
+print("f dt_us task parked dispatch no_task pending loaded meshed publish collider array queue_max")
+prev = None
+for r in rows[:calm + 2]:
+    d = {k: 0 if prev is None else r[k] - prev[k] for k in CUM}
+    print(r["f"], r["dt_us"], d["task_us"], d["parked_us"], d["dispatch_us"], r["dt_us"] - d["task_us"] - d["dispatch_us"],
+          r["pending"], d["loaded"], d["meshed"], r["publish_us"], r["collider_us"], r["array_us"], r["queue_max"])
+    prev = r
+```
+
+```sh
+python3 -I <below> research/rd05-new-math/facts/round-4.md research/rd05-new-math/facts/round-4/trace-K-instruments-{1,2,3}.txt   # the last batch of each step, by the model of binding-publish-budget-tail
+```
+
+```python
+# Last batch of a step's tail, by the estimate of binding-publish-budget-tail (its cost model):
+#   price of an upload = publish_usec_sum / render_uploads        (PROBE sweep line of facts/round-4.md, instruments, K)
+#   uploads of the last batch = meshes taken in after f=300       (TRACE sweep<S> f=310 `meshed` - f=300 `meshed`)
+#                             x render_uploads / meshes_built
+# python3 -I <this> <facts.md> <trace 1> <trace 2> <trace 3>
+import sys, re, statistics
+STEPS = ("1", "2", "2.5", "3", "4", "5", "6", "8", "10", "12")
+L = []
+for line in open(sys.argv[1], encoding="utf-8"):
+    p = line.split()
+    if p[:2] == ["PROBE", "sweep"]:
+        d = {k: int(v) for k, v in (w.split("=") for w in p[3:] if re.fullmatch(r"[a-z_0-9]+=\d+", w))}
+        L.append((p[2][6:], d))
+assert len(L) == 30, len(L)
+L = [L[i * 10:(i + 1) * 10] for i in range(3)]
+TR = []
+for path in sys.argv[2:5]:
+    d = {}
+    for line in open(path, encoding="utf-8"):
+        p = line.split()
+        if p[0] == "TRACE" and p[1].startswith("sweep"):
+            r = {k: int(v) for k, v in (w.split("=") for w in p[3:])}
+            d.setdefault(p[1], {})[int(p[2][2:])] = r
+    TR.append(d)
+print("step  price_us(run1/2/3)  share  taken>300(r1/r2/r3)  loaded>300  last_batch_ms(r1/r2/r3)  median  upd@8  upd@12")
+for j, s in enumerate(STEPS):
+    ms, tk, pr, sh, ld = [], [], [], [], []
+    for i in range(3):
+        (name, d), = [x for x in L[i] if x[0] == s]
+        t = TR[i]["sweep" + s]
+        taken = t[310]["meshed"] - t[300]["meshed"]
+        tk.append(taken); ld.append(t[310]["loaded"] - t[300]["loaded"])
+        pr.append(d["publish_usec_sum"] / d["render_uploads"]); sh.append(d["render_uploads"] / d["meshes_built"])
+        ms.append(taken * sh[-1] * pr[-1] / 1000.0)
+    med = statistics.median(ms)
+    print("%4s  %s  %s  %s  %s  %s  %6.2f  %d  %d" % (s, "/".join("%.0f" % x for x in pr), "/".join("%.3f" % x for x in sh),
+          "/".join(map(str, tk)), "/".join(map(str, ld)), "/".join("%.2f" % x for x in ms), med,
+          int(-(-med // 8)), int(-(-med // 12))))
+```
+
+### Not verified
+
+- That the fourth frame of the tails at steps 1, 2.5 and 4 is the gate's
+  spill: the last batch's 9.1–10.7 ms is the main thread's lens's estimate
+  (its note says the spill is certain by the gate's code and the frame is
+  the model's reading); the chain by the code — plan, load, accept and
+  publish — is three frames where 168 blocks are loaded after `f=300`, so a
+  fourth cause is needed and the gate is the one at hand. The experiment of
+  that note decides it.
+
+- The planner's time on K, and that the request is sent in an un-paced
+  update: inferred from the cadence (the commit is in the first update after
+  the first paced read), read on no line.
+- Which hop takes which frame of a ladder's tail: the lines of a sweep are
+  every tenth frame; the chain is read from the code and the standing phases.
+- What the inline plan costs the owner on K in flight, and whether P stays
+  under a frame there.
+- The publication that follows the calm read: which plan emits it.
+- Nothing was built or run; every number is from the traces of the three runs
+  with the instruments, which the rule's first point finds to distort
+  ([5.6](../5.6-capacity.md#2-the-instrument-against-the-base--by-the-rule)).
