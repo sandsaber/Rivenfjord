@@ -69,12 +69,12 @@ const BY_ADAPTER := {"": "high", "NVIDIA GeForce RTX 4070": "high",
 	"AMD Radeon RX 7800 XT": "high", "llvmpipe (LLVM 19.1.5, 256 bits)": "low",
 	"Google SwiftShader": "low", "Intel(R) UHD Graphics 620": "medium",
 	"AMD Radeon(TM) Graphics": "medium", "Apple M2 Pro": "medium",
-	"Apple M4 Pro": "high", "Apple M4": "medium",
+	"Apple M4 Pro (Apple9)": "high", "Apple M4 (Apple9)": "medium",
 	"Qualcomm Adreno 740": "medium"}
 ## The lowest of what the three say, and a memory that is not known.
 const LOWEST := [[16, 4096, "", "medium"], [16, PLENTY_MB, "Intel(R) UHD Graphics 620", "medium"],
 	[4, PLENTY_MB, "NVIDIA GeForce RTX 4070", "low"], [PLENTY_THREADS, 2048, "llvmpipe", "low"],
-	[8, 0, "", "medium"], [14, 49152, "Apple M4 Pro", "high"], [14, 49152, "Apple M4 Max", "medium"]]
+	[8, 0, "", "medium"], [14, 49152, "Apple M4 Pro (Apple9)", "high"], [14, 49152, "Apple M4 Max", "medium"]]
 
 var failed := false
 ## The checks made, and how many of them did not hold.
