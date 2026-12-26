@@ -18,6 +18,9 @@ pub struct VoxelDataMap {
     /// a picture of the map compares it to tell whether the map changed since
     /// it looked, without walking the map.
     change_stamp: u64,
+    // Replication observes only committed edited payloads and their removal.
+    // Clean paging and viewer-count changes leave this stamp alone.
+    edit_change_stamp: u64,
 }
 
 impl VoxelDataMap {
@@ -36,6 +39,7 @@ impl VoxelDataMap {
             lod_index,
             format: VoxelFormat::new(),
             change_stamp: 0,
+            edit_change_stamp: 0,
         }
     }
 
@@ -44,6 +48,16 @@ impl VoxelDataMap {
     /// written to each counts, whichever order they came in.
     pub const fn change_stamp(&self) -> u64 {
         self.change_stamp
+    }
+
+    pub(crate) fn edit_change_stamp(&self) -> u64 {
+        self.edit_change_stamp
+    }
+
+    pub(crate) fn note_retired_payload(&mut self, retired: &VoxelDataBlock) {
+        if retired.is_edited() {
+            self.edit_change_stamp = self.edit_change_stamp.wrapping_add(1);
+        }
     }
 
     fn note_change(&mut self) {
@@ -154,41 +168,25 @@ impl VoxelDataMap {
         voxels: VoxelBuffer,
         overwrite: bool,
     ) -> &mut VoxelDataBlock {
-        if !self.blocks.contains_key(&block_pos) || overwrite {
-            self.note_change();
-        }
-        if !self.blocks.contains_key(&block_pos) {
-            self.blocks.insert(
-                block_pos,
-                VoxelDataBlock::with_voxels(voxels, self.lod_index),
-            );
-        } else if overwrite {
-            self.blocks
-                .get_mut(&block_pos)
-                .expect("block existence was checked")
-                .set_voxels(voxels);
-        }
-        self.blocks
-            .get_mut(&block_pos)
-            .expect("block exists after set_block_buffer")
+        let lod = self.lod_index;
+        self.update_block(
+            block_pos,
+            overwrite,
+            voxels,
+            |v| VoxelDataBlock::with_voxels(v, lod),
+            |block, v| block.set_voxels(v),
+        )
     }
 
     pub fn set_empty_block(&mut self, block_pos: Vector3i, overwrite: bool) -> &mut VoxelDataBlock {
-        if !self.blocks.contains_key(&block_pos) || overwrite {
-            self.note_change();
-        }
-        if !self.blocks.contains_key(&block_pos) {
-            self.blocks
-                .insert(block_pos, VoxelDataBlock::empty(self.lod_index));
-        } else if overwrite {
-            self.blocks
-                .get_mut(&block_pos)
-                .expect("block existence was checked")
-                .clear_voxels();
-        }
-        self.blocks
-            .get_mut(&block_pos)
-            .expect("block exists after set_empty_block")
+        let lod = self.lod_index;
+        self.update_block(
+            block_pos,
+            overwrite,
+            (),
+            |_| VoxelDataBlock::empty(lod),
+            |block, ()| block.clear_voxels(),
+        )
     }
 
     pub fn set_block(
@@ -202,20 +200,47 @@ impl VoxelDataMap {
             self.lod_index,
             "block LOD must match VoxelDataMap LOD"
         );
-        if !self.blocks.contains_key(&block_pos) || overwrite {
-            self.blocks.insert(block_pos, block);
-            self.note_change();
+        self.update_block(
+            block_pos,
+            overwrite,
+            block,
+            std::convert::identity,
+            |slot, block| *slot = block,
+        )
+    }
+
+    fn update_block<T>(
+        &mut self,
+        pos: Vector3i,
+        overwrite: bool,
+        value: T,
+        create: impl FnOnce(T) -> VoxelDataBlock,
+        replace: impl FnOnce(&mut VoxelDataBlock, T),
+    ) -> &mut VoxelDataBlock {
+        use std::collections::hash_map::Entry;
+        let entry = self.blocks.entry(pos);
+        if overwrite || matches!(entry, Entry::Vacant(_)) {
+            self.change_stamp = self.change_stamp.wrapping_add(1);
         }
-        self.blocks
-            .get_mut(&block_pos)
-            .expect("block exists after set_block")
+        match entry {
+            Entry::Vacant(slot) => slot.insert(create(value)),
+            Entry::Occupied(slot) => {
+                let block = slot.into_mut();
+                if overwrite {
+                    replace(block, value);
+                }
+                block
+            }
+        }
     }
 
     pub fn remove_block(&mut self, block_pos: Vector3i) -> Option<VoxelDataBlock> {
         // The flags of the block may have changed while it was held, so its
         // leaving is a change even where it was already gone.
         self.note_change();
-        self.blocks.remove(&block_pos)
+        let removed = self.blocks.remove(&block_pos)?;
+        self.note_retired_payload(&removed);
+        Some(removed)
     }
 
     pub fn get_block(&self, block_pos: Vector3i) -> Option<&VoxelDataBlock> {
@@ -241,6 +266,7 @@ impl VoxelDataMap {
 
     pub fn clear(&mut self) {
         self.note_change();
+        self.edit_change_stamp = self.edit_change_stamp.wrapping_add(1);
         self.blocks.clear();
         self.key_revisions.clear();
     }
@@ -277,6 +303,9 @@ impl VoxelDataMap {
         self.commit_bookkeeping_revision(block_pos, revision);
         if let Some(block) = self.blocks.get_mut(&block_pos) {
             block.payload_revision = revision;
+            if block.is_edited() {
+                self.edit_change_stamp = self.edit_change_stamp.wrapping_add(1);
+            }
         }
     }
 
@@ -598,25 +627,11 @@ impl VoxelDataMap {
         // `get_block_mut`, so this is where their changes are counted.
         self.note_change();
         let block_pos = self.voxel_to_block(pos);
-        if !self.blocks.contains_key(&block_pos) {
-            let block = self.create_default_block(block_pos);
-            return block;
-        }
-        self.blocks
-            .get_mut(&block_pos)
-            .expect("block existence was checked")
-    }
-
-    fn create_default_block(&mut self, block_pos: Vector3i) -> &mut VoxelDataBlock {
-        let mut voxels = VoxelBuffer::with_size(Vector3i::splat(Self::BLOCK_SIZE as i32));
-        self.format.configure_buffer(&mut voxels);
-        self.blocks.insert(
-            block_pos,
-            VoxelDataBlock::with_voxels(voxels, self.lod_index),
-        );
-        self.blocks
-            .get_mut(&block_pos)
-            .expect("block exists after create_default_block")
+        self.blocks.entry(block_pos).or_insert_with(|| {
+            let mut voxels = VoxelBuffer::with_size(Vector3i::splat(Self::BLOCK_SIZE as i32));
+            self.format.configure_buffer(&mut voxels);
+            VoxelDataBlock::with_voxels(voxels, self.lod_index)
+        })
     }
 
     fn default_raw_value(&self, channel_index: usize) -> u64 {

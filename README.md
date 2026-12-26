@@ -48,6 +48,11 @@ when an old hit arrives after the save. On [Raven tower](research/e3-contacts/RE
 four cuts break the roof contacts while leaving the posts standing.
 The [bridge crossing](research/e4-bridge/README.md) shows why the
 same damaged span can carry a 5 t cart and collapse under 10 t.
+In the [server restart test](research/e5-rejoin/README.md), three clients
+rejoin a new Jolt process while the bridge is falling.
+The [castle test](research/f2-castle/README.md) restarts twice, once
+before the last wall gives way and again during the fall. All 261 frames
+matched the uninterrupted run.
 
 ## Run the demos
 
@@ -78,6 +83,22 @@ For a separate scene, run one of these commands from the repository root.
 | [Rift](doc/source/demos/rift.md) | `bash rust/demo/start.sh res://mine/cave.tscn` |
 
 ## Run without Godot
+
+Try the [standalone world client](rust/standalone-world/src/main.rs)
+with Rust and a native linker. It cuts across two chunks, checks the
+render and collision triangles, saves the world and opens it again.
+Run this from the checkout root in Bash.
+
+```sh
+cd rust
+world="$(mktemp -d)/world"
+cargo run --locked --manifest-path standalone-world/Cargo.toml -- "$world"
+cargo run --locked --manifest-path standalone-world/Cargo.toml -- "$world" --check
+```
+
+[API walkthrough](doc/source/setup/standalone.md#edit-and-reopen-a-world) · [Audit results](research/f1-api/README.md)
+
+### Visual host
 
 Open the [independent Rust host](rust/riven-host/README.md) on macOS.
 Click or press **Space** to cut through the two layers of the rail wall.

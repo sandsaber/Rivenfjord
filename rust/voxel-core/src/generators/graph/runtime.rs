@@ -375,6 +375,13 @@ pub enum ImageFilter {
     Bilinear,
 }
 
+fn clamp_node(value: f32, a: f32, b: f32) -> f32 {
+    if a.is_nan() && b.is_nan() {
+        return f32::NAN;
+    }
+    value.clamp(a.min(b), a.max(b))
+}
+
 impl NodeKind {
     /// Returns the input ports this node reads from, in declaration order.
     /// Used by the interpreter to schedule upstream evaluations.
@@ -786,7 +793,7 @@ impl Graph {
                 }
                 NodeKind::Clamp { a, min_v, max_v } => {
                     let r = ternary(scratch, a, min_v, max_v, slice_size, |v, lo, hi| {
-                        v.clamp(lo.min(hi), lo.max(hi))
+                        clamp_node(v, lo, hi)
                     });
                     scratch.put(id, r);
                 }
@@ -1954,18 +1961,16 @@ pub fn node_kind_to_spec(kind: &NodeKind) -> NodeSpec {
     }
 }
 
-fn json_escape(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    for ch in text.chars() {
-        match ch {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            c => out.push(c),
-        }
+fn json_string(text: &str) -> String {
+    serde_json::Value::String(text.to_owned()).to_string()
+}
+
+fn json_float(value: f32) -> String {
+    if value.is_finite() {
+        value.to_string()
+    } else {
+        format!("\"{value}\"")
     }
-    out
 }
 
 /// Serialize a graph to the compact interchange consumed by `set_graph_json`.
@@ -1999,18 +2004,17 @@ pub fn graph_to_json(graph: &Graph) -> String {
         }
         if spec.value != 0.0 {
             out.push_str(",\"value\":");
-            out.push_str(&spec.value.to_string());
+            out.push_str(&json_float(spec.value));
         }
         if let Some(expr) = spec.expr.as_ref() {
-            out.push_str(",\"expr\":\"");
-            out.push_str(&json_escape(expr));
-            out.push('"');
+            out.push_str(",\"expr\":");
+            out.push_str(&json_string(expr));
         }
         // A spots node takes a jitter of zero, which it writes too: left
         // out it would read as the default.
         if spec.value2 != 0.0 || matches!(spec.kind.as_str(), "Spots2D" | "Spots3D") {
             out.push_str(",\"value2\":");
-            out.push_str(&spec.value2.to_string());
+            out.push_str(&json_float(spec.value2));
         }
         if !spec.ints.is_empty() {
             out.push_str(",\"ints\":[");
@@ -2030,7 +2034,7 @@ pub fn graph_to_json(graph: &Graph) -> String {
                 &spec
                     .floats
                     .iter()
-                    .map(f32::to_string)
+                    .map(|&value| json_float(value))
                     .collect::<Vec<_>>()
                     .join(","),
             );
@@ -2054,9 +2058,7 @@ pub fn graph_to_json(graph: &Graph) -> String {
                 if index > 0 {
                     out.push(',');
                 }
-                out.push('"');
-                out.push_str(&json_escape(name));
-                out.push('"');
+                out.push_str(&json_string(name));
             }
             out.push(']');
         }
@@ -2882,15 +2884,23 @@ impl CompiledGraph {
         // An output of the prefix, or one that gives a single value over the
         // section, was evaluated on the first row, and its buffer is still
         // the one to read. One the map leaves out is not returned.
-        outputs.clear();
+        let mut written = 0;
         for (kind, node) in &self.outputs {
             if map.is_some_and(|map| map.state[*node] == NodeState::Unused) {
                 continue;
             }
             if let Some(buffer) = scratch.buffers[self.slots[*node]].get(..slice_size) {
-                outputs.push((*kind, buffer.to_vec()));
+                if written == outputs.len() {
+                    outputs.push((*kind, Vec::new()));
+                }
+                let (output, values) = &mut outputs[written];
+                *output = *kind;
+                values.clear();
+                values.extend_from_slice(buffer);
+                written += 1;
             }
         }
+        outputs.truncate(written);
     }
 
     /// The column a port reads: an output of the node it is wired to, or
@@ -3135,7 +3145,7 @@ impl CompiledScratch {
             }
             NodeKind::Clamp { a, min_v, max_v } => {
                 let (v, lo, hi) = (col(a), col(min_v), col(max_v));
-                emit!(0, first, |i| v[i].clamp(lo[i].min(hi[i]), lo[i].max(hi[i])));
+                emit!(0, first, |i| clamp_node(v[i], lo[i], hi[i]));
             }
             NodeKind::Curve { a, curve } => {
                 let a = col(a);
@@ -3929,10 +3939,14 @@ mod tests {
         let mut scratch = CompiledScratch::new();
         let mut out = Vec::new();
         compiled.generate_slice(&inputs, 8, &mut scratch, &mut out, false);
+        out[0].1.reserve(256);
+        let spare = out[0].1.capacity();
         let cap_after_first = scratch.buffers[0].capacity();
         assert!(cap_after_first >= 8);
         compiled.generate_slice(&inputs, 8, &mut scratch, &mut out, false);
         assert!(scratch.buffers[0].capacity() >= cap_after_first);
+        assert_eq!(out[0].1.capacity(), spare);
+        assert_eq!(out[0].1, xs);
     }
 
     // ---- C3: analyze_range tests (audit §9.6-C3) ----
@@ -4967,6 +4981,39 @@ mod tests {
             assert_eq!(lanes[1].len(), size);
             assert_eq!(lanes, scalar, "{size} voxels a slice");
         }
+    }
+
+    #[test]
+    fn clamp_nan_bounds_propagate_in_both_evaluators() {
+        let mut graph = Graph::new();
+        let x = Some(GraphPort::new(graph.push(NodeKind::InputX)));
+        let nan = Some(GraphPort::new(graph.push(NodeKind::InputY)));
+        let v = graph.push(NodeKind::Clamp {
+            a: x,
+            min_v: nan,
+            max_v: nan,
+        });
+        graph.push(NodeKind::OutputSdf {
+            a: Some(GraphPort::new(v)),
+        });
+        let inputs = GraphInputs {
+            x: &[1.0],
+            y: f32::NAN,
+            z: &[0.0],
+        };
+        let mut outputs = vec![];
+        graph
+            .generate(&inputs, 1, &mut GraphScratch::new(), &mut outputs)
+            .unwrap();
+        assert!(outputs[0].1[0].is_nan());
+        CompiledGraph::compile(&graph).unwrap().generate_slice(
+            &inputs,
+            1,
+            &mut CompiledScratch::new(),
+            &mut outputs,
+            false,
+        );
+        assert!(outputs[0].1[0].is_nan());
     }
 
     #[test]

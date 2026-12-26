@@ -66,7 +66,7 @@ impl InstancePersistence {
         }
         debug_assert_eq!(mesh_size, DATA_BLOCK_SIZE * 2);
         let first = mesh * 2;
-        let size = DATA_BLOCK_SIZE as f32 * (1u32 << lod) as f32;
+        let size = DATA_BLOCK_SIZE as f32 * 2.0_f32.powi(i32::from(lod));
         let mid_y = (first.y + 1) as f32 * size;
         first
             + Vector3i::new(

@@ -7,6 +7,8 @@ the server process ID, the simulation tick and the current body count.
 This page describes the synchronous 8.6 format. [Stage 8.7](FRAMES_AND_SAVES.md)
 reads these saves, stores static data separately for each slot and moves
 periodic writes off the simulation thread. Preserve the entire directory.
+New [F2 worlds](LIVE_CASTLE.md#compact-saves-and-replay) also replay
+commands to reconstruct live contacts before clients reconnect.
 
 ## Recorded run on 22 December 2026
 

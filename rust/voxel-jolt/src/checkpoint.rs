@@ -39,6 +39,8 @@ pub struct Checkpoint {
 pub struct StaticCheckpoint {
     ground: BTreeMap<u64, Ground>,
     visual: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    initial: Option<Checkpoint>,
 }
 
 impl StaticCheckpoint {
@@ -46,7 +48,51 @@ impl StaticCheckpoint {
         Self {
             ground: server.ground.clone(),
             visual,
+            initial: None,
         }
+    }
+
+    /// Keep the original creation transforms. Reading them back from Jolt
+    /// can round the centre of mass or normalize a quaternion a second time.
+    /// The castle inserts bodies first, then terrain in ascending key order.
+    pub fn capture_initial(server: &Server, visual: String, district: Value) -> Result<Self> {
+        if server.tick != 0
+            || !server
+                .ground
+                .values()
+                .filter_map(|g| g.handle.map(|id| id.index()))
+                .is_sorted()
+        {
+            return Err("expected ordered terrain at the replay origin".into());
+        }
+        let mut initial = server.capture_dynamic()?;
+        for body in &mut initial.bodies {
+            *body = server
+                .bodies
+                .get(&body.key.id)
+                .ok_or("missing initial body")?
+                .spec
+                .clone();
+        }
+        initial.district = district;
+        let mut baseline = Self::capture(server, visual);
+        baseline.initial = Some(initial);
+        Ok(baseline)
+    }
+
+    /// The initial and target checkpoints share the same immutable terrain.
+    pub fn take_initial(&mut self) -> Result<Option<Checkpoint>> {
+        self.initial
+            .take()
+            .map(|mut seed| {
+                if !seed.compact || seed.tick != 0 || !seed.ground.is_empty() {
+                    return Err("invalid replay origin".into());
+                }
+                seed.compact = false;
+                seed.ground = self.ground.clone();
+                Ok(seed)
+            })
+            .transpose()
     }
 
     pub fn write(&self, path: &Path) -> Result<()> {
@@ -175,6 +221,37 @@ impl Checkpoint {
         read(path, MAGIC)
     }
 
+    /// Advance a private world from its contact-free base. The owner validates
+    /// scene identity and supplies the accepted inputs for each fixed step.
+    /// Return the original solver with its warm contacts only after the entire
+    /// checkpoint, including the owner's payload, matches the durable target.
+    pub fn replay_verified<T>(
+        &self,
+        mut world: T,
+        expected_tick: u64,
+        max_steps: u64,
+        server: impl Fn(&T) -> &Server,
+        mut advance: impl FnMut(&mut T, u64) -> Result<()>,
+        payload: impl FnOnce(&T) -> Result<Value>,
+    ) -> Result<T> {
+        let start = server(&world).tick();
+        if self.compact
+            || self.tick != expected_tick
+            || start > self.tick
+            || self.tick - start > max_steps
+        {
+            return Err("invalid replay window".into());
+        }
+        for tick in start..self.tick {
+            advance(&mut world, tick)?;
+            if server(&world).tick() != tick + 1 {
+                return Err("replay did not advance one fixed step".into());
+            }
+        }
+        self.verify_replay(server(&world), &payload(&world)?)?;
+        Ok(world)
+    }
+
     /// Verify a bounded replay without replacing its live solver or contact cache.
     /// The caller reconstructs the game payload independently from the base and inputs.
     pub fn verify_replay(&self, server: &Server, district: &Value) -> Result<()> {
@@ -200,19 +277,26 @@ impl Checkpoint {
         stage(self, MAGIC, path)
     }
 
-    /// Restore a compact checkpoint using the matching immutable slot data.
-    pub fn restore_with_static(
-        mut self,
-        threads: u32,
-        baseline: StaticCheckpoint,
-    ) -> Result<(Server, Value, String)> {
+    /// Pair compact state with its immutable geometry before restore or
+    /// verified replay. The host checks the returned art against its manifest.
+    pub fn with_static(mut self, baseline: StaticCheckpoint) -> Result<(Self, String)> {
         if !self.compact || !self.ground.is_empty() {
             return Err("compact checkpoint contains terrain".into());
         }
         self.compact = false;
         self.ground = baseline.ground;
-        let (server, district) = self.restore(threads)?;
-        Ok((server, district, baseline.visual))
+        Ok((self, baseline.visual))
+    }
+
+    /// Restore a compact checkpoint using the matching immutable slot data.
+    pub fn restore_with_static(
+        self,
+        threads: u32,
+        baseline: StaticCheckpoint,
+    ) -> Result<(Server, Value, String)> {
+        let (full, visual) = self.with_static(baseline)?;
+        let (server, district) = full.restore(threads)?;
+        Ok((server, district, visual))
     }
 
     pub fn restore(mut self, threads: u32) -> Result<(Server, Value)> {
@@ -266,6 +350,35 @@ mod tests {
     use super::*;
     use serde_json::json;
     use voxel_core::destruction::rigid::Key;
+
+    #[test]
+    fn replay_rejects_bad_boundaries_and_partial_steps() -> Result<()> {
+        let mut target = Server::new(1, 1)?;
+        target.step()?;
+        let checkpoint = target.checkpoint(&json!("same"))?;
+        let attempt = |tick, max, steps, label: &str| {
+            checkpoint.replay_verified(
+                Server::new(1, 1)?,
+                tick,
+                max,
+                |s| s,
+                |s, _| {
+                    for _ in 0..steps {
+                        s.step()?;
+                    }
+                    Ok(())
+                },
+                |_| Ok(json!(label)),
+            )
+        };
+        assert!(attempt(2, 2, 1, "same").is_err());
+        assert!(attempt(1, 0, 1, "same").is_err());
+        assert!(attempt(1, 1, 0, "same").is_err());
+        assert!(attempt(1, 1, 2, "same").is_err());
+        assert!(attempt(1, 1, 1, "other").is_err());
+        assert_eq!(attempt(1, 1, 1, "same")?.tick(), 1);
+        Ok(())
+    }
 
     #[test]
     fn interrupted_publication_preserves_exactly_one_generation() -> Result<()> {

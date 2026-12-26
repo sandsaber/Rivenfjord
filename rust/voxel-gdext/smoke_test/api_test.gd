@@ -218,6 +218,8 @@ func _ready() -> void:
 	_ok(debris.begin(16, 5, 0, 0, 0).is_empty(), "No debris allocation without a budget")
 	_ok(debris.begin(16, 5, 0, 33554432, 0).fragments == 16384, "Conservative first burst")
 	_ok(debris.advance(100000) == 6 and debris.pending() == 6, "Keep unsent physics ticks")
+	_ok(debris.begin(-1, 5, 0, 33554432, 0).is_empty() and debris.pending() == 6,
+		"A negative debris site count leaves the active burst intact")
 	_ok(debris.finish(12000) and debris.begin(16, 5, 0, 33554432, 0).pitch_mm == 128,
 		"Backlog coarsens the next burst")
 

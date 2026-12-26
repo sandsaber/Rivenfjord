@@ -8,7 +8,7 @@ use voxel_core::meshers::TransvoxelMesher;
 use voxel_core::storage::{ChannelId, VoxelData};
 use voxel_core::streams::MemoryStream;
 use voxel_core::terrain::{MeshDemand, ViewerUpdate, VoxelTerrainCore};
-use voxel_jolt::terrain::{TerrainSync, TerrainSyncState};
+use voxel_jolt::terrain::{TerrainSync, TerrainSyncChunk, TerrainSyncState};
 use voxel_jolt::Server;
 
 fn flat_terrain(bounds: Box3i) -> VoxelTerrainCore {
@@ -312,6 +312,23 @@ fn mesh_cooked_to_empty_retires_the_previous_revision() {
     TerrainCollisionSink::replace_terrain(&mut s, 1, 2, [0.; 3], vec![[0.; 3]; 3]).unwrap();
     assert_eq!(s.collider_count(), 0);
     assert_eq!(s.dropped_triangles(), 1);
-    assert_eq!(TerrainCollisionSink::terrain_revision(&s, 1), Some(2));
+    assert_eq!(TerrainCollisionSink::terrain_revision(&s, 1), None);
+    assert_eq!(TerrainCollisionSink::terrain_record_count(&s), 1);
+    let mut saved = TerrainSyncState {
+        last_id: 1,
+        chunks: vec![TerrainSyncChunk {
+            position: [0; 3],
+            id: 1,
+            revision: 2,
+        }],
+    };
+    assert_eq!(
+        TerrainSync::from_state(&s, saved.clone())
+            .unwrap()
+            .snapshot(),
+        saved
+    );
+    saved.chunks[0].revision = 1;
+    assert!(TerrainSync::from_state(&s, saved).is_err());
     assert!(s.replace_terrain(1, 1, [0.; 3], vec![]).is_err());
 }

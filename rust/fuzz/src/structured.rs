@@ -115,10 +115,8 @@ pub fn check_round_trip(buffer: &VoxelBuffer) -> RoundTrip {
     );
     for envelope in ENVELOPES {
         let mut payload = Vec::new();
-        // Zstandard is a feature this build leaves out.
-        if block_serializer::serialize_and_compress(buffer, &mut payload, envelope).is_err() {
-            continue;
-        }
+        block_serializer::serialize_and_compress(buffer, &mut payload, envelope)
+            .expect("all four envelopes must encode a serializable block");
         let mut loaded = VoxelBuffer::with_size(Vector3i::zero());
         expect(
             buffer,

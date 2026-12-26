@@ -2,7 +2,7 @@
 use glam::Vec3;
 use std::{
     fs,
-    io::{self, Write},
+    io::{self, Read, Write},
     path::Path,
 };
 use voxel_core::{
@@ -215,7 +215,15 @@ impl Wall {
         file.write_all(&self.encode()?)?;
         file.sync_all()?;
         drop(file);
-        fs::rename(tmp, path)
+        fs::rename(tmp, path)?;
+        #[cfg(unix)]
+        fs::File::open(
+            path.parent()
+                .filter(|p| !p.as_os_str().is_empty())
+                .unwrap_or(Path::new(".")),
+        )?
+        .sync_all()?;
+        Ok(())
     }
 
     fn decode(bytes: &[u8]) -> io::Result<Self> {
@@ -256,10 +264,11 @@ impl Wall {
     }
 
     pub fn load(path: &Path) -> io::Result<Self> {
-        if fs::metadata(path)?.len() > MAX_FILE as u64 {
-            return Err(invalid());
-        }
-        Self::decode(&fs::read(path)?)
+        let mut data = Vec::new();
+        fs::File::open(path)?
+            .take(MAX_FILE as u64 + 1)
+            .read_to_end(&mut data)?;
+        Self::decode(&data)
     }
 }
 

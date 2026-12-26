@@ -250,7 +250,7 @@ GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0='*' \
 
 # Copy the artifact next to the .gdextension (which points at res://libvoxel_gdext.so).
 EXT="so"; [[ "$(uname -s)" == "Darwin" ]] && EXT="dylib"
-SRC="$REPO_RUST/target/$PROFILE/libvoxel_gdext.$EXT"
+SRC="${CARGO_TARGET_DIR:-$REPO_RUST/target}/$PROFILE/libvoxel_gdext.$EXT"
 DST="$SCRIPT_DIR/libvoxel_gdext.$EXT"
 cp -f "$SRC" "$DST"
 echo ">> copied $SRC -> $DST ($(wc -c < "$DST") bytes)"

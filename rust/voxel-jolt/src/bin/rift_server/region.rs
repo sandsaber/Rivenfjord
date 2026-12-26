@@ -252,17 +252,20 @@ impl Region {
         {
             return Err("wrong region, command history or tick".into());
         }
-        let mut live = Self::new()?;
-        let mut journal = Journal::new(world);
-        for t in 0..until {
-            if saved.accepted.get(journal.applied() as usize) == Some(&t) {
-                let seq = journal.applied() + 1;
-                live.command(&mut journal, seq)?;
-            }
-            live.step(&mut journal)?;
-        }
-        checkpoint.verify_replay(&live.server, &live.district(&journal))?;
-        Ok((live, journal))
+        checkpoint.replay_verified(
+            (Self::new()?, Journal::new(world)),
+            until,
+            SECOND,
+            |pair| &pair.0.server,
+            |(live, journal), t| {
+                if saved.accepted.get(journal.applied() as usize) == Some(&t) {
+                    let seq = journal.applied() + 1;
+                    live.command(journal, seq)?;
+                }
+                live.step(journal)
+            },
+            |(live, journal)| Ok(live.district(journal)),
+        )
     }
 }
 

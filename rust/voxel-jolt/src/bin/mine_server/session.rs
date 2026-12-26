@@ -160,14 +160,19 @@ impl Session {
             return Err("unrelated replay base or invalid action".into());
         }
         base.install()?;
-        while base.server.tick() < hit.tick {
-            if base.server.tick() == CUTS[0] {
-                base.command(1)?;
-            }
-            base.step()?;
-        }
-        target.verify_replay(&base.server, &base.payload()?)?;
-        Ok(base)
+        target.replay_verified(
+            base,
+            hit.tick,
+            CUTS[1] - START,
+            |s| &s.server,
+            |s, tick| {
+                if tick == CUTS[0] && !s.command(1)? {
+                    return Err("missing mine command".into());
+                }
+                s.step()
+            },
+            Self::payload,
+        )
     }
 
     /// The two sequence numbers each name a fixed, immutable brush operation.

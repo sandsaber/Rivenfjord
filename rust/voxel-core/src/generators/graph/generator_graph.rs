@@ -409,8 +409,21 @@ pub fn generate_block_with_compiled_graph(
     let indices_channel = ChannelId::Indices.index();
     let weights_channel = ChannelId::Weights.index();
     let lod = input.lod;
-    let lod_stride = (1u32 << lod) as f32;
     let origin = input.origin_in_voxels;
+    // Both endpoints of every section must fit the signed grid, including
+    // the exclusive end used by range analysis.
+    if lod >= i32::BITS - 1
+        || (0..3).any(|axis| {
+            size[axis] <= 0
+                || size[axis]
+                    .checked_mul(1 << lod)
+                    .and_then(|span| origin[axis].checked_add(span))
+                    .is_none()
+        })
+    {
+        return GenResult::default();
+    }
+    let lod_stride = (1u32 << lod) as f32;
     let texture_mode = settings.texture_mode();
 
     // No output node → leave the buffer at its defaults.
@@ -1521,6 +1534,23 @@ mod tests {
         );
         assert_eq!(sdf(&buffer, 0, 0, 0), 20.0);
         assert_eq!(sdf(&buffer, 1, 0, 0), 22.0);
+    }
+
+    #[test]
+    fn empty_blocks_and_unrepresentable_world_bounds_are_skipped() {
+        let generator = unclipped(x_graph());
+        generator.settings().set_use_subdivision(true);
+        generator.settings().set_subdivision_size(1_i64 << 32);
+        let mut empty = block(Vector3i::new(0, 1, 1));
+        generate(&generator, &mut empty, Vector3i::zero(), 0);
+        let mut buf = block(Vector3i::splat(2));
+        for (x, lod) in [(12, 32), (0, 30), (i32::MAX, 0)] {
+            let before = sdf(&buf, 1, 0, 0);
+            generate(&generator, &mut buf, Vector3i::splat(x), lod);
+            assert_eq!(sdf(&buf, 1, 0, 0), before);
+        }
+        generate(&generator, &mut buf, Vector3i::splat(10), 0);
+        assert_eq!(sdf(&buf, 1, 0, 0), 11.0);
     }
 
     #[test]

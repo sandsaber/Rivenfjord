@@ -322,11 +322,11 @@ fn read_raw_by_depth(r: &mut MemoryReader<'_>, depth: ChannelDepth) -> Option<u6
 // Deserialize
 // ---------------------------------------------------------------------------
 
-/// Deserialize `src` into `buffer`, re-creating it. If a version-4 metadata
+/// Deserialize `src` into `buffer`, re-creating it. If a metadata
 /// section is present but cannot be decoded in full (foreign C++ entries,
 /// corruption), voxel data is loaded and [`Error::MetadataSkipped`] is
-/// returned so the caller can decide whether to treat it as a warning. Legacy
-/// v2/v3 migration is deferred — see the module docs.
+/// returned so the caller can decide whether to treat it as a warning.
+/// This includes metadata lost while migrating v2/v3 blocks.
 pub fn deserialize(src: &[u8], buffer: &mut VoxelBuffer) -> Result<(), Error> {
     deserialize_with_limits(src, buffer, DecodeLimits::default())
 }
@@ -365,15 +365,20 @@ pub fn deserialize_with_limits(
         // Legacy migration (ROADMAP R7): v2 → v3 → v4, then re-parse the
         // v4 payload. The migrations work on the full payload including
         // the magic; we re-attach it here since our reader excluded it.
-        let migrated = if version == 2 {
+        let (migrated, lost) = if version == 2 {
             let v3 = migrate_v2_to_v3(src)?;
-            migrate_v3_to_v4(&v3, limits)?
+            migrate_v3_with_status(&v3, limits)?
         } else {
-            migrate_v3_to_v4(src, limits)?
+            migrate_v3_with_status(src, limits)?
         };
         // Recurse on the v4 payload (including the magic — the function
         // checks and strips it itself when bounding the reader).
-        return deserialize_with_limits(&migrated, buffer, limits);
+        deserialize_with_limits(&migrated, buffer, limits)?;
+        return if lost {
+            Err(Error::MetadataSkipped)
+        } else {
+            Ok(())
+        };
     }
     if version != BLOCK_FORMAT_VERSION {
         return Err(Error::UnsupportedVersion(version));
@@ -389,13 +394,11 @@ pub fn deserialize_with_limits(
         .map_err(Error::Limit)?;
     let voxel_count_usize = usize::try_from(voxel_count)
         .map_err(|_| Error::InvalidFormat("block voxel count overflows usize".to_string()))?;
-    let worst_case_bytes = voxel_count_usize
-        .checked_mul(MAX_CHANNELS)
-        .and_then(|v| v.checked_mul(std::mem::size_of::<u64>()))
-        .ok_or_else(|| Error::InvalidFormat("block byte count overflow".to_string()))?;
-    limits
-        .check_bytes("block voxel bytes", worst_case_bytes)
-        .map_err(Error::Limit)?;
+    if voxel_count == 0 {
+        return Err(Error::EmptyBuffer);
+    }
+    // Uniform channels store one scalar and allocate no voxel array.
+    let mut allocated = 0usize;
     buffer.create(size);
 
     for ci in 0..MAX_CHANNELS {
@@ -409,12 +412,17 @@ pub fn deserialize_with_limits(
 
         match compression {
             Compression::None => {
-                // Decompress (uniform → allocated) so we can write voxel bytes.
-                buffer.decompress_channel(ci);
-                let dst_bytes = buffer.channel_bytes_mut(ci);
-                let expected = dst_bytes.len();
+                let expected = voxel_count_usize
+                    .checked_mul(depth.byte_count() as usize)
+                    .filter(|&n| n <= u32::MAX as usize)
+                    .ok_or(Error::SizeOverflow)?;
+                allocated = allocated.checked_add(expected).ok_or(Error::SizeOverflow)?;
+                limits
+                    .check_bytes("block voxel bytes", allocated)
+                    .map_err(Error::Limit)?;
                 let src_slice = r.try_take(expected).ok_or(Error::UnexpectedEof)?;
-                dst_bytes.copy_from_slice(src_slice);
+                buffer.decompress_channel(ci);
+                buffer.channel_bytes_mut(ci).copy_from_slice(src_slice);
             }
             Compression::Uniform => {
                 let v = read_raw_by_depth(&mut r, depth).ok_or(Error::UnexpectedEof)?;
@@ -754,6 +762,10 @@ pub fn migrate_v2_to_v3(src: &[u8]) -> Result<Vec<u8>, Error> {
 /// its declared bounds, and a proper v4 section `[u32 size][entries...]` is
 /// emitted with the magic re-attached.
 pub fn migrate_v3_to_v4(src: &[u8], limits: DecodeLimits) -> Result<Vec<u8>, Error> {
+    migrate_v3_with_status(src, limits).map(|(bytes, _)| bytes)
+}
+
+fn migrate_v3_with_status(src: &[u8], limits: DecodeLimits) -> Result<(Vec<u8>, bool), Error> {
     let tail_start = src
         .len()
         .checked_sub(BLOCK_TRAILING_MAGIC_SIZE)
@@ -803,15 +815,15 @@ pub fn migrate_v3_to_v4(src: &[u8], limits: DecodeLimits) -> Result<Vec<u8>, Err
     let channels_end = r.position();
 
     // v3 metadata region: [u32 size][Variant...] — the size EXCLUDES itself
-    // and the magic. Variants that fail to decode (unsupported types)
-    // degrade to nil entries, matching the foreign-entry skip semantics.
+    // and the magic. Keep the decoded prefix on an unsupported Variant.
     let mut v4_section: Vec<u8> = Vec::new();
+    let mut foreign_hit = false;
     let remaining = tail_start - channels_end;
     if remaining > 0 {
         let v3_size = r.try_get_32().ok_or(Error::UnexpectedEof)? as usize;
-        if v3_size > remaining.saturating_sub(4) {
+        if v3_size != remaining.saturating_sub(4) {
             return Err(Error::InvalidFormat(format!(
-                "v3 metadata size {v3_size} exceeds remaining {}",
+                "v3 metadata size {v3_size} differs from remaining {}",
                 remaining - 4
             )));
         }
@@ -819,49 +831,53 @@ pub fn migrate_v3_to_v4(src: &[u8], limits: DecodeLimits) -> Result<Vec<u8>, Err
             .get(channels_end + 4..channels_end + 4 + v3_size)
             .ok_or(Error::UnexpectedEof)?;
         let mut mr = MemoryReader::little(metadata_slice);
-        let mut converted = Vec::new();
-        // Block-level Variant first. An undecodable Variant (unsupported
-        // engine type) consumes only its header — its payload length is
-        // unknowable, so the rest of the section cannot be resynchronized.
-        // Stop converting and keep whatever prefix decoded cleanly: voxel
-        // data must survive a metadata problem (same contract as the v4
-        // foreign-entry skip).
-        let mut foreign_hit = false;
-        match crate::streams::variant_wire::decode_variant(&mut mr, limits.max_variant_depth) {
-            Ok(value) => {
-                converted.push(METADATA_TYPE_VARIANT);
-                crate::streams::variant_wire::encode_variant(&value, &mut converted);
-            }
-            Err(_) => {
-                foreign_hit = true;
-            }
-        }
-        // Per-voxel entries (skipped entirely if the block entry was foreign).
-        while !foreign_hit && mr.position() < metadata_slice.len() {
-            let Some(x) = mr.try_get_16() else { break };
-            let Some(y) = mr.try_get_16() else { break };
-            let Some(z) = mr.try_get_16() else { break };
-            converted.extend_from_slice(&x.to_le_bytes());
-            converted.extend_from_slice(&y.to_le_bytes());
-            converted.extend_from_slice(&z.to_le_bytes());
+        if !metadata_slice.is_empty() {
+            let mut converted = Vec::new();
+            // Block-level Variant first. An undecodable Variant (unsupported
+            // engine type) consumes only its header — its payload length is
+            // unknowable, so the rest of the section cannot be resynchronized.
+            // Stop converting and keep whatever prefix decoded cleanly: voxel
+            // data must survive a metadata problem (same contract as the v4
+            // foreign-entry skip).
             match crate::streams::variant_wire::decode_variant(&mut mr, limits.max_variant_depth) {
                 Ok(value) => {
                     converted.push(METADATA_TYPE_VARIANT);
                     crate::streams::variant_wire::encode_variant(&value, &mut converted);
                 }
                 Err(_) => {
-                    // Foreign per-voxel entry: drop the partial position and
-                    // stop (the next entry's bytes are unreadable).
-                    converted.truncate(converted.len() - 6);
                     foreign_hit = true;
                 }
             }
-        }
-        if !converted.is_empty() {
-            let section_len = u32::try_from(converted.len())
-                .map_err(|_| Error::InvalidFormat("v4 metadata section exceeds u32".to_string()))?;
-            v4_section.extend_from_slice(&section_len.to_le_bytes());
-            v4_section.extend_from_slice(&converted);
+            // Per-voxel entries (skipped entirely if the block entry was foreign).
+            while !foreign_hit && mr.position() < metadata_slice.len() {
+                let Some(position) = mr.try_take(6) else {
+                    foreign_hit = true;
+                    break;
+                };
+                converted.extend_from_slice(position);
+                match crate::streams::variant_wire::decode_variant(
+                    &mut mr,
+                    limits.max_variant_depth,
+                ) {
+                    Ok(value) => {
+                        converted.push(METADATA_TYPE_VARIANT);
+                        crate::streams::variant_wire::encode_variant(&value, &mut converted);
+                    }
+                    Err(_) => {
+                        // Foreign per-voxel entry: drop the partial position and
+                        // stop (the next entry's bytes are unreadable).
+                        converted.truncate(converted.len() - 6);
+                        foreign_hit = true;
+                    }
+                }
+            }
+            if !converted.is_empty() {
+                let section_len = u32::try_from(converted.len()).map_err(|_| {
+                    Error::InvalidFormat("v4 metadata section exceeds u32".to_string())
+                })?;
+                v4_section.extend_from_slice(&section_len.to_le_bytes());
+                v4_section.extend_from_slice(&converted);
+            }
         }
     }
 
@@ -870,7 +886,7 @@ pub fn migrate_v3_to_v4(src: &[u8], limits: DecodeLimits) -> Result<Vec<u8>, Err
     dst[0] = 4;
     dst.extend_from_slice(&v4_section);
     dst.extend_from_slice(&magic);
-    Ok(dst)
+    Ok((dst, foreign_hit))
 }
 
 #[cfg(test)]
@@ -911,6 +927,20 @@ mod tests {
         bytes.extend_from_slice(&(size.z as u16).to_le_bytes());
         bytes.extend_from_slice(&BLOCK_TRAILING_MAGIC.to_le_bytes());
         bytes
+    }
+
+    #[test]
+    fn uniform_blocks_need_no_dense_allocation_and_empty_blocks_are_invalid() {
+        let mut bytes = Vec::new();
+        serialize(&uniform_block(), &mut bytes).unwrap();
+        let mut dst = VoxelBuffer::new(Allocator::Default);
+        bytes[1..7].fill(0);
+        assert_eq!(deserialize(&bytes, &mut dst), Err(Error::EmptyBuffer));
+        for n in bytes[1..7].chunks_exact_mut(2) {
+            n.copy_from_slice(&256u16.to_le_bytes());
+        }
+        deserialize(&bytes, &mut dst).unwrap();
+        assert_eq!(dst.size(), Vector3i::splat(256));
     }
 
     #[test]
@@ -1234,7 +1264,7 @@ mod tests {
 
         let bytes = legacy_block(3, 0, &[128], Some(&meta));
         let mut dst = VoxelBuffer::new(Allocator::Default);
-        deserialize(&bytes, &mut dst).unwrap_or_else(|e| panic!("block must load: {e:?}"));
+        assert_eq!(deserialize(&bytes, &mut dst), Err(Error::MetadataSkipped));
         assert_eq!(*dst.block_metadata(), MetadataValue::Variant(V::Int(1)));
         assert_eq!(
             dst.voxel_metadata(Vector3i::zero()),
@@ -1351,9 +1381,13 @@ mod tests {
         full_meta.extend_from_slice(&meta);
         let bytes = legacy_block(3, 0, &[128], Some(&full_meta));
         let mut dst = VoxelBuffer::new(Allocator::Default);
-        // Must succeed — voxel data loads, metadata is partial/empty.
-        deserialize(&bytes, &mut dst)
-            .unwrap_or_else(|e| panic!("voxel data must survive foreign v3 metadata: {e:?}"));
+        let mut frame = vec![compressed_data::Compression::None as u8];
+        frame.extend_from_slice(&bytes);
+        assert_eq!(
+            decompress_and_deserialize_with_limits(&frame, &mut dst, DecodeLimits::default())
+                .unwrap(),
+            DeserializeStatus::MetadataLost
+        );
         assert_eq!(dst.size(), Vector3i::new(2, 2, 2));
     }
 
@@ -1745,9 +1779,7 @@ mod tests {
 
     #[test]
     fn metadata_section_respects_decode_limits() {
-        // The 2³ uniform block's worst-case voxel bytes are 8×8×8 = 512, so a
-        // budget of 550 passes the voxel gate but rejects the ~605-byte
-        // section: the metadata budget must be reachable on its own.
+        // Uniform channels need no voxel allocation. Limit the metadata independently.
         let mut src = uniform_block();
         src.set_block_metadata(MetadataValue::Text("m".repeat(600)));
         let mut bytes = Vec::new();

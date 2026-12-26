@@ -22,7 +22,9 @@
 //! scene keeps a mesh by its revision and drops an older one that comes after,
 //! so the mesh of an edit takes the place of the meshes of its block the
 //! stream had waiting, and a stroke shows though the stream had reported the
-//! block again just before. Where the budget leaves the stream an event, that
+//! block again just before. Topology keeps an edit in place when it changes
+//! activity or masks of a payload the edit does not preserve. Where the
+//! budget leaves the stream an event, that
 //! costs an edit nothing: the meshes of edits take the first events and the
 //! stream the rest. Where edits fill the budget batch after batch, the stream
 //! waits for as long as they do: what a player made is not made to wait for
@@ -33,8 +35,9 @@
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
+use super::variable_lod_coverage::CoverageFeature;
 use super::voxel_terrain_core::VoxelTerrainEvent;
-use crate::meshers::MeshBlockLocation;
+use crate::meshers::{MeshBlockLocation, PayloadState};
 
 /// How often a publication gate gave the stream nothing while an event of
 /// the stream waited. [`PublicationGate::stream_starvation`] gives it.
@@ -234,16 +237,38 @@ fn shown_mesh_key(event: &VoxelTerrainEvent) -> Option<crate::meshers::MeshBlock
 }
 
 /// Whether `event`, which waits before the mesh `edit` an edit asked for,
-/// keeps that mesh in its place. An event of another block keeps none: the
-/// mesh of an edit goes ahead of the whole stream. Of the same block every
-/// event keeps it but an older mesh, where the edit's mesh is one: the scene
-/// keeps a mesh by its revision and drops an older one that comes after, so
-/// the mesh of the edit takes its place.
+/// keeps that mesh in its place. An edit waits for topology that uses a
+/// payload it would remove or introduce. For the other events of its block,
+/// the scene keeps a mesh by its revision and drops an older one that comes
+/// after, so the mesh of the edit takes its place.
 fn holds_back(event: &VoxelTerrainEvent, edit: &VoxelTerrainEvent) -> bool {
-    let Some(block) = block_of_event(event) else {
+    let Some(block) = block_of_event(edit) else {
         return false;
     };
-    if block_of_event(edit) != Some(block) {
+    if let VoxelTerrainEvent::RenderTopologyChanged(batch) = event {
+        // The renderer applies topology to the current geometry of a block,
+        // independently of its revision. An updated mesh can fill that same
+        // role before the topology arrives if it still supplies the payload.
+        let (keeps_visual, keeps_collision) = match edit {
+            VoxelTerrainEvent::MeshBlockUpdated(upload) => (
+                upload.visual_state() == PayloadState::NonEmpty,
+                upload.collision_state() == PayloadState::NonEmpty,
+            ),
+            _ => (false, false),
+        };
+        return batch.groups.iter().any(|group| {
+            let keeps_payload = match group.feature {
+                CoverageFeature::Visual => keeps_visual,
+                CoverageFeature::Collision => keeps_collision,
+            };
+            !keeps_payload && (group.activate.contains(&block) || group.deactivate.contains(&block))
+        }) || (!keeps_visual
+            && batch
+                .transition_masks
+                .iter()
+                .any(|(location, _)| *location == block));
+    }
+    if block_of_event(event) != Some(block) {
         return false;
     }
     match (shown_mesh_key(event), shown_mesh_key(edit)) {
@@ -283,12 +308,8 @@ enum Lift {
     /// Not looked for yet.
     Unlooked,
     /// The first in the queue, at `index` of it. `waits` while an event
-    /// before it tells of the same block and keeps it there.
-    Found {
-        index: usize,
-        block: MeshBlockLocation,
-        waits: bool,
-    },
+    /// before it keeps it there.
+    Found { index: usize, waits: bool },
     /// There is none in the queue.
     None,
 }
@@ -367,16 +388,8 @@ impl Batch<'_> {
             return;
         };
         let index = self.searched + offset;
-        let Some(block) = block_of_event(&self.queue[index]) else {
-            self.lift = Lift::None;
-            return;
-        };
         let waits = self.waits_behind(index);
-        self.lift = Lift::Found {
-            index,
-            block,
-            waits,
-        };
+        self.lift = Lift::Found { index, waits };
     }
 
     /// Whether an event before the mesh an edit asked for, at `index` of the
@@ -394,30 +407,24 @@ impl Batch<'_> {
     /// The front of the queue came out, and it was not lifted: what was
     /// searched is one event shorter, what was found is one closer to the
     /// front, and is asked again what holds it when the event that came out
-    /// was of its block. What was found was at the front: it came out in its
+    /// was holding it. What was found was at the front: it came out in its
     /// turn, and the batch looks for the next behind it.
     fn the_front_came_out(&mut self, event: &VoxelTerrainEvent) {
         self.searched = self.searched.saturating_sub(1);
-        let Lift::Found {
-            index,
-            block,
-            waits,
-        } = self.lift
-        else {
+        let Lift::Found { index, waits } = self.lift else {
             return;
         };
         if index == 0 {
             self.lift = Lift::Unlooked;
             return;
         }
-        let waits = if block_of_event(event) == Some(block) {
+        let waits = if waits && holds_back(event, &self.queue[index - 1]) {
             self.waits_behind(index - 1)
         } else {
             waits
         };
         self.lift = Lift::Found {
             index: index - 1,
-            block,
             waits,
         };
     }
@@ -429,13 +436,15 @@ mod tests {
     use std::sync::{Arc, OnceLock};
 
     use super::*;
-    use crate::math::Vector3i;
+    use crate::math::{Vector3f, Vector3i};
     use crate::meshers::{
-        BlockMeshOutput, MeshArraysPool, MeshBlockKey, MeshBlockLocation, MeshBuildFeatures,
-        MeshUploadSnapshot, MesherOutput,
+        transvoxel::MeshArrays, BlockMeshOutput, MeshArraysPool, MeshBlockKey, MeshBlockLocation,
+        MeshBuildFeatures, MeshUploadSnapshot, MesherOutput, Surface, SurfaceArrays,
     };
     use crate::storage::BlockLocation;
-    use crate::terrain::variable_lod_coverage::RenderTopologyBatch;
+    use crate::terrain::variable_lod_coverage::{
+        FeatureTopologyGroup, RenderTopologyBatch, TopologyOperation, TransitionMask,
+    };
 
     thread_local! {
         /// The next reading of the clock of a test, from when it began.
@@ -476,6 +485,14 @@ mod tests {
     }
 
     fn upload(n: i32, revision: u64) -> Arc<MeshUploadSnapshot> {
+        upload_with_geometry(n, revision, MesherOutput::default())
+    }
+
+    fn upload_with_geometry(
+        n: i32,
+        revision: u64,
+        geometry: MesherOutput,
+    ) -> Arc<MeshUploadSnapshot> {
         let key = MeshBlockKey {
             location: MeshBlockLocation::new(block(n), 0),
             revision,
@@ -488,7 +505,7 @@ mod tests {
         let output = BlockMeshOutput::new(
             key,
             features,
-            MesherOutput::default(),
+            geometry,
             Arc::new(MeshArraysPool::new()),
             false,
         );
@@ -535,6 +552,21 @@ mod tests {
         VoxelTerrainEvent::RenderTopologyChanged(RenderTopologyBatch {
             revision,
             ..RenderTopologyBatch::default()
+        })
+    }
+
+    fn topology_activating_visual(n: i32) -> VoxelTerrainEvent {
+        let location = MeshBlockLocation::new(block(n), 0);
+        VoxelTerrainEvent::RenderTopologyChanged(RenderTopologyBatch {
+            revision: 1,
+            groups: vec![FeatureTopologyGroup {
+                feature: CoverageFeature::Visual,
+                operation: TopologyOperation::RootActivate,
+                anchor: location,
+                activate: vec![location],
+                deactivate: vec![],
+            }],
+            transition_masks: vec![(location, TransitionMask::from_bits(1))],
         })
     }
 
@@ -706,6 +738,64 @@ mod tests {
             assert_eq!(block_of(&event), block_of(&expected));
             assert!(batch.next().is_none());
         }
+    }
+
+    #[test]
+    fn an_edit_waits_for_its_topology_and_then_passes_unrelated_stream_events() {
+        let mut gate = PublicationGate::new();
+        let topology = topology_activating_visual(1);
+        let VoxelTerrainEvent::MeshBlockUpdated(removed) = edited(1) else {
+            unreachable!();
+        };
+        push_all(
+            &mut gate,
+            &[
+                entered(8),
+                topology,
+                entered(9),
+                edited(2),
+                VoxelTerrainEvent::MeshBlockBecameEmpty(removed),
+            ],
+        );
+        let batch: Vec<_> = gate.batch(None).map(|event| told_of(&event)).collect();
+        assert_eq!(
+            batch,
+            [(2, true), (8, false), (-1, false), (1, true), (9, false)]
+        );
+    }
+
+    #[test]
+    fn an_edit_that_replaces_visual_geometry_can_show_before_its_topology() {
+        let mut gate = PublicationGate::new();
+        let topology = topology_activating_visual(1);
+        let triangle = MeshArrays {
+            vertices: vec![
+                Vector3f::new(0.0, 0.0, 0.0),
+                Vector3f::new(1.0, 0.0, 0.0),
+                Vector3f::new(0.0, 1.0, 0.0),
+            ],
+            indices: vec![0, 1, 2],
+            ..MeshArrays::default()
+        };
+        let mut mesh = upload_with_geometry(
+            1,
+            2,
+            MesherOutput {
+                surfaces: vec![Surface::new(SurfaceArrays::Transvoxel(triangle), 0)],
+                ..MesherOutput::default()
+            },
+        );
+        Arc::get_mut(&mut mesh).unwrap().set_edited_for_test();
+        push_all(
+            &mut gate,
+            &[
+                entered(8),
+                topology,
+                VoxelTerrainEvent::MeshBlockUpdated(mesh),
+            ],
+        );
+        let batch: Vec<_> = gate.batch(None).map(|event| told_of(&event)).collect();
+        assert_eq!(batch, [(1, true), (8, false), (-1, false)]);
     }
 
     #[test]

@@ -49,151 +49,48 @@ where
 {
     let mut predicate = predicate;
 
-    // Reject NaN directions.
-    if direction.x.is_nan() || direction.y.is_nan() || direction.z.is_nan() {
+    let mut hit_pos = Vector3i::zero();
+    let mut step = Vector3i::zero();
+    let mut tdelta = [f64::INFINITY; 3];
+    let mut tcross = [f64::INFINITY; 3];
+    if !max_distance.is_finite() || max_distance < 0.0 || direction == Vector3f::zero() {
         return None;
     }
-
-    let mut hit_pos = Vector3i::new(
-        origin.x.floor() as i32,
-        origin.y.floor() as i32,
-        origin.z.floor() as i32,
-    );
-
-    // Per-axis integer step direction.
-    let step = Vector3i::new(
-        if direction.x > 0.0 {
-            1
-        } else if direction.x < 0.0 {
-            -1
-        } else {
-            0
-        },
-        if direction.y > 0.0 {
-            1
-        } else if direction.y < 0.0 {
-            -1
-        } else {
-            0
-        },
-        if direction.z > 0.0 {
-            1
-        } else if direction.z < 0.0 {
-            -1
-        } else {
-            0
-        },
-    );
-
-    // Per-axis t-delta (distance to cross one full voxel boundary).
-    let large = 1.0e30f32;
-    let tdelta = Vector3f::new(
-        if direction.x != 0.0 {
-            1.0 / direction.x.abs()
-        } else {
-            large
-        },
-        if direction.y != 0.0 {
-            1.0 / direction.y.abs()
-        } else {
-            large
-        },
-        if direction.z != 0.0 {
-            1.0 / direction.z.abs()
-        } else {
-            large
-        },
-    );
-
-    // Per-axis t-cross (distance to the next grid boundary from origin).
-    let mut tcross = [0.0f32; 3];
-    // X
-    if step.x > 0 {
-        tcross[0] = (origin.x.floor() + 1.0 - origin.x) * tdelta.x;
-    } else if step.x < 0 {
-        tcross[0] = (origin.x - origin.x.floor()) * tdelta.x;
-    } else {
-        tcross[0] = large;
-    }
-    // Y
-    if step.y > 0 {
-        tcross[1] = (origin.y.floor() + 1.0 - origin.y) * tdelta.y;
-    } else if step.y < 0 {
-        tcross[1] = (origin.y - origin.y.floor()) * tdelta.y;
-    } else {
-        tcross[1] = large;
-    }
-    // Z
-    if step.z > 0 {
-        tcross[2] = (origin.z.floor() + 1.0 - origin.z) * tdelta.z;
-    } else if step.z < 0 {
-        tcross[2] = (origin.z - origin.z.floor()) * tdelta.z;
-    } else {
-        tcross[2] = large;
-    }
-
-    // Edge case: if origin sits exactly on a boundary, tcross can be 0,
-    // which would immediately advance past it. Add one tdelta.
-    for i in 0..3 {
-        if tcross[i] == 0.0 {
-            tcross[i] += tdelta[i];
-            // For negative direction, the first voxel is behind us.
-            if step[i] < 0 {
-                hit_pos[i] -= 1;
-            }
+    for axis in 0..3 {
+        let o = f64::from(origin[axis]);
+        let d = f64::from(direction[axis]);
+        if !d.is_finite() || !(f64::from(i32::MIN)..=f64::from(i32::MAX)).contains(&o) {
+            return None;
         }
+        hit_pos[axis] = o.floor() as i32;
+        if d == 0.0 {
+            continue;
+        }
+        step[axis] = if d > 0.0 { 1 } else { -1 };
+        // At an exact boundary the first cell lies in the ray's direction.
+        if d < 0.0 && o == o.floor() {
+            hit_pos[axis] = hit_pos[axis].checked_sub(1)?;
+        }
+        let edge = f64::from(hit_pos[axis]) + if d > 0.0 { 1.0 } else { 0.0 };
+        tdelta[axis] = d.abs().recip();
+        tcross[axis] = (edge - o) / d;
     }
 
     let mut t = 0.0f32;
-    let mut normal;
-    let _ = Vector3i::zero(); // suppress unused warning if Vector3i::zero is never used after this
-
     loop {
+        // Preserve the original tie break (Z before Y before X).
+        let xy = if tcross[0] < tcross[1] { 0 } else { 1 };
+        let axis = if tcross[xy] < tcross[2] { xy } else { 2 };
+        if tcross[axis] > f64::from(max_distance) {
+            return None;
+        }
         let prev_pos = hit_pos;
         let t_prev = t;
-
-        // Advance the axis with the smallest tcross.
-        if tcross[0] < tcross[1] {
-            if tcross[0] < tcross[2] {
-                // X axis advances.
-                if tcross[0] > max_distance {
-                    return None;
-                }
-                hit_pos.x += step.x;
-                t = tcross[0];
-                tcross[0] += tdelta.x;
-                normal = Vector3i::new(-step.x, 0, 0);
-            } else {
-                // Z axis advances.
-                if tcross[2] > max_distance {
-                    return None;
-                }
-                hit_pos.z += step.z;
-                t = tcross[2];
-                tcross[2] += tdelta.z;
-                normal = Vector3i::new(0, 0, -step.z);
-            }
-        } else {
-            if tcross[1] < tcross[2] {
-                // Y axis advances.
-                if tcross[1] > max_distance {
-                    return None;
-                }
-                hit_pos.y += step.y;
-                t = tcross[1];
-                tcross[1] += tdelta.y;
-                normal = Vector3i::new(0, -step.y, 0);
-            } else {
-                // Z axis advances.
-                if tcross[2] > max_distance {
-                    return None;
-                }
-                hit_pos.z += step.z;
-                t = tcross[2];
-                tcross[2] += tdelta.z;
-                normal = Vector3i::new(0, 0, -step.z);
-            }
-        }
+        hit_pos[axis] = hit_pos[axis].checked_add(step[axis])?;
+        t = tcross[axis] as f32;
+        tcross[axis] += tdelta[axis];
+        let mut normal = Vector3i::zero();
+        normal[axis] = -step[axis];
 
         let state = VoxelRaycastState {
             prev_position: prev_pos,
@@ -216,6 +113,30 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rejects_invalid_rays_before_visiting_a_cell() {
+        let zero = Vector3f::zero();
+        let x = Vector3f::new(1.0, 0.0, 0.0);
+        for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            for (origin, dir, limit) in [
+                (zero, x, bad),
+                (Vector3f::splat(bad), x, 10.0),
+                (zero, Vector3f::splat(bad), 10.0),
+                (zero, zero, 1.0),
+                (Vector3f::splat(i32::MIN as f32), -x, 1.0),
+            ] {
+                assert!(voxel_raycast(origin, dir, limit, |_| panic!("invalid ray")).is_none());
+            }
+        }
+    }
+
+    #[test]
+    fn large_origin_keeps_unit_crossings() {
+        let origin = Vector3f::new(33_554_432.0, 0.0, 0.0);
+        let hit = voxel_raycast(origin, Vector3f::new(1.0, 0.0, 0.0), 2.0, |_| true).unwrap();
+        assert_eq!((hit.position.x, hit.distance), (33_554_433, 1.0));
+    }
 
     #[test]
     fn raycast_hits_solid_voxel_along_x() {

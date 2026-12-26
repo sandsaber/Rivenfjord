@@ -222,7 +222,7 @@ fn look_at_yaw(normal: Vector3f, yaw: f32) -> [f32; 4] {
 
 fn normalize(v: Vector3f) -> Vector3f {
     let len = (v.x * v.x + v.y * v.y + v.z * v.z).sqrt();
-    if len > 1e-10 {
+    if len.is_finite() && len > 1e-10 {
         Vector3f::new(v.x / len, v.y / len, v.z / len)
     } else {
         Vector3f::new(0.0, 1.0, 0.0)

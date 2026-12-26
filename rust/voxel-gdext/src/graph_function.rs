@@ -1002,7 +1002,7 @@ impl VoxelGraphFunctionGD {
             if let Ok(owner) =
                 Gd::<crate::graph_generator::VoxelGeneratorGraphGD>::try_from_instance_id(owner)
             {
-                owner.bind().emit_node_name_changed(i64::from(node_id));
+                owner.signals().node_name_changed().emit(i64::from(node_id));
             }
         }
     }

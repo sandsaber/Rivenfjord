@@ -8,7 +8,7 @@
 //! shared `SharedVoxelData` plus two mutator threads performing region-locked
 //! edits and block inserts. Every fourth task is one an edit asked for, and
 //! its output must say so. A second test makes edits while a terrain streams
-//! behind a budget of one mesh an update.
+//! behind a budget of three meshes an update.
 //!
 //! Run with:
 //! ```text
@@ -282,14 +282,19 @@ fn an_edit_during_streaming_is_applied_first_and_races_nothing() {
             let outcome = outcome.expect("the terrain never took the edit");
             strokes += 1;
 
-            // The update that gives the mesh of the edit gives it first: the
-            // meshes of the stream that were ready with it come after it.
+            // All edited meshes precede streaming results. An earlier stroke
+            // can still have a second mesh ready in the same update.
             let mut came = false;
             for _ in 0..64 {
                 let events = update(&mut core, &viewers);
                 loads += loads_of(&events);
                 let meshes: Vec<_> = events.iter().filter_map(uploaded_mesh).collect();
-                streamed_meshes += meshes.iter().filter(|(_, edited)| !edited).count();
+                let edits = meshes.iter().take_while(|(_, edited)| *edited).count();
+                assert!(
+                    meshes[edits..].iter().all(|(_, edited)| !edited),
+                    "a stream mesh preceded an edit at step {step}: {meshes:?}"
+                );
+                streamed_meshes += meshes.len() - edits;
                 let of_the_edit = meshes
                     .iter()
                     .position(|(location, _)| outcome.affected_mesh_blocks.contains(location));
@@ -298,11 +303,7 @@ fn an_edit_during_streaming_is_applied_first_and_races_nothing() {
                         meshes[position].1,
                         "the mesh of the edit came as one of the stream"
                     );
-                    assert_eq!(
-                        position, 0,
-                        "a mesh of the stream came in the same update, before the mesh of the edit"
-                    );
-                    stream_after_the_edit += usize::from(meshes.len() > 1);
+                    stream_after_the_edit += usize::from(meshes.len() > edits);
                     came = true;
                     break;
                 }

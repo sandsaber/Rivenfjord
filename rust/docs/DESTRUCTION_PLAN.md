@@ -39,9 +39,18 @@ restores the attached set in the mine and town.
 [E3](../../research/e3-contacts/README.md) follows the loss of contact
 patches while both members survive.
 [E4](../../research/e4-bridge/README.md) measures how a moving cart
-loads the two seats of a damaged arch. The
-[next proposed check](../../research/PLAN.md#next-goal) moves the
-falling sections to the authoritative server and reconnects a client.
+loads the two seats of a damaged arch.
+[E5](../../research/e5-rejoin/README.md) moves all 19 bodies to a
+single Jolt server. The replacement verifies a replay before the clients
+resume. [F1](../../research/f1-api/README.md) checks the public Rust
+API and pairs compact castle slots for replay.
+[F2](../../research/f2-castle/README.md) records accepted commands in
+each new castle world. The server verifies both slots before admitting
+clients. [F3](../../research/f3-recovery/README.md) measured the cost
+of that policy and tested two ways to reduce it.
+[F4](../../research/f4-rejoin/README.md) uses shared replay for
+compatible slots. The client tests cover reconnecting after a crash
+and falling back to an older save.
 
 ### Completed work and open questions
 
@@ -383,6 +392,10 @@ needs a baseline, a counterexample and a decision before becoming a default.
 | 9.6 · measured | VoxelPhase rock separation, glass and water | Compare [terrain contact, shard ownership and water balance](SLUICE.md) through reload. Stage 10 moves the two basins into the castle server. |
 
 ### After 11.3
+
+The [G1 proposal](../../research/ENGINE_PLAN.md) tests partial damage
+under load in a furnished house. It uses the two-seat bridge and tower
+contact experiments as controls.
 
 The last wall can hold the entire floor in the current room experiment.
 The [baked room](../../research/rd04-2c-room/README.md) supplied the

@@ -23,13 +23,13 @@
 //! fused operation to fold into. (A C++ built for a target that has, with the
 //! compiler allowed to, could differ from this file in the last bit.)
 
-use fastnoise_lite::{
-    CellularDistanceFunction, CellularReturnType, DomainWarpType, FractalType, NoiseType,
-    RotationType3D,
-};
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader};
 use voxel_core::generators::noise::WarpConfig;
+use voxel_core::generators::noise::{
+    CellularDistanceFunction, CellularReturnType, DomainWarpType, FractalType, NoiseType,
+    RotationType3D,
+};
 use voxel_core::generators::simple::NoiseConfig;
 
 const NOISE_TYPES: [&str; 6] = [

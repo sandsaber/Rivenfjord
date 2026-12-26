@@ -90,7 +90,7 @@ fn dir_to_prev_vec(dir: u8) -> Vector3i {
 #[inline]
 fn normalized_not_null(n: Vector3f) -> Vector3f {
     let lsq = vector3_length_squared(n);
-    if lsq == 0.0 {
+    if lsq == 0.0 || !lsq.is_finite() {
         Vector3f::new(0.0, 1.0, 0.0)
     } else {
         let l = funcs::sqrt_f32(lsq);

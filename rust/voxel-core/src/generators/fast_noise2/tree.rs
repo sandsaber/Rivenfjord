@@ -297,13 +297,14 @@ impl Node {
 
 #[derive(Clone, Copy)]
 struct CacheEntry {
+    seed: i32,
     source: usize,
     point: [f32; 4],
     value: f32,
 }
 
 // No shared mutable state across terrain workers. GeneratorCache uses one
-// slot per dimensionality and compares source and coordinates, as upstream.
+// slot per dimensionality and compares the source, seed and coordinates.
 struct Evaluator<'a> {
     nodes: &'a [Node],
     cache: [Option<CacheEntry>; 3],
@@ -493,7 +494,7 @@ impl Evaluator<'_> {
                     unreachable!("required generator")
                 };
                 if let Some(cached) = self.cache[N - 2] {
-                    if cached.source == source && cached.point[..N] == p {
+                    if cached.source == source && cached.seed == seed && cached.point[..N] == p {
                         return cached.value;
                     }
                 }
@@ -501,6 +502,7 @@ impl Evaluator<'_> {
                 let mut point = [0.0; 4];
                 point[..N].copy_from_slice(&p);
                 self.cache[N - 2] = Some(CacheEntry {
+                    seed,
                     source,
                     point,
                     value,

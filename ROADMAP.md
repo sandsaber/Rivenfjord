@@ -17,7 +17,12 @@ C++ comparison.
 
 ## Delivery sequence
 
-The [A–D plan](research/PLAN.md#delivery-sequence) keeps the next
+The [G–N proposal](research/ENGINE_PLAN.md) starts after F4 and awaits
+review. G1 tests load redistribution in a furnished two-storey house.
+H covers the complete element and interaction inventory, including
+wood species. The proposal keeps the parallel R&D 5 branch separate.
+
+The [A–F plan](research/PLAN.md#delivery-sequence) keeps the next
 milestones and [deferred ideas](research/PLAN.md#ideas-to-revisit)
 together. [Stage A](research/stage-a/README.md) consolidated cube
 collision and water updates. The [adoption register](research/ADOPTION.md)
@@ -47,6 +52,21 @@ falling beams and damaged rooms without releasing them twice.
 189-member castle and checks the order of the falling roof sections.
 [E4](research/e4-bridge/README.md) measures the reactions on two bridge
 seats and checks the load that brings down the middle span.
+[E5](research/e5-rejoin/README.md) restores the falling span and cart
+on a replacement Jolt server. The bridge, mine and Rift use one replay
+check before accepting new clients.
+[F1](research/f1-api/README.md) verifies region loading, a seam edit,
+visual meshes, collision triangles and persistence in an independent
+Rust application.
+[F2](research/f2-castle/README.md) verifies live castle saves with
+the same replay check. The journal preserves the order of wall cuts
+even when the server restarts before their scheduled tick.
+[F3](research/f3-recovery/README.md) measures both slots over 23,400
+ticks. Rebuilding an active solver from an intermediate save lost
+agreement. One continuous replay through both slots passed the comparison.
+[F4](research/f4-rejoin/README.md) enables that path on the live server.
+Two Godot clients rejoined after a process kill with a healthy pair and
+again with the newer file truncated.
 Bindings come later.
 Public release remains on hold.
 
@@ -441,7 +461,7 @@ findings](research/c5-combined/findings.md) for the limits of shared tracking.
 [C6](research/c6-rollout/README.md) enables bounded anchor repair on
 repeated queries and skips diagnostic work during normal mine ticks.
 The [register](research/ADOPTION.md) identifies which callers use each result.
-The [next proposed step](research/PLAN.md#next-goal) tests server ownership of the falling bridge and client reconnection.
+The [research plan](research/PLAN.md#next-goal) tracks G1, remaining recovery limits and later integration work.
 
 <a id="r9--canonical-api-compatibility"></a>
 

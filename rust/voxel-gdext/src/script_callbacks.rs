@@ -40,7 +40,12 @@ impl Held {
 }
 
 impl Drop for Held {
-    fn drop(&mut self) {}
+    fn drop(&mut self) {
+        // A ticket left at thread teardown cannot call back into Godot.
+        if let Some(object) = self.take() {
+            std::mem::forget(object);
+        }
+    }
 }
 
 thread_local! {

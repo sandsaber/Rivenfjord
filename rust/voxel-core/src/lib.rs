@@ -10,7 +10,7 @@
 //! see `AGENTS.md` at the repository root for architecture, build/test
 //! commands, and conventions.
 
-#![deny(unsafe_op_in_unsafe_fn)]
+#![forbid(unsafe_code)]
 
 pub mod constants;
 pub mod containers;

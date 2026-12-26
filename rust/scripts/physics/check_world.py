@@ -1,4 +1,4 @@
-"""Kill a live castle server and verify cold recovery, fallback and fresh edits."""
+"""Kill a live castle server and verify replay, fallback and fresh edits."""
 import argparse
 from contextlib import contextmanager
 import json
@@ -28,11 +28,11 @@ def wait_log(process, path, pattern, seconds=15):
 
 
 @contextmanager
-def serve(path, *args, port=0, executable=SERVER):
+def serve(path, *args, port=0, executable=SERVER, ready_timeout=15):
     with path.open("x") as log, subprocess.Popen([executable, *args, str(port)], cwd=path.parent,
             stdout=log, stderr=subprocess.STDOUT) as proc:
         try:
-            ready = wait_log(proc, path, r"LISTENING port=(\d+) epoch=(\d+)")
+            ready = wait_log(proc, path, r"LISTENING port=(\d+) epoch=(\d+)", ready_timeout)
             yield proc, int(ready[1]), int(ready[2])
         finally:
             if proc.poll() is None:
@@ -151,9 +151,10 @@ def test(scene, out):
         restored = connect_pair(port, new_epoch, epoch)
         assert proc.wait(timeout=8) == 0
     assert before == restored
+    assert "tick=300 commands=2" in second.read_text()
     log = second.read_text()
     assert log.count("REJECT peer=") == 2 and log.count("SPLIT peer=") == 1
-    print("COLD WORLD PASS", boundary(first.read_text(), log))
+    print("WORLD REPLAY PASS", boundary(first.read_text(), log))
     final = subprocess.check_output([SERVER, "inspect-world", world], text=True)
     assert "tick=780 revision=3 bodies=28" in final
     print(final.strip())

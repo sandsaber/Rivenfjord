@@ -1,5 +1,6 @@
 [workspace]
 resolver = "2"
+exclude = ["vendor/fastnoise-lite"]
 default-members = ["riven-crowd", "voxel-core", "voxel-gdext", "tsan"]
 members = [
     "riven-crowd",

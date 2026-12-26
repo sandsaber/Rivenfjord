@@ -190,73 +190,10 @@ fn chunk_material(
 }
 
 fn report_input_error(error: ToolInputError) {
-    match error {
-        ToolInputError::AreaNotEditable => {
-            godot_warn!("VoxelTool: area not editable");
-        }
-        ToolInputError::RequiresSdfChannel => {
-            godot_error!("VoxelTool: this operation requires `channel` to be SDF");
-        }
-        ToolInputError::InvalidChannel => {
-            godot_error!("VoxelTool: invalid channel");
-        }
-        ToolInputError::NonFiniteInput => {
-            godot_error!("VoxelTool: arguments must be finite");
-        }
-        ToolInputError::InvalidTextureIndex => {
-            godot_error!("VoxelTool: texture index must be in 0..16");
-        }
-        ToolInputError::InvalidBlurRadius => {
-            godot_error!("VoxelTool: blur radius must be in 1..=64");
-        }
-        ToolInputError::InvalidSphereRadius => {
-            godot_error!("VoxelTool: sphere radius must be at least 0.01");
-        }
-        ToolInputError::TooFewPathPoints => {
-            godot_error!("VoxelTool: a path needs 2 points");
-        }
-        ToolInputError::MismatchedPathLengths => {
-            godot_error!("VoxelTool: `points` and `radii` must have the same length");
-        }
-        ToolInputError::InvalidMaskChannel => {
-            godot_error!("VoxelTool: invalid mask channel");
-        }
-        ToolInputError::InvalidWritableValue => {
-            godot_error!("VoxelTool: writable list values must be in 0..=65535");
-        }
-        ToolInputError::AreaSmallerThanBlurRadius => {
-            godot_error!("VoxelTool: the area is smaller than twice the blur radius");
-        }
-        ToolInputError::EmptyStamp => {
-            godot_error!("VoxelTool: the stamp buffer is empty");
-        }
-        ToolInputError::InvalidTickBatchCount => {
-            godot_error!("VoxelTool: `batch_count` must be positive");
-        }
-        ToolInputError::InvalidTickVoxelCount => {
-            godot_error!("VoxelTool: `voxel_count` must be non-negative");
-        }
-        ToolInputError::InvalidAreaSize => {
-            godot_error!("VoxelTool: the area has a negative size");
-        }
-        ToolInputError::AllocationFailed => {
-            godot_error!("VoxelTool: out of memory");
-        }
-        ToolInputError::EditFailed => {
-            godot_error!("VoxelTool: the terrain could not apply the edit");
-        }
-        ToolInputError::MetadataUnsupported => {
-            godot_error!("VoxelTool: this target cannot hold voxel metadata yet");
-        }
-        ToolInputError::InvalidTransform => {
-            godot_error!("VoxelTool: the brush transform must be finite and invertible");
-        }
-        ToolInputError::BrushTooLarge => {
-            godot_error!("VoxelTool: the brush covers too many voxels for one operation");
-        }
-        ToolInputError::GraphWithoutOutput => {
-            godot_error!("VoxelTool: the graph has no SDF output, so it cannot be a brush");
-        }
+    if error == ToolInputError::AreaNotEditable {
+        godot_warn!("VoxelTool: {error}");
+    } else {
+        godot_error!("VoxelTool: {error}");
     }
 }
 
@@ -567,8 +504,8 @@ macro_rules! voxel_tool_funcs {
         /// Call `callback(position: Vector3i, metadata)` for every voxel of
         /// `voxel_area` (in voxels) holding metadata. Areas past
         /// 262 144 voxels are refused, so one call stays bounded.
-        #[func]
-        fn for_each_voxel_metadata_in_area(&mut self, voxel_area: Aabb, callback: Callable) {
+        #[func(gd_self)]
+        fn for_each_voxel_metadata_in_area(mut this: Gd<Self>, voxel_area: Aabb, callback: Callable) {
             const MAX_VOXELS: i64 = 262_144;
             let cell = |component: f32| -> Option<i64> {
                 let floored = (component as f64).floor();
@@ -604,24 +541,25 @@ macro_rules! voxel_tool_funcs {
                 );
                 return;
             }
-            for x in min_x..end_x {
-                for y in min_y..end_y {
-                    for z in min_z..end_z {
-                        let (Ok(x), Ok(y), Ok(z)) = (
-                            i32::try_from(x),
-                            i32::try_from(y),
-                            i32::try_from(z),
-                        ) else {
-                            continue;
-                        };
-                        let position = Vector3iGd::new(x, y, z);
-                        let metadata = self.get_voxel_metadata(position);
-                        if !metadata.is_nil() {
-                            callback.callv(&Array::from_iter([position.to_variant(), metadata]));
+            let entries = this.bind_mut().read_tool(
+                |ops| {
+                    let mut entries = Vec::new();
+                    for x in min_x..end_x {
+                        for y in min_y..end_y {
+                            for z in min_z..end_z {
+                                // Each coordinate was checked when reading the bounds.
+                                let position = Vector3i::new(x as i32, y as i32, z as i32);
+                                if let Some(metadata) = ops.get_voxel_metadata(position) {
+                                    entries.push((position, metadata));
+                                }
+                            }
                         }
                     }
-                }
-            }
+                    entries
+                },
+                Vec::new(),
+            );
+            VoxelBufferGD::invoke_metadata_callback(&callback, entries);
         }
 
         #[func]

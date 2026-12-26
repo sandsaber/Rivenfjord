@@ -117,6 +117,14 @@ impl StdVoxelFile {
             let _ = std::fs::remove_file(temp);
             return Err(error);
         }
+        // Rename commits the new handle. A directory sync error can no
+        // longer be reported as a failed replacement with the old contents.
+        #[cfg(unix)]
+        if let Some(parent) = staged.path.parent() {
+            if let Err(error) = std::fs::File::open(parent).and_then(|dir| dir.sync_all()) {
+                eprintln!("region directory sync after publication failed: {error}");
+            }
+        }
         Ok(staged)
     }
 }
@@ -158,11 +166,9 @@ impl VoxelFile for StdVoxelFile {
         self.file.set_len(len)
     }
 
-    // Hands the bytes to the system, and no more. A journal commit that
-    // ends here survives the end of a process, not a loss of power: only
-    // `replace_contents` syncs, before it renames.
+    // Journal phases must reach storage in order.
     fn flush(&mut self) -> io::Result<()> {
-        self.file.flush()
+        self.file.sync_data()
     }
 
     fn replace_contents(

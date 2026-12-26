@@ -3,6 +3,19 @@ use crate::generators::simple::NoiseConfig;
 use std::sync::Arc;
 
 #[test]
+fn generator_cache_distinguishes_seed_offset_branches() {
+    // Add(Cache(White), SeedOffset(+1, reference to Cache)).
+    let tree =
+        Tree::from_bytes(&[25, 0, 40, 0, 1, 0, 1, 22, 0, 1, 0, 0, 0, 255, 255, 1, 0]).unwrap();
+    let source = Tree::from_bytes(&[1, 0]).unwrap();
+    let p = [1.0, 2.0];
+    let a = source.sample(42, p);
+    let b = source.sample(43, p);
+    assert_ne!(a, b);
+    assert_eq!(tree.sample(42, p), a + b);
+}
+
+#[test]
 fn encoded_trees_match_pinned_scalar_generators() {
     // Metadata::SerialiseNodeData -> NewFromEncodedNodeTree at 44ef4bf1
     // with only FASTSIMD_COMPILE_SCALAR enabled, g++ -O1 -fwrapv

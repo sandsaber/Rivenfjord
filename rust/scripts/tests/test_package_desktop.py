@@ -32,11 +32,24 @@ class DependencyNotices(unittest.TestCase):
         scalar.write_text("MIT notice for FastNoise2\n//! docs\n", encoding="utf-8")
         return root
 
-    def notices_for(self, root, tree, packages):
-        responses = ["host: x86_64-unknown-linux-gnu\n", tree, json.dumps({"packages": packages})]
+    def notices_for(self, root, tree, packages, members=()):
+        for package in packages:
+            package.setdefault("id", package["name"])
+        responses = ["host: x86_64-unknown-linux-gnu\n", tree, json.dumps({"packages": packages, "workspace_members": members})]
         with (patch.object(desktop, "ROOT", root),
               patch.object(desktop.subprocess, "check_output", side_effect=responses)):
             return desktop.dependency_notices([])
+
+    def test_workspace_crates_are_excluded_but_vendored_dependencies_remain(self):
+        root = self.prepare()
+        (root / "LICENSE").write_text("Vendor licence", encoding="utf-8")
+        packages = [{"name": name, "version": "0.1.0", "source": None,
+                     "manifest_path": str(root / "Cargo.toml")}
+                    for name in ("riven-crowd", "voxel-third-party")]
+        notices = self.notices_for(root, "riven-crowd v0.1.0\nvoxel-third-party v0.1.0",
+                                   packages, ["riven-crowd"])
+        self.assertNotIn("riven-crowd", notices)
+        self.assertIn("Vendor licence", notices)
 
     def test_missing_license_field_renders_a_fallback_and_the_licence_text(self):
         root = self.prepare()

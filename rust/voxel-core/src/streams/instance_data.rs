@@ -137,6 +137,9 @@ impl CompressedQuaternion4b {
             u8_to_norm(self.z),
             u8_to_norm(self.w),
         );
+        if [self.x, self.y, self.z, self.w] == [127; 4] {
+            return Quaternionf::IDENTITY;
+        }
         crate::math::quaternion::math::normalized(q)
     }
 }
@@ -162,25 +165,35 @@ fn u8_to_norm(v: u8) -> f32 {
 pub fn serialize(src: &InstanceBlockData, dst: &mut Vec<u8>) -> bool {
     let instance_format = VoxelInstanceFormat::Simple11bV1 as u8;
 
-    let mut w = MemoryWriter::little(dst);
-
-    if src.position_range < 0.0 {
+    if !src.position_range.is_finite()
+        || src.position_range < 0.0
+        || src.layers.len() > u8::MAX as usize
+        || src.layers.iter().any(|layer| {
+            layer.instances.len() > u16::MAX as usize
+                || !(layer.scale_max - layer.scale_min).is_finite()
+                || layer.scale_min > layer.scale_max
+                || layer.instances.iter().any(|i| {
+                    let t = &i.transform;
+                    t.basis
+                        .rows
+                        .iter()
+                        .chain([&t.origin])
+                        .any(|v| !v.x.is_finite() || !v.y.is_finite() || !v.z.is_finite())
+                })
+        })
+    {
         return false;
     }
+    let mut w = MemoryWriter::little(dst);
     let position_range = funcs::max(src.position_range, POSITION_RANGE_MINIMUM);
 
     w.store_8(FORMAT_VERSION_1);
-    // `src.layers.len()` fits a u8 in practice (godot_voxel caps layer count
-    // well below 256); the C++ code stores the same byte.
     w.store_8(src.layers.len() as u8);
     w.store_float(position_range);
 
     let pos_norm_scale = 1.0 / position_range;
 
     for layer in &src.layers {
-        if layer.scale_max < layer.scale_min {
-            return false;
-        }
         // Guarantee a non-zero scale range so the u8 quantization doesn't
         // collapse to a single value.
         let (scale_min, scale_max) =
@@ -237,19 +250,18 @@ pub fn deserialize(dst: &mut InstanceBlockData, src: &[u8]) -> Result<(), Deseri
     }
 
     let layers_count = r.try_get_8().ok_or(DeserializeError::UnexpectedEof)? as usize;
-    dst.layers.clear();
-    dst.layers.resize_with(layers_count, LayerData::default);
+    let mut decoded = InstanceBlockData::default();
+    decoded.layers.resize_with(layers_count, LayerData::default);
 
-    dst.position_range = r.try_get_float().ok_or(DeserializeError::UnexpectedEof)?;
+    decoded.position_range = r.try_get_float().ok_or(DeserializeError::UnexpectedEof)?;
+    if !decoded.position_range.is_finite() || decoded.position_range < 0.0 {
+        return Err(DeserializeError::InvalidRange("position range"));
+    }
 
-    for layer in &mut dst.layers {
+    for layer in &mut decoded.layers {
         layer.id = r.try_get_16().ok_or(DeserializeError::UnexpectedEof)?;
 
         let instance_count = r.try_get_16().ok_or(DeserializeError::UnexpectedEof)? as usize;
-        layer.instances.clear();
-        layer
-            .instances
-            .resize_with(instance_count, InstanceData::default);
 
         layer.scale_min = r.try_get_float().ok_or(DeserializeError::UnexpectedEof)?;
         layer.scale_max = r.try_get_float().ok_or(DeserializeError::UnexpectedEof)?;
@@ -258,18 +270,29 @@ pub fn deserialize(dst: &mut InstanceBlockData, src: &[u8]) -> Result<(), Deseri
         }
         let scale_range = layer.scale_max - layer.scale_min;
 
+        if !scale_range.is_finite() {
+            return Err(DeserializeError::InvalidRange("non-finite scale range"));
+        }
         let instance_format = r.try_get_8().ok_or(DeserializeError::UnexpectedEof)?;
         if instance_format != expected_instance_format {
             return Err(DeserializeError::UnsupportedInstanceFormat(instance_format));
         }
 
+        // The count is a u16. Require the complete records and trailing magic
+        // before reserving any transform storage.
+        if r.remaining() < instance_count * 11 + 4 {
+            return Err(DeserializeError::UnexpectedEof);
+        }
+        layer
+            .instances
+            .resize_with(instance_count, InstanceData::default);
         for instance in &mut layer.instances {
             let x = (r.try_get_16().ok_or(DeserializeError::UnexpectedEof)? as f32 / 0xffff as f32)
-                * dst.position_range;
+                * decoded.position_range;
             let y = (r.try_get_16().ok_or(DeserializeError::UnexpectedEof)? as f32 / 0xffff as f32)
-                * dst.position_range;
+                * decoded.position_range;
             let z = (r.try_get_16().ok_or(DeserializeError::UnexpectedEof)? as f32 / 0xffff as f32)
-                * dst.position_range;
+                * decoded.position_range;
 
             let s = (r.try_get_8().ok_or(DeserializeError::UnexpectedEof)? as f32 / 0xff as f32)
                 * scale_range
@@ -297,6 +320,7 @@ pub fn deserialize(dst: &mut InstanceBlockData, src: &[u8]) -> Result<(), Deseri
             found: control_end,
         });
     }
+    *dst = decoded;
     Ok(())
 }
 
@@ -332,6 +356,49 @@ mod tests {
             position_range: 4.0,
             layers: vec![layer],
         }
+    }
+
+    #[test]
+    fn malformed_records_leave_the_destination_intact() {
+        let mut bytes = vec![];
+        assert!(serialize(&sample_block(), &mut bytes));
+        let mut dst = sample_block();
+        for offset in [2, 10, 14] {
+            let mut bad = bytes.clone();
+            bad[offset..offset + 4].copy_from_slice(&f32::NAN.to_le_bytes());
+            assert!(deserialize(&mut dst, &bad).is_err());
+            assert_eq!(dst, sample_block());
+        }
+        bytes[26..30].fill(127);
+        deserialize(&mut dst, &bytes).unwrap();
+        assert_eq!(dst.layers[0].instances[0].transform.basis.rows[0].y, 0.0);
+        let prior = dst.clone();
+        bytes[8..10].fill(255);
+        assert_eq!(
+            deserialize(&mut dst, &bytes),
+            Err(DeserializeError::UnexpectedEof)
+        );
+        assert_eq!(dst, prior);
+    }
+
+    #[test]
+    fn unrepresentable_layers_do_not_append_partial_bytes() {
+        let mut bytes = vec![1];
+        let mut src = sample_block();
+        src.layers.push(LayerData {
+            scale_min: f32::NAN,
+            ..Default::default()
+        });
+        assert!(!serialize(&src, &mut bytes));
+        src.layers[1] = LayerData::default();
+        src.layers[1]
+            .instances
+            .resize(65536, InstanceData::default());
+        assert!(!serialize(&src, &mut bytes));
+        src.layers.resize_with(256, LayerData::default);
+        src.layers[1].instances.clear();
+        assert!(!serialize(&src, &mut bytes));
+        assert_eq!(bytes, [1]);
     }
 
     #[test]

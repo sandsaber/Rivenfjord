@@ -28,9 +28,10 @@ impl TerrainCollisionSink for Server {
                     Some(ShapeError::Mesh(MeshError::NoTriangles))
                 ) =>
             {
-                self.dropped_triangles += triangles;
                 Server::replace_terrain(self, id, revision, origin, vec![])
-                    .map_err(|e| e.to_string())
+                    .map_err(|e| e.to_string())?;
+                self.dropped_triangles += triangles;
+                Ok(())
             }
             result => result.map_err(|e| e.to_string()),
         }
@@ -45,6 +46,10 @@ impl TerrainCollisionSink for Server {
     }
 
     fn terrain_revision(&self, id: u64) -> Option<u64> {
+        Server::terrain_revision(self, id)
+    }
+
+    fn terrain_record_revision(&self, id: u64) -> Option<u64> {
         self.ground.get(&id).map(|g| g.revision)
     }
 }

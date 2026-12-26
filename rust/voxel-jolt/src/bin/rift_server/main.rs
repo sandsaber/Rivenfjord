@@ -1,12 +1,14 @@
 //! Trusted loopback pilot. The controller leaves on the first debris contact.
 //! A separate listener admits the late observer only when the region returns.
+#[path = "../shared/hello.rs"]
+mod handshake;
 mod region;
 use region::{Journal, Region, COMMANDS, DELAY, END, RETURN, SECOND};
 use serde_json::json;
 use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::io::{BufWriter, Read, Write};
-use std::net::{TcpListener, TcpStream};
+use std::net::TcpStream;
 use std::path::Path;
 use std::time::{Duration, Instant};
 use voxel_jolt::Result;
@@ -65,31 +67,16 @@ fn join(
     if roles.is_empty() {
         return Ok(());
     }
-    let listener = TcpListener::bind(("127.0.0.1", port))?;
-    listener.set_nonblocking(true)?;
-    let start = Instant::now();
+    let mut hellos = handshake::Hellos::bind(port, Duration::from_secs(20))?;
     while roles.iter().any(|r| !peers.contains_key(r)) {
-        if start.elapsed() > Duration::from_secs(90) {
-            return Err("join timeout".into());
-        }
-        let (mut client, _) = match listener.accept() {
-            Ok(c) => c,
-            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                std::thread::sleep(Duration::from_millis(4));
-                continue;
-            }
-            Err(e) => return Err(e.into()),
-        };
-        client.set_nonblocking(false)?;
-        client.set_nodelay(true)?;
-        client.set_read_timeout(Some(Duration::from_secs(20)))?;
-        client.set_write_timeout(Some(Duration::from_secs(20)))?;
-        let packet = words(&mut client)?;
+        let (packet, client) = hellos.next()?;
         let role = packet[0];
         if !roles.contains(&role) || peers.contains_key(&role) {
-            return Err("unexpected role".into());
+            continue;
         }
-        hello(j, t, epoch, packet)?;
+        if hello(j, t, epoch, packet).is_err() {
+            continue;
+        }
         println!("joined {role} {epoch} {t} retry {}", packet[4]);
         peers.insert(role, client);
     }

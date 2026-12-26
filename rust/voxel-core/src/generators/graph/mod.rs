@@ -27,6 +27,7 @@ pub mod expression_node;
 pub mod function;
 pub mod generator_graph;
 pub mod image;
+mod json;
 pub mod runtime;
 pub mod sphere_bake;
 pub mod sphere_heightmap;
@@ -41,6 +42,7 @@ pub use function::{
 pub use generator_graph::{
     GraphGenerator, GraphGeneratorSettings, TextureMode, MAX_WEIGHT_OUTPUTS,
 };
+pub use json::parse_graph_json;
 pub use runtime::{
     expression_inputs_from_spec, graph_to_json, node_kind_from_spec, node_kind_from_spec_full,
     node_kind_from_spec_with_ints, node_kind_to_spec, optional_graph_port, CompiledGraph,

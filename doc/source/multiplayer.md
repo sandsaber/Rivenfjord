@@ -15,11 +15,59 @@ uses two in-process recipients. A networked game supplies the transport.
 | --- | --- | --- |
 | Did the right peer receive the terrain change? | [Headless example](demos/server.md) | Two peers in one Rust process. |
 | Can another process interpret a changed material? | [Material replay](setup/standalone.md#replay-a-material-change) | A local TCP connection and two matching catalogues. |
+| Can clients on different Godot versions follow one fall? | [Bridge recovery](#bridge-recovery) | One native authority and three render clients. |
+| Will a scheduled wall cut survive a restart? | [Castle recovery](#castle-recovery) | Two clients, two crashes and a damaged journal. |
 | Can clients rejoin after an impact? | [Contact recovery](#mine-contact-recovery) | An authoritative Jolt process and test clients. |
 | Can an empty region leave memory during a flood? | [Rift recovery](#rift-recovery-during-eviction) | Eviction and reconstruction with scripted inputs. |
 
 The [playable mine scenes](mine.md) run locally. Their normal launch
 commands do not start a multiplayer server.
+
+## Bridge recovery
+
+The [bridge experiment](https://github.com/sandsaber/Rivenfjord/blob/master/research/e5-rejoin/README.md)
+runs the load calculation and rigid simulation on a standalone Rust
+server. Godot keeps each local replica frozen and applies the received
+poses. Clients hold the last confirmed step when the server disconnects.
+
+The bridge, mine, Rift and new castle worlds use
+[`Checkpoint::replay_verified`](https://github.com/sandsaber/Rivenfjord/blob/master/rust/voxel-jolt/src/checkpoint.rs).
+The caller prepares a private world from a trusted base, validates the
+world and input history, and supplies one fixed step at a time. The
+helper bounds the number of steps and checks the clock after each one.
+Only a complete match with the saved checkpoint returns the live solver.
+Keep that solver to retain its contacts.
+
+This path requires reproducible inputs and a compatible server build.
+The gallery driver uses trusted loopback sockets and waits for every client at each
+step. Its capture times include rendering and an intentional restart delay.
+
+## Castle recovery
+
+New castle worlds keep two independent save slots. Each pairs immutable
+terrain, art and initial bodies with a snapshot and the ordered commands
+that led to it. A wall cut can arrive hundreds of ticks before it fires.
+Replaying it at the acceptance tick restores the pending request as well
+as the motion.
+
+The [castle test](https://github.com/sandsaber/Rivenfjord/blob/master/research/f2-castle/README.md)
+killed the server before the last wall failed and again while the floor
+was falling. The clients received the same 261 decoded frames as in the
+uninterrupted run. Removing the future cut from one journal made the
+server reject that slot. Worlds created before F2 load directly.
+
+The server now verifies compatible slots in one pass. It checks the
+older state and keeps the solver running until it reaches the newer
+tick. If the second check fails, the server reconstructs the earlier
+state before opening the listener. It refuses to choose between two
+valid but conflicting histories. The [Godot reconnect test](https://github.com/sandsaber/Rivenfjord/blob/master/research/f4-rejoin/README.md)
+covers a delayed restart, a truncated save and a mismatched revision.
+
+The [long-session test](https://github.com/sandsaber/Rivenfjord/blob/master/research/f3-recovery/README.md)
+measures the first frame after a fresh server launch. Allow extra time
+for process supervision and client retries. The Godot castle client
+starts a four-second timer on connection loss and clears it when a
+snapshot arrives. A listening socket alone cannot satisfy that deadline.
 
 ## Mine contact recovery
 

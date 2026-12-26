@@ -9,6 +9,28 @@ presents selected scenes. Its edited reel illustrates game behaviour.
 Use the separate [timing samples](c6-rollout/measurements.csv) for
 performance comparisons.
 
+Read the [G–N review brief](ENGINE_PLAN.md) for the proposed next
+sequence, the G1 acceptance check and the material migration plan.
+
+[F4](f4-rejoin/README.md) enables shared replay on the castle authority.
+Two Godot processes reconnect after a delayed restart with
+a healthy save pair, a truncated file or an invalid revision.
+
+[F3](f3-recovery/README.md) measures the time to the first recovered
+frame after up to 390 seconds of play. It compares two full replays,
+an intermediate restart and one continuous replay through both slots.
+
+[F2](f2-castle/README.md) compares a continuous room collapse with
+two server restarts. It also removes a pending wall cut to test fallback.
+
+[F1](f1-api/README.md) uses the engine from a separate Cargo workspace.
+It checks both sides of a cut after a restart and records the external
+noise mismatch that the main workspace had hidden.
+
+[E5](e5-rejoin/README.md) restarts a Jolt process while a bridge is
+falling. All three clients rejoined on the next step. The bridge,
+Underflow and Rift now share the check before replayed state goes live.
+
 [E4](e4-bridge/README.md) measures both reactions under a moving cart.
 A damaged seat carries 5 t and fails under 10 t. The comparison includes
 a field reload and a separate check across Godot versions.

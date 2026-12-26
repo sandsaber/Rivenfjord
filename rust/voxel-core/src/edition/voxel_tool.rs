@@ -132,6 +132,37 @@ pub enum ToolInputError {
     GraphWithoutOutput,
 }
 
+impl std::fmt::Display for ToolInputError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::AreaNotEditable => "area not editable",
+            Self::RequiresSdfChannel => "this operation requires `channel` to be SDF",
+            Self::InvalidChannel => "invalid channel",
+            Self::NonFiniteInput => "arguments must be finite",
+            Self::InvalidTextureIndex => "texture index must be in 0..16",
+            Self::InvalidBlurRadius => "blur radius must be in 1..=64",
+            Self::InvalidSphereRadius => "sphere radius must be at least 0.01",
+            Self::TooFewPathPoints => "a path needs 2 points",
+            Self::MismatchedPathLengths => "`points` and `radii` must have the same length",
+            Self::InvalidMaskChannel => "invalid mask channel",
+            Self::InvalidWritableValue => "writable list values must be in 0..=65535",
+            Self::AreaSmallerThanBlurRadius => "the area is smaller than twice the blur radius",
+            Self::EmptyStamp => "the stamp buffer is empty",
+            Self::InvalidTickBatchCount => "`batch_count` must be positive",
+            Self::InvalidTickVoxelCount => "`voxel_count` must be non-negative",
+            Self::InvalidAreaSize => "the area has a negative size",
+            Self::AllocationFailed => "out of memory",
+            Self::EditFailed => "the terrain could not apply the edit",
+            Self::MetadataUnsupported => "this target cannot hold voxel metadata yet",
+            Self::InvalidTransform => "the brush transform must be finite and invertible",
+            Self::BrushTooLarge => "the brush covers too many voxels for one operation",
+            Self::GraphWithoutOutput => "the graph has no SDF output, so it cannot be a brush",
+        })
+    }
+}
+
+impl std::error::Error for ToolInputError {}
+
 /// Shared brush state of every `VoxelTool` implementation. Defaults match the
 /// upstream `VoxelTool` constructor.
 #[derive(Debug, Clone, PartialEq)]
@@ -1184,7 +1215,11 @@ impl<'a> VoxelToolOps<'a> {
         if self.channel_index() != ChannelId::Sdf.index() {
             return Err(ToolInputError::RequiresSdfChannel);
         }
-        if !graph.nodes().iter().any(|node| node.kind.is_output()) {
+        if !graph
+            .outputs()
+            .iter()
+            .any(|(kind, _)| matches!(kind, GraphOutput::Sdf))
+        {
             return Err(ToolInputError::GraphWithoutOutput);
         }
         // The box the shape covers once placed, however it is turned, and
@@ -4261,7 +4296,20 @@ mod tests {
             );
         }
         let mut outputless = Graph::new();
-        outputless.push(NodeKind::Constant(1.0));
+        let value = outputless.push(NodeKind::Constant(1.0));
+        let mut type_only = outputless.clone();
+        type_only.push(NodeKind::OutputType {
+            a: Some(crate::generators::graph::GraphPort::new(value)),
+        });
+        let mut access = BufferToolAccess::new(&mut buffer);
+        assert_eq!(
+            VoxelToolOps::new(&state, &mut access).do_graph(
+                &CompiledGraph::compile(&type_only).unwrap(),
+                transform(unit),
+                size
+            ),
+            Err(ToolInputError::GraphWithoutOutput)
+        );
         let outputless = CompiledGraph::compile(&outputless).unwrap();
         let mut access = BufferToolAccess::new(&mut buffer);
         assert_eq!(

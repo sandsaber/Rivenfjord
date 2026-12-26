@@ -402,7 +402,7 @@ fn decode_at_depth(
     let header = r.try_get_32().ok_or(VariantWireError::UnexpectedEof)?;
     let wide = header & ENCODE_FLAG_64 != 0;
     let type_id = header & 0xffff;
-    if !wide && header >> 16 != 0 {
+    if header & !(0xffff | ENCODE_FLAG_64) != 0 {
         // Any flag we do not understand (e.g. OBJECT_AS_ID on non-scalars):
         // foreign, not corrupt.
         return Err(VariantWireError::UnsupportedType(type_id));
@@ -806,6 +806,15 @@ mod tests {
         assert_eq!(
             decode_variant(&mut r, 64),
             Err(VariantWireError::LengthOverflow)
+        );
+    }
+
+    #[test]
+    fn a_known_wide_flag_does_not_hide_an_unknown_one() {
+        let header = (types::INT | ENCODE_FLAG_64 | (1 << 30)).to_le_bytes();
+        assert_eq!(
+            decode_variant(&mut MemoryReader::little(&header), 64),
+            Err(VariantWireError::UnsupportedType(types::INT))
         );
     }
 

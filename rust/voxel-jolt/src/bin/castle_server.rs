@@ -159,7 +159,9 @@ fn load_fixture(scene: &Path, district: &Path) -> Result<(Server, Value, String)
     shore(&mut server)?;
     let skipped = server.dropped_triangles();
     // The upper half of the ID space belongs to the fixed district.
-    for g in scene.terrain {
+    let mut terrain = scene.terrain;
+    terrain.sort_by_key(|g| g.id);
+    for g in terrain {
         if g.tick != 0 || g.id >= (1 << 63) {
             return Err("expected a static castle snapshot".into());
         }
@@ -177,7 +179,7 @@ const SUPPORT_CUT: (usize, u64) = (113, 720);
 fn main() -> Result<()> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     let start = Instant::now();
-    const USAGE: &str = "castle_server start scene.json district.json tick save.rvj trace.json | resume save.rvj tick trace.json | serve scene.json district.json port | serve-edit scene.json district.json port | serve-json scene.json district.json port | serve-soak scene.json district.json port rounds | serve-save save.rvj district.json port | play-rooms scene.json district.json directory port | serve-rooms scene.json district.json directory port | serve-loose scene.json district.json directory port | serve-repeat scene.json district.json directory port | serve-repeat-fixed scene.json district.json directory port | play-repeat scene.json district.json directory port | serve-wake scene.json district.json directory port | serve-fixed scene.json district.json directory port | serve-district scene.json district.json directory port | serve-chain scene.json district.json directory port | play-chain scene.json district.json directory port | serve-impact scene.json district.json directory port | play-impact scene.json district.json directory port | serve-drift scene.json district.json directory port | play-drift scene.json district.json directory port | play-breaches scene.json district.json directory port | serve-breaches scene.json district.json directory port | play-flood scene.json district.json directory port | serve-flood scene.json district.json directory port | serve-world scene.json district.json directory port | recover-world directory port | inspect-world directory";
+    const USAGE: &str = "castle_server start scene.json district.json tick save.rvj trace.json | resume save.rvj tick trace.json | serve scene.json district.json port | serve-edit scene.json district.json port | serve-json scene.json district.json port | serve-soak scene.json district.json port rounds | serve-save save.rvj district.json port | play-rooms scene.json district.json directory port | serve-rooms scene.json district.json directory port | serve-loose scene.json district.json directory port | serve-repeat scene.json district.json directory port | serve-repeat-fixed scene.json district.json directory port | play-repeat scene.json district.json directory port | serve-wake scene.json district.json directory port | serve-fixed scene.json district.json directory port | serve-district scene.json district.json directory port | serve-chain scene.json district.json directory port | play-chain scene.json district.json directory port | serve-impact scene.json district.json directory port | play-impact scene.json district.json directory port | serve-drift scene.json district.json directory port | play-drift scene.json district.json directory port | play-breaches scene.json district.json directory port | serve-breaches scene.json district.json directory port | play-flood scene.json district.json directory port | serve-flood scene.json district.json directory port | serve-world scene.json district.json directory port | recover-world directory port | inspect-world directory | probe-replay directory cold|shared";
     let (mut server, district, end, save, output) = match args.as_slice() {
         [cmd, scene, district, end, save, output] if cmd == "start" => {
             if save == output {
@@ -259,6 +261,7 @@ fn main() -> Result<()> {
                     cmd == "play-drift" || cmd == "serve-drift" || impact,
                 )?;
             }
+            store.enable_replay();
             return live::serve(
                 s,
                 store.visual_crc(),
@@ -277,6 +280,9 @@ fn main() -> Result<()> {
                 live::Mode::Editable,
                 Some(store),
             );
+        }
+        [cmd, dir, mode] if cmd == "probe-replay" && (mode == "cold" || mode == "shared") => {
+            return world::World::probe_replay(Path::new(dir), mode == "shared");
         }
         [cmd, dir] if cmd == "inspect-world" => {
             world::World::recover(Path::new(dir))?;

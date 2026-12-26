@@ -354,19 +354,16 @@ mod tests {
         let src: Vec<u32> = (0..8).collect();
         let mut dst = vec![0u32; 8];
         // Reinterpret as bytes for copy_3d_region_zxy.
-        let mut dst_bytes = vec![0u8; 8 * 4];
         copy_3d_region_zxy(
-            &mut dst_bytes,
+            bytemuck::cast_slice_mut(&mut dst),
             size,
             Vector3i::new(1, 0, 0),
-            bytemuck_cast(&src),
+            bytemuck::cast_slice(&src),
             size,
             Vector3i::new(1, 0, 0),
             Vector3i::new(2, 1, 1),
             4,
         );
-        // Reinterpret back.
-        dst = bytemuck_cast_back(&dst_bytes);
         // Position (1,0,0) in src has value 2 (zxy index: y=0 + sy*(x=1 + sx*z=0) = 0 + 2*(1+0)=2).
         assert_eq!(dst[2], src[2]);
     }
@@ -443,18 +440,5 @@ mod tests {
         let mut sorted = dst.clone();
         sorted.sort();
         assert_eq!(sorted, src);
-    }
-
-    // Helper: cast a &[u32] to &[u8] without an external dependency.
-    fn bytemuck_cast(src: &[u32]) -> &[u8] {
-        unsafe { core::slice::from_raw_parts(src.as_ptr() as *const u8, src.len() * 4) }
-    }
-    fn bytemuck_cast_back(src: &[u8]) -> Vec<u32> {
-        assert!(src.len().is_multiple_of(4));
-        let mut out = vec![0u32; src.len() / 4];
-        unsafe {
-            core::ptr::copy_nonoverlapping(src.as_ptr(), out.as_mut_ptr() as *mut u8, src.len());
-        }
-        out
     }
 }

@@ -4,6 +4,46 @@ Use `voxel-core` in a server, offline tool or another engine. You need
 Rust and a native linker. The default build is pure Rust. Only the optional
 `zstd` feature requires a C compiler.
 
+## Edit and reopen a world
+
+The [independent package](https://github.com/sandsaber/Rivenfjord/tree/master/rust/standalone-world)
+has its own Cargo workspace and one direct dependency, `voxel-core`.
+It runs without a renderer, physics engine or demo assets. From the
+checkout root in Bash, run
+
+```sh
+cd rust
+world="$(mktemp -d)/world"
+cargo run --locked --manifest-path standalone-world/Cargo.toml -- "$world"
+cargo run --locked --manifest-path standalone-world/Cargo.toml -- "$world" --check
+```
+
+The first command requires a new directory. It cuts a pit across
+`x = 0`, checks both sides, saves two blocks and verifies the reopened
+world. The second command checks the pit in a fresh process. Both print
+`WORLD OK` on success.
+
+1. [Open and page](https://github.com/sandsaber/Rivenfjord/blob/master/rust/standalone-world/src/main.rs).
+   Acquire the region writer lock. Supply the original bounds, generator
+   and mesher each time. Request both features in `MeshDemand` and drive
+   `try_process` with the viewer until the required blocks are resident.
+2. **Edit.** Use `VoxelTerrainToolAccess::apply` for one brush operation.
+   Its result includes input errors and errors publishing the voxel edit.
+   For an unloaded area, move the viewer or wait for the data, then retry.
+   Keep pumping the terrain to accept the replacement meshes.
+3. [Read meshes and collisions](https://github.com/sandsaber/Rivenfjord/blob/master/rust/standalone-world/src/view.rs).
+   Match each accepted upload's revision to its collider. A block can
+   have active demand and an empty payload. Only nonempty surfaces need
+   a collider. This client retains geometry and uses `TerrainSync` at
+   fixed LOD0. It compares triangle positions with the collision sink.
+4. **Save and unload.** Check `flush_pending_saves`, remove the viewer
+   and reconcile the sink again to remove old colliders. Check
+   `shutdown_and_flush` and drop the owner and stream before reopening.
+   Use a new `TerrainSync` for the new terrain owner.
+
+The [audit](https://github.com/sandsaber/Rivenfjord/blob/master/research/f1-api/README.md)
+lists the limitations and the negative tests.
+
 ## Run the visual host
 
 The [Rust application](../demos/standalone.md) opens a single block in
@@ -49,23 +89,20 @@ describes the schema and the difference between legacy and extended saves.
 
 ## Add the library to a project
 
-For a Rust package beside the Rivenfjord checkout, add the dependency to
-your package and the patch to the **root manifest of your workspace**.
-Adjust the paths relative to their respective manifests.
+For a Rust package beside the Rivenfjord checkout, add the following
+dependency to its manifest. Keep the checkout's `rust/vendor` directory.
 
 ```toml
 [dependencies]
 voxel-core = { path = "../Rivenfjord/rust/voxel-core" }
-
-[patch.crates-io]
-fastnoise-lite = { path = "../Rivenfjord/rust/vendor/fastnoise-lite" }
 ```
 
-The patch keeps procedural terrain consistent with the bundled Godot
-extension. Cargo ignores patches in dependency manifests. Check
-`cargo tree -p voxel-core` in the consuming workspace to confirm it uses
-the vendored copy. The [standalone guide](https://github.com/sandsaber/Rivenfjord/blob/master/rust/docs/HEADLESS.md#depending-on-the-core)
-also shows how to pin both dependencies to one Git revision.
+The core now selects its vendored FastNoiseLite directly. If you configure
+noise, import the corresponding types from `voxel_core::generators::noise`
+so the sampler and configuration types agree. Older revisions required a
+workspace patch to reproduce the generator. See the
+[standalone guide](https://github.com/sandsaber/Rivenfjord/blob/master/rust/docs/HEADLESS.md#depending-on-the-core)
+for Git dependencies and migration advice.
 
 ## Trace structural support
 

@@ -46,7 +46,14 @@ pub fn voxel_index(size: Vector3i, x: usize, y: usize, z: usize) -> usize {
 /// `Vector3iUtil::get_volume_u64` in C++.
 #[inline]
 pub fn volume_u64(size: Vector3i) -> u64 {
-    size.x as u64 * size.y as u64 * size.z as u64
+    checked_volume(size).unwrap_or(0)
+}
+
+fn checked_volume(size: Vector3i) -> Option<u64> {
+    u64::try_from(size.x)
+        .ok()?
+        .checked_mul(u64::try_from(size.y).ok()?)?
+        .checked_mul(u64::try_from(size.z).ok()?)
 }
 
 // ---------------------------------------------------------------------------
@@ -69,15 +76,22 @@ pub struct DenseVoxelBuffer {
 impl DenseVoxelBuffer {
     /// Create a zero-initialized buffer of `size` voxels with the given depth.
     pub fn new(size: Vector3i, depth: ChannelDepth) -> Self {
-        let vol = volume_u64(size) as usize;
-        let len = vol
-            .checked_mul(depth.byte_size())
-            .expect("buffer too large");
-        Self {
-            size,
+        Self::try_new(size, depth).unwrap_or_else(|| Self {
+            size: Vector3i::zero(),
             depth,
-            data: vec![0; len],
-        }
+            data: Vec::new(),
+        })
+    }
+
+    /// Reject negative or unrepresentable extents before allocating.
+    pub fn try_new(size: Vector3i, depth: ChannelDepth) -> Option<Self> {
+        let len = usize::try_from(checked_volume(size)?)
+            .ok()?
+            .checked_mul(depth.byte_size())?;
+        let mut data = Vec::new();
+        data.try_reserve_exact(len).ok()?;
+        data.resize(len, 0);
+        Some(Self { size, depth, data })
     }
 
     /// Create from a pre-filled byte vector. The length must match
@@ -170,6 +184,18 @@ impl VoxelBufferRead for DenseVoxelBuffer {
 mod tests {
     use super::*;
     use crate::math::Vector3i;
+
+    #[test]
+    fn invalid_volume_cannot_wrap_into_a_small_buffer() {
+        for size in [Vector3i::new(-1, -1, 1), Vector3i::splat(i32::MAX)] {
+            assert_eq!(volume_u64(size), 0);
+            assert!(DenseVoxelBuffer::try_new(size, ChannelDepth::Bit32).is_none());
+            assert_eq!(
+                DenseVoxelBuffer::new(size, ChannelDepth::Bit32).size(),
+                Vector3i::zero()
+            );
+        }
+    }
 
     #[test]
     fn index_layout_is_zxy() {

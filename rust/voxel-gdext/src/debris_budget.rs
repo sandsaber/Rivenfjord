@@ -19,7 +19,12 @@ impl RivenDebrisBudgetGD {
         pressure: i32,
     ) -> VarDictionary {
         let mut out = VarDictionary::new();
-        if pixel_mm < 0 || speed_mm_s < 0 || available_bytes < 0 || !(0..=2).contains(&pressure) {
+        if sites < 0
+            || pixel_mm < 0
+            || speed_mm_s < 0
+            || available_bytes < 0
+            || !(0..=2).contains(&pressure)
+        {
             return out;
         }
         if let Some(b) = self.budget.begin(

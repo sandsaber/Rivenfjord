@@ -44,6 +44,13 @@ NAME=
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
+        --test|--bench|--target)
+            if [[ $# -lt 2 || -z "$2" || "$2" == --* ]]; then
+                echo "$1 requires a value" >&2
+                exit 2
+            fi;;
+    esac
+    case "$1" in
         --so)        OUT_TYPE=cdylib; shift;;
         --a)         OUT_TYPE=staticlib; CRATE=core; shift;;
         --core)      CRATE=core; shift;;
@@ -54,7 +61,7 @@ while [[ $# -gt 0 ]]; do
         --test)      BINARY=test; NAME="$2"; shift 2;;
         --bench)     BINARY=bench; NAME="$2"; shift 2;;
         --target)    TARGET="$2"; shift 2;;
-        --debug)     PROFILE=dev; shift;;
+        --debug)     PROFILE=debug; shift;;
         --release)   PROFILE=release; shift;;
         --strip)     STRIP=1; shift;;
         --)          shift; break;;
@@ -75,9 +82,18 @@ if [[ -z "$NDK_ROOT" ]]; then
     [[ -n "${ANDROID_HOME:-}" ]] && NDK_CANDIDATES+=("$ANDROID_HOME/ndk"/*)
     [[ -n "${ANDROID_SDK_ROOT:-}" ]] && NDK_CANDIDATES+=("$ANDROID_SDK_ROOT/ndk"/*)
     NDK_CANDIDATES+=("$HOME/Library/Android/sdk/ndk"/* "$HOME/Android/Sdk/ndk"/*)
-    for cand in "${NDK_CANDIDATES[@]}"; do
-        [[ -d "$cand/toolchains/llvm" ]] && NDK_ROOT="$cand" && break
-    done
+    # Compare numeric revisions, including on macOS where sort -V is optional.
+    NDK_ROOT="$(python3 - "${NDK_CANDIDATES[@]}" <<'PYTHON'
+import re, sys
+from pathlib import Path
+def revision(path):
+    props = path / "source.properties"
+    match = re.search(r"Pkg.Revision\s*=\s*([0-9.]+)", props.read_text()) if props.is_file() else None
+    return tuple(map(int, match[1].split("."))) if match else ()
+print(max((p for p in map(Path, sys.argv[1:]) if (p / "toolchains/llvm").is_dir()),
+          key=revision, default=""))
+PYTHON
+)"
 fi
 if [[ -z "$NDK_ROOT" || ! -d "$NDK_ROOT/toolchains/llvm" ]]; then
     echo "Android NDK not found. Set ANDROID_NDK_HOME or install an Android SDK NDK." >&2
@@ -129,7 +145,7 @@ TARGET_ENV="$(echo "$TARGET" | tr 'a-z-' 'A-Z_')"
 export CARGO_TARGET_${TARGET_ENV}_LINKER="$CLANG"
 export CARGO_TARGET_${TARGET_ENV}_AR="$NDK_BIN/llvm-ar"
 # Force the NDK clang to link with rust's lld instead of its own (older) lld.
-export RUSTFLAGS="-C link-arg=-fuse-ld=lld -C link-arg=-B$LLD_DIR"
+export RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }-C link-arg=-fuse-ld=lld -C link-arg=-B$LLD_DIR"
 # Point any `cc`/`cxx` crate build at the NDK clang, so the binding links for
 # the same Android target.
 export CC_$TARGET_ENV="$CLANG"
@@ -137,13 +153,12 @@ export CXX_$TARGET_ENV="$CLANGXX"
 
 case "$PROFILE" in
     release) CARGO_PROFILE_FLAG=--release;;
-    dev)     CARGO_PROFILE_FLAG=;;
+    debug)   CARGO_PROFILE_FLAG=;;
 esac
 
 OUTPUT_DIR="${CARGO_TARGET_DIR:-target}/$TARGET/$PROFILE"
 
 if [[ "$BINARY" == "server" || "$BINARY" == "serial" || "$BINARY" == "jolt" ]]; then
-    if [[ "$PROFILE" == "dev" ]]; then OUTPUT_DIR="${CARGO_TARGET_DIR:-target}/$TARGET/debug"; fi
     if [[ "$BINARY" == "jolt" ]]; then
         export ANDROID_NDK_HOME="$NDK_ROOT"
         export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-target}"
@@ -169,8 +184,10 @@ fi
 if [[ -n "$BINARY" ]]; then
     echo "→ $TARGET $PROFILE voxel-core $BINARY $NAME (a binary for a device)"
     PROFILE_FLAG=()
-    if [[ "$BINARY" == "test" ]]; then
-        PROFILE_FLAG=($CARGO_PROFILE_FLAG)   # `cargo bench` has the profile of its own
+    if [[ "$BINARY" == "test" && "$PROFILE" == release ]]; then
+        PROFILE_FLAG=(--release)
+    elif [[ "$BINARY" == bench && "$PROFILE" == debug ]]; then
+        PROFILE_FLAG=(--profile dev)
     fi
     BUILD_LOG="$(mktemp)"
     if ! cargo "$BINARY" "${PROFILE_FLAG[@]}" --target "$TARGET" -p voxel-core "--$BINARY" "$NAME" --no-run 2>&1 | tee "$BUILD_LOG"; then
@@ -202,29 +219,12 @@ if [[ -n "$BINARY" ]]; then
 fi
 
 if [[ "$CRATE" == "core" ]]; then
-    case "$OUT_TYPE" in
-        staticlib)
-            # NOTE: `cargo rustc --crate-type staticlib` does not build rlib
-            # dependencies for the target triple (rust-lang/cargo#9562), which
-            # broke once voxel-core gained lz4_flex as a dependency. The
-            # production Android artifact is the gdext `.so` (built via the
-            # default mode above); this staticlib mode is kept only for the
-            # Phase 0 H4 smoke check, so we build the rlib normally first to
-            # populate the target dep cache, then emit the `.a`.
-            echo "→ $TARGET $PROFILE voxel-core staticlib (.a)"
-            cargo build $CARGO_PROFILE_FLAG --target "$TARGET" -p voxel-core
-            if ! cargo rustc $CARGO_PROFILE_FLAG --target "$TARGET" -p voxel-core -- --crate-type staticlib 2>/tmp/voxel_staticlib_err; then
-                echo "  staticlib emit failed (deps not in target cache as rlib);" >&2
-                echo "  the rlib built above is the portable artifact. See script header." >&2
-                cat /tmp/voxel_staticlib_err >&2
-                exit 1
-            fi
-            ;;
-        cdylib)
-            echo "→ $TARGET $PROFILE voxel-core shared library (.so)"
-            cargo rustc $CARGO_PROFILE_FLAG --target "$TARGET" -p voxel-core -- --crate-type cdylib
-            ;;
-    esac
+    # Let Cargo plan the library format so it builds all target rlibs.
+    echo "→ $TARGET $PROFILE voxel-core $OUT_TYPE"
+    cargo rustc --locked $CARGO_PROFILE_FLAG --target "$TARGET" -p voxel-core --lib --crate-type "$OUT_TYPE"
+    if [[ "$OUT_TYPE" == staticlib ]]; then
+        ls -l "$OUTPUT_DIR/libvoxel_core.a"
+    fi
 else   # gdext (always cdylib)
     echo "→ $TARGET $PROFILE voxel-gdext shared library (.so; uses NDK sysroot + rust-lld)"
     cargo build $CARGO_PROFILE_FLAG --target "$TARGET" -p voxel-gdext
@@ -232,11 +232,10 @@ fi
 
 # --- locate + report the produced .so --------------------------------------
 if [[ "$OUT_TYPE" == "cdylib" ]]; then
-    OUTPUT_DIR="${CARGO_TARGET_DIR:-target}/$TARGET/$PROFILE"
     if [[ "$CRATE" == "gdext" ]]; then
         SO="$OUTPUT_DIR/libvoxel_gdext.so"
     else
-        SO="$(find "$OUTPUT_DIR/deps" -name 'libvoxel_core-*.so' | head -1)"
+        SO="$OUTPUT_DIR/libvoxel_core.so"
     fi
     if [[ -z "$SO" || ! -f "$SO" ]]; then
         echo "produced .so not found" >&2

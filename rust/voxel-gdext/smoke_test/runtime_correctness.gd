@@ -1113,12 +1113,13 @@ func _run_terrain_api_checks() -> void:
 	tool.set_voxel_metadata(block_origin, {"kind": "test"})
 	tool.for_each_voxel_metadata_in_area(
 		AABB(Vector3(block_origin), Vector3(16.0, 16.0, 16.0)),
-		func(position: Vector3i, meta: Variant) -> void: metadata_seen.append([position, meta])
+		func(position: Vector3i, meta: Variant) -> void:
+			metadata_seen.append([position, meta, tool.get_voxel_metadata(position)])
 	)
 	_ok(
 		metadata_seen.size() == 1 and metadata_seen[0][0] == block_origin
-		and metadata_seen[0][1] == {"kind": "test"},
-		"for_each_voxel_metadata_in_area visits the voxels holding metadata"
+		and metadata_seen[0][1] == {"kind": "test"} and metadata_seen[0][2] == {"kind": "test"},
+		"for_each_voxel_metadata_in_area visits the metadata and the callback can query the terrain tool"
 	)
 
 	# Saving hands the modified block to the stream the terrain was given.

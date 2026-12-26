@@ -1048,7 +1048,7 @@ impl ReplicationServer {
     /// if anything in it changed since the last poll. One walk of the
     /// terrain's LOD0 blocks per change, for every peer.
     fn refresh(&mut self, terrain: &VoxelTerrainCore) {
-        let stamp = terrain.data().data_change_stamp(0);
+        let stamp = terrain.data().edit_change_stamp();
         if self.scanned == Some(stamp) {
             return;
         }
@@ -1088,7 +1088,16 @@ impl ReplicationServer {
             });
         // A block that left, or that is no longer edited, has nothing to
         // send. A peer that queued it finds it gone when it gets to it.
-        edited.retain(|_, block| block.scan == scan);
+        edited.retain(|position, block| {
+            if block.scan == scan {
+                return true;
+            }
+            let key = (position.x, position.y, position.z);
+            for peer in self.peers.values_mut() {
+                peer.sent.remove(&key);
+            }
+            false
+        });
         // Nor have its bytes at a revision that is over.
         payloads.retain(|position, kept| {
             edited
@@ -1412,18 +1421,24 @@ impl ReplicationClient {
             if !data.block_has_voxels(*position, 0) {
                 continue;
             }
-            // A load took it from the stream: the block is as the snapshot has it.
-            if data
-                .compressed_block(*position, 0)
-                .is_some_and(|current| current == snapshot.payload)
+            // Compare canonical bytes, independent of the compression envelope.
+            // Decode once, outside the terrain lock. A cache hit needs no
+            // compression, second install or remesh.
+            let mut raw = Vec::new();
+            if crate::streams::compressed_data::decompress(&snapshot.payload, &mut raw).is_err()
+                || data.with_resident_voxels(*position, 0, |current| {
+                    let mut bytes = Vec::new();
+                    block_serializer::serialize(current, &mut bytes).is_ok() && bytes == raw
+                }) == Some(true)
             {
                 done.push(*position);
                 continue;
             }
             let mut voxels = VoxelBuffer::new(Allocator::Default);
-            // It decoded when it came: one that does not now is dropped.
-            if block_serializer::decompress_and_deserialize(&snapshot.payload, &mut voxels).is_err()
-            {
+            if !matches!(
+                block_serializer::deserialize(&raw, &mut voxels),
+                Ok(()) | Err(block_serializer::Error::MetadataSkipped)
+            ) {
                 done.push(*position);
                 continue;
             }
@@ -1635,6 +1650,10 @@ mod tests {
         server.try_process(&[viewer_at(1)]).unwrap();
         server.flush_pending_saves().unwrap();
         assert!(protocol.poll_outbound(&server).is_empty());
+        assert_eq!(
+            protocol.scan_count, 1,
+            "viewer and save bookkeeping cannot change a payload"
+        );
         server
             .try_edit_voxel_metadata(Vector3i::new(2, 2, 2), None)
             .unwrap();
@@ -1994,7 +2013,12 @@ mod tests {
         // it from the stream, and the client's catch-up leaves the block be:
         // no second write, and no second mesh.
         let server = make_terrain(true);
-        let snapshot = first_snapshot(&server);
+        let mut snapshot = first_snapshot(&server);
+        // A different wire encoding of the same block is still a cache hit.
+        use crate::streams::compressed_data::{compress, decompress, Compression};
+        let mut raw = Vec::new();
+        decompress(&snapshot.payload, &mut raw).unwrap();
+        compress(&raw, &mut snapshot.payload, Compression::None).unwrap();
         let mut client = streaming_client();
         let mut rx = ReplicationClient::new();
         assert!(rx.apply_snapshot(&mut client, &snapshot));

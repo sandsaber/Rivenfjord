@@ -409,7 +409,14 @@ func _check_ground_segment() -> void:
 
 
 func _run() -> void:
-	create_timer(15.0).timeout.connect(func(): quit(2))
+	# A fixed-FPS headless run can advance hundreds of frames while a
+	# background bake is still running. Bound the wait by real time.
+	var deadline := Time.get_ticks_msec() + 15000
+	process_frame.connect(func():
+		if Time.get_ticks_msec() >= deadline:
+			push_error("Assembly check exceeded 15 seconds")
+			quit(2)
+	)
 	var stave := AABB(Vector3(-0.25, -2, 0.5), Vector3(0.5, 4, 0.5))
 	var corners := PackedVector3Array()
 	for i in 8:

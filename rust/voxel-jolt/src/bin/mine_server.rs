@@ -3,61 +3,12 @@
 mod session;
 use session::{Session, CUTS, END, START};
 use std::fs::{self, File};
-use std::io::{BufWriter, Read, Write};
-use std::net::{TcpListener, TcpStream};
+use std::io::{BufWriter, Write};
+#[path = "shared/rejoin.rs"]
+mod rejoin;
 use std::path::Path;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 use voxel_jolt::Result;
-
-fn read_word(c: &mut TcpStream) -> Result<u32> {
-    let mut value = [0; 4];
-    c.read_exact(&mut value)?;
-    Ok(u32::from_le_bytes(value))
-}
-
-fn peers(port: u16, count: usize, w: &mut Session, epoch: u32) -> Result<Vec<TcpStream>> {
-    let listener = TcpListener::bind(("127.0.0.1", port))?;
-    listener.set_nonblocking(true)?;
-    let mut joined = std::collections::BTreeMap::new();
-    let start = Instant::now();
-    println!("ready {epoch} {}", w.server.tick());
-    while joined.len() < count {
-        if start.elapsed() > Duration::from_secs(90) {
-            return Err("join timeout".into());
-        }
-        let (mut client, _) = match listener.accept() {
-            Ok(c) => c,
-            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                std::thread::sleep(Duration::from_millis(3));
-                continue;
-            }
-            Err(e) => return Err(e.into()),
-        };
-        client.set_nonblocking(false)?;
-        client.set_nodelay(true)?;
-        client.set_read_timeout(Some(Duration::from_secs(15)))?;
-        client.set_write_timeout(Some(Duration::from_secs(15)))?;
-        let role = read_word(&mut client)?;
-        let world = read_word(&mut client)?;
-        let previous = read_word(&mut client)?;
-        let cursor = read_word(&mut client)?;
-        let pending = read_word(&mut client)?;
-        if role == 0
-            || role as usize > count
-            || joined.contains_key(&role)
-            || !valid_hello(w, epoch, world, previous, cursor, pending, role)
-        {
-            continue;
-        }
-        // The controller resends the operation whose durable acknowledgement
-        // was lost. Dispatch it through the same command gate as a new cut.
-        if pending != 0 && w.command(pending)? {
-            return Err("duplicate command applied".into());
-        }
-        joined.insert(role, client);
-    }
-    Ok(joined.into_values().collect())
-}
 
 fn valid_hello(
     w: &Session,
@@ -114,7 +65,21 @@ fn main() -> Result<()> {
     let mut sockets = if count == 0 {
         Vec::new()
     } else {
-        peers(port, count, &mut w, epoch)?
+        rejoin::peers(
+            port,
+            count,
+            epoch,
+            w.server.tick(),
+            |world, previous, cursor, pending, role| {
+                if !valid_hello(&w, epoch, world, previous, cursor, pending, role) {
+                    return Ok(false);
+                }
+                if pending != 0 && w.command(pending)? {
+                    return Err("duplicate command applied".into());
+                }
+                Ok(true)
+            },
+        )?
     };
     let mut log = BufWriter::new(File::create(dir.join(format!("{mode}.jsonl")))?);
     loop {
@@ -134,21 +99,11 @@ fn main() -> Result<()> {
         let bytes = w.frame()?;
         log.write_all(&bytes)?;
         log.write_all(b"\n")?;
-        for c in &mut sockets {
-            c.write_all(&epoch.to_le_bytes())?;
-            c.write_all(&u32::try_from(bytes.len())?.to_le_bytes())?;
-            c.write_all(&bytes)?;
-        }
         let cmd = CUTS
             .iter()
             .position(|&t| t == tick)
             .map_or(0, |i| i as u32 + 1);
-        for (index, c) in sockets.iter_mut().enumerate() {
-            let reply = [read_word(c)?, read_word(c)?, read_word(c)?];
-            if reply != [epoch, tick as u32, if index == 0 { cmd } else { 0 }] {
-                return Err("invalid cursor, epoch or input".into());
-            }
-        }
+        rejoin::exchange(&mut sockets, epoch, tick, &bytes, cmd)?;
         if tick == END {
             break;
         }

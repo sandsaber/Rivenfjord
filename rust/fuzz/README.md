@@ -1,6 +1,6 @@
 # Rivenfjord parser tests
 
-This separate Cargo workspace contains five `voxel-core` test targets.
+This separate Cargo workspace contains ten `voxel-core` test targets.
 Their small starter inputs are in [seed_corpus](seed_corpus/).
 
 | Target | Coverage |
@@ -10,6 +10,13 @@ Their small starter inputs are in [seed_corpus](seed_corpus/).
 | `region_file` | A region file on disk, in versions 3 and 4: a block payload stored and read back, a block saved as a stream saves one, a bit of the file flipped, and the file opened, read and written again |
 | `fastnoise2_tree` | Decoding and sampling encoded FastNoise2 trees |
 | `destruction_archive` | RVT1 template loading, RVD1 source and fragment preflight, restoration and round trips |
+| `replication` | LOD0 snapshot frames, both protocol versions and exact re-encoding |
+| `instance_data` | Transform decoding and round trips |
+| `expression_parser` | Graph expressions and nesting limits |
+| `forest_meta` | Region metadata parsing, validation and round trips |
+| `blocky_id` | Block type names and attributes |
+
+The fuzz workspace enables Zstandard alongside the LZ4 and raw envelopes.
 
 ## Run a local check
 

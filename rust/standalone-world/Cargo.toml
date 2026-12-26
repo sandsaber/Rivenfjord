@@ -1,0 +1,11 @@
+# An independent Cargo root exercises the same dependency setup as another host.
+[workspace]
+
+[package]
+name = "standalone-world"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+voxel-core = { path = "../voxel-core" }

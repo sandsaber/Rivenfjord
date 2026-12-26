@@ -36,10 +36,13 @@ own outside this workspace, where the patch does not apply).
 
 ## Dropping the patch
 
-When a release of the crate computes these sums as the C++ does, delete this
-directory, the `[patch.crates-io]` section of `rust/Cargo.toml` and this file's
-row in `../README.md`, and run `cargo test -p voxel-core --test
-fastnoise_parity`: it says whether the release is the same bits.
+To evaluate a new release, switch the direct dependency in
+`rust/voxel-core/Cargo.toml` to that version. Remove only the
+`fastnoise-lite` override from the workspace manifests. Leave unrelated
+patches in place. Run both `cargo test -p voxel-core --test fastnoise_parity`
+and `cargo test --manifest-path standalone-world/Cargo.toml` from `rust/`.
+Retire this directory and its entry in `../README.md` only after both
+checks pass.
 
 ## Checksums of the published package
 

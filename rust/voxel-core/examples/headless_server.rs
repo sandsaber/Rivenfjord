@@ -251,14 +251,11 @@ fn dig(core: &mut VoxelTerrainCore) -> Result<()> {
         let solid = VoxelToolOps::new(&brush, &mut access).get_voxel_f(cell) < 0.0;
         brush.set_mode(if solid { Remove } else { Add });
         let center = Vector3f::new(cell.x as f32, cell.y as f32, cell.z as f32);
-        VoxelToolOps::new(&brush, &mut access)
-            .do_sphere(center, RADIUS)
-            .map_err(|error| format!("stroke {index}: {error:?}"))?;
+        access
+            .apply(&brush, |tool| tool.do_sphere(center, RADIUS))
+            .map_err(|error| format!("stroke {index}: {error}"))?;
     }
-    match access.take_edit_error() {
-        Some(error) => Err(format!("the strokes could not be published: {error:?}").into()),
-        None => Ok(()),
-    }
+    Ok(())
 }
 
 fn serve(world: &Path, options: &Options) -> Result<()> {
