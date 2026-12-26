@@ -153,6 +153,21 @@ impl SourceMesh {
         })
     }
 
+    /// Cubic metres the faces enclose. Shells that overlap count twice where
+    /// they do, so a mesh with covered faces can answer more than it holds.
+    pub fn enclosed_volume(&self) -> f64 {
+        let origin = wide(self.triangles[0].vertices[0]);
+        let six = self
+            .triangles
+            .iter()
+            .map(|t| {
+                let [a, b, c] = t.vertices.map(|p| wide(p) - origin);
+                dot(a, cross(c, b))
+            })
+            .sum::<f64>();
+        six * self.orientation / 6.0
+    }
+
     /// Part of the mesh is an open sheet. Its queries answer unsigned
     /// distances: it has no material until `solid_for` gives it a thickness.
     pub fn is_sheet(&self) -> bool {

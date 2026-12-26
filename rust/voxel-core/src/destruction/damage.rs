@@ -136,12 +136,13 @@ impl Volume {
                 .material_mass_properties(substrate, 1.0)
                 .map(|p| p.mass_kg);
         }
-        Some(self.solid_count() as f32 * self.base.pitch.powi(3) * scale)
+        Some(self.solid_count() as f32 * self.base.pitch.powi(3) * scale * self.base.mass_scale)
     }
 
     /// Mass properties over all occupied cells, using the actor's substrate
     /// for unpainted samples and the construction material for painted ones.
-    /// `base_density` is the stone-equivalent density in kg/m³.
+    /// `base_density` is the stone-equivalent density in kg/m³. The samples of
+    /// the untouched piece weigh what its original solid does.
     pub fn material_mass_properties(
         &self,
         substrate: i32,
@@ -179,7 +180,10 @@ impl Volume {
         }
 
         let pitch = self.base.pitch;
-        let mass_kg = (weight as f64 * f64::from(pitch).powi(3) * f64::from(base_density)
+        let mass_kg = (weight as f64
+            * f64::from(pitch).powi(3)
+            * f64::from(self.base.mass_scale)
+            * f64::from(base_density)
             / f64::from(REFERENCE_DENSITY)) as f32;
         let mean = sums.map(|v| v as f64 / weight as f64);
         let center =
@@ -308,6 +312,44 @@ mod tests {
             assert_eq!(weighted.mass_kg, expected);
             assert_eq!(weighted.center, props.center);
             assert_eq!(weighted.inertia, props.inertia * weighted.mass_kg);
+        }
+    }
+
+    /// Boxes a cell wide or less, whose samples say more than they hold.
+    #[test]
+    fn a_thin_piece_weighs_its_solid_and_not_its_samples() {
+        for half in [
+            V::new(2.0, 0.45, 0.17),
+            V::new(0.12, 0.4, 0.12),
+            V::new(1.1, 0.9, 1.3),
+        ] {
+            let source = Arc::new(SourceMesh::new(fixture::cube(half)).unwrap());
+            let base = Arc::new(Blueprint::prepare(source, 0.25, 2, false, 1).unwrap());
+            let mut volume = base.instance(Mode::Smooth);
+            let expected = 8.0 * half.x * half.y * half.z * 1600.0;
+            let close = |a: f32, b: f32| assert!((a - b).abs() < b * 1e-4, "{a} is not {b}");
+            let whole = volume.material_mass_properties(1, 1600.0).unwrap();
+            close(whole.mass_kg, expected);
+            close(volume.relative_mass(1).unwrap() * 1600.0, expected);
+            let boxes = volume.mass_boxes(32);
+            close(
+                volume.body_mass(&boxes, 1, 1600.0).unwrap().mass_kg,
+                expected,
+            );
+            close(
+                volume.mass_frame(1, 1600.0, false).unwrap().mass_kg,
+                expected,
+            );
+            // What a cut releases and what it leaves still weigh the whole.
+            let parts = volume
+                .impact(V::zero(), V::new(0.0, 0.1, 0.0), 0.3, 1, 1)
+                .unwrap();
+            let left = volume.relative_mass(1).unwrap()
+                + parts
+                    .iter()
+                    .map(|p| p.relative_mass(1).unwrap())
+                    .sum::<f32>();
+            close(left * 1600.0, expected);
         }
     }
 

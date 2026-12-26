@@ -490,7 +490,16 @@ fn intact_convex_prism_uses_authored_hull_at_every_box_budget() {
     assert_eq!(hull.len(), 6);
     let restored = prism.fork_delta(&prism.delta()).unwrap();
     assert_eq!(restored.intact_convex_hull().unwrap(), hull);
-    let expected = reference_mass(&prism, None);
+    // The slope cuts through cells, so the samples hold more than the wedge
+    // does. The body weighs what the wedge does.
+    let mut expected = reference_mass(&prism, None);
+    let extent =
+        hull.iter().copied().reduce(v::max).unwrap() - hull.iter().copied().reduce(v::min).unwrap();
+    let wedge = extent.x * extent.y * extent.z * 0.5;
+    let sampled = prism.solid_count() as f32 * PITCH.powi(3);
+    assert!(wedge < sampled, "wedge {wedge}, samples {sampled}");
+    expected.mass_kg *= wedge / sampled;
+    expected.inertia = expected.inertia * (wedge / sampled);
     measure_compound("prism boxes", &prism, &expected, |_, _, _| {});
     let mut coarse = prism.mass_boxes(1);
     let coarse_excess = box_volume_error(&prism, &coarse.boxes).0;

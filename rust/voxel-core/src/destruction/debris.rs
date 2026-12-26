@@ -332,6 +332,7 @@ impl Volume {
         let mass_kg = self.solid_count() as f32
             * self.base.pitch.powi(3)
             * density
+            * self.base.mass_scale
             * self.catalogue.density_scale(substrate)?;
         let inertia = props.inertia * mass_kg;
         if !mass_kg.is_finite()

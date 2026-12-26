@@ -171,6 +171,7 @@ impl Blueprint {
         if solids == 0 {
             return Err(INVALID);
         }
+        let mass_scale = super::volume::mass_scale(&source, solids, pitch);
         Ok(Self {
             source,
             origin,
@@ -180,6 +181,7 @@ impl Blueprint {
             identity,
             samples: Arc::new(samples.into()),
             solids,
+            mass_scale,
             sections: Default::default(),
         })
     }

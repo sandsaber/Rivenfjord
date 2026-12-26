@@ -151,6 +151,10 @@ pub struct Blueprint {
     pub(super) padding: i32,
     pub(super) samples: Arc<Samples>,
     pub(super) solids: usize,
+    /// What the original solid holds over what its samples do. A piece as
+    /// thin as a cell can fill three times its volume in samples, and would
+    /// weigh three times as much from the first cut on.
+    pub(super) mass_scale: f32,
     pub(super) sections: std::sync::OnceLock<Vec<super::load::Moments>>,
     pub(super) identity: u64,
 }
@@ -285,6 +289,7 @@ impl BakePlan {
         if solids == 0 {
             return Err("mesh contains no solid samples at this pitch");
         }
+        let mass_scale = mass_scale(&source, solids, pitch);
         Ok(Blueprint {
             source,
             origin,
@@ -293,9 +298,26 @@ impl BakePlan {
             padding,
             samples: Arc::new(Samples::new(samples, compact)),
             solids,
+            mass_scale,
             sections: Default::default(),
             identity,
         })
+    }
+}
+
+pub(super) fn mass_scale(source: &SourceMesh, solids: usize, pitch: f32) -> f32 {
+    let scale = source.enclosed_volume() / (solids as f64 * f64::from(pitch).powi(3));
+    // Shells that overlap enclose more than the solid. Trust them only where
+    // they enclose less than the samples.
+    let scale = if source.has_covered_faces() {
+        scale.min(1.0)
+    } else {
+        scale
+    };
+    if scale.is_finite() && scale > 0.0 {
+        scale as f32
+    } else {
+        1.0
     }
 }
 

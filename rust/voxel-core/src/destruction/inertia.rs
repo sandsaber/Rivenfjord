@@ -191,7 +191,11 @@ impl Volume {
             }
             sum.add(part);
         }
-        let mut frame = sum.frame(self.base.pitch, self.origin(), density)?;
+        let mut frame = sum.frame(
+            self.base.pitch,
+            self.origin(),
+            density * self.base.mass_scale,
+        )?;
         frame.scanned_samples = scanned;
         frame.cached_bytes = self
             .field
