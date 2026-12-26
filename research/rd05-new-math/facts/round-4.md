@@ -1750,3 +1750,190 @@ Files changed under rust/, doc/ and scripts/ between the two:
 _Recorded 2026-12-26 14:17:33 from the output of the commands._
 
 The scenario's fast gate checked formatting with `cargo fmt --all -- --check`. On the merged tree that fails on its own: master 4fd8388 made the vendored noise a path dependency of the core, so that the independent workspaces take the same core, and `--all` follows path dependencies into `rust/vendor/fastnoise-lite`, which stays as published and is not formatted with the workspace. The merger reproduced it on master's own tree (the same exit code, the same five diffs), and master removed `--all` from its gate for that reason. From this merge on the scenario's gate formats as master's gate does: `cargo fmt -p voxel-core -p voxel-gdext -p voxel-rapier -p riven-crowd -p tsan --check`, then the three independent workspaces by their manifests. Nothing in the tree was changed for it — no attribute in the vendor, no entry in its PATCH.md. The merger's count: `--all` takes 96 files, the member list 95; the one left out is the vendor's.
+
+## Master merged at the owner's request, the second time — before the physics baseline
+
+_Recorded 2026-12-26 14:36:49 from the output of the commands._
+
+Commits of master that were waiting:
+328a4ed7 12-26 13:53 Address review 02 across terrain persistence, paging and Godot demos
+
+Outcome: влито 1 коммитов master. HEAD before: 1644adb3; after: 1c926044.
+
+## The library after the merges, and what they changed
+
+_Recorded 2026-12-26 14:39:04 from the output of the commands._
+
+The demo library was built again from the tree after both merges: yes. Files changed under rust/, doc/ and scripts/ between 5ca02fa1 and 1c926044:
+- doc/source/api/class_reference.md
+- doc/source/contributing.md
+- doc/source/fracture.md
+- doc/source/multiplayer.md
+- doc/source/setup/standalone.md
+- doc/source/streams.md
+- doc/source/terrain_setup.md
+- rust/Cargo.toml
+- rust/demo/README.md
+- rust/demo/fortress/district.gd
+- rust/demo/hud.gd
+- rust/demo/mine/shift.gd
+- rust/demo/quality.gd
+- rust/demo/tools/assembly_check.gd
+- rust/demo/tools/bridge_client.gd
+- rust/demo/tools/bridge_fixture.gd
+- rust/demo/tools/bridge_load.gd
+- rust/demo/tools/district_check.gd
+- rust/demo/tools/quality_check.gd
+- rust/demo/tools/rejoin_lab.gd
+- rust/demo/tools/rejoin_link.gd
+- rust/demo/world.gd
+- rust/docs/CASTLE_RECOVERY.md
+- rust/docs/DESTRUCTION_PLAN.md
+- rust/docs/FRAMES_AND_SAVES.md
+- rust/docs/HEADLESS.md
+- rust/docs/LIVE_CASTLE.md
+- rust/docs/MATERIALS.md
+- rust/docs/README.md
+- rust/docs/RELEASE_GATE.md
+- rust/docs/REVIEW_01.md
+- rust/docs/REVIEW_02.md
+- rust/fuzz/Cargo.lock
+- rust/fuzz/Cargo.toml
+- rust/fuzz/README.md
+- rust/fuzz/fuzz_targets/blocky_id.rs
+- rust/fuzz/fuzz_targets/expression_parser.rs
+- rust/fuzz/fuzz_targets/forest_meta.rs
+- rust/fuzz/fuzz_targets/instance_data.rs
+- rust/fuzz/fuzz_targets/replication.rs
+- rust/fuzz/seed_corpus/blocky_id/sample
+- rust/fuzz/seed_corpus/expression_parser/sample
+- rust/fuzz/seed_corpus/forest_meta/sample
+- rust/fuzz/seed_corpus/instance_data/sample
+- rust/fuzz/seed_corpus/replication/sample
+- rust/fuzz/src/structured.rs
+- rust/riven-host/src/checkpoint.rs
+- rust/riven-host/src/gpu.rs
+- rust/riven-host/src/wall.rs
+- rust/scripts/android-build.sh
+- rust/scripts/package-desktop.py
+- rust/scripts/physics/bridge_rejoin.py
+- rust/scripts/physics/bridge_rejoin_report.py
+- rust/scripts/physics/check_castle_rejoin.py
+- rust/scripts/physics/check_rooms.py
+- rust/scripts/physics/check_world.py
+- rust/scripts/physics/measure_castle_recovery.py
+- rust/scripts/physics/rejoin_lab.py
+- rust/scripts/tests/test_bridge_rejoin.py
+- rust/scripts/tests/test_package_desktop.py
+- rust/scripts/tests/test_unwrap_ratchet.py
+- rust/scripts/tests/test_verify.py
+- rust/scripts/unwrap_baseline.json
+- rust/scripts/unwrap_gdext_baseline.json
+- rust/scripts/unwrap_ratchet.py
+- rust/scripts/verify.sh
+- rust/standalone-world/.gitignore
+- rust/standalone-world/Cargo.lock
+- rust/standalone-world/Cargo.toml
+- rust/standalone-world/src/main.rs
+- rust/standalone-world/src/view.rs
+- rust/standalone-world/tests/consumer.rs
+- rust/tsan/tests/concurrent_edit_load_mesh.rs
+- rust/tsan/tests/task_runner_concurrency.rs
+- rust/tsan/tests/variable_lod_try_process_and_persist.rs
+- rust/vendor/README.md
+- rust/vendor/fastnoise-lite/PATCH.md
+- rust/voxel-core/Cargo.toml
+- rust/voxel-core/examples/headless_server.rs
+- rust/voxel-core/src/destruction/service/workers.rs
+- rust/voxel-core/src/edition/raycast.rs
+- rust/voxel-core/src/edition/voxel_tool.rs
+- rust/voxel-core/src/edition/voxel_tool_terrain.rs
+- rust/voxel-core/src/engine/priority_dependency.rs
+- rust/voxel-core/src/generators/fast_noise2/tree.rs
+- rust/voxel-core/src/generators/fast_noise2/tree/tests.rs
+- rust/voxel-core/src/generators/graph/generator_graph.rs
+- rust/voxel-core/src/generators/graph/json.rs
+- rust/voxel-core/src/generators/graph/mod.rs
+- rust/voxel-core/src/generators/graph/runtime.rs
+- rust/voxel-core/src/generators/noise.rs
+- rust/voxel-core/src/instancing/persistence.rs
+- rust/voxel-core/src/instancing/scatter.rs
+- rust/voxel-core/src/io/voxel_file.rs
+- rust/voxel-core/src/lib.rs
+- rust/voxel-core/src/meshers/builtin.rs
+- rust/voxel-core/src/meshers/mesh_block_task.rs
+- rust/voxel-core/src/meshers/transvoxel/regular.rs
+- rust/voxel-core/src/meshers/transvoxel/transition.rs
+- rust/voxel-core/src/modifiers/stack.rs
+- rust/voxel-core/src/storage/buffer.rs
+- rust/voxel-core/src/storage/funcs.rs
+- rust/voxel-core/src/storage/voxel_data.rs
+- rust/voxel-core/src/storage/voxel_data_map.rs
+- rust/voxel-core/src/streams/block_serializer.rs
+- rust/voxel-core/src/streams/compressed_data.rs
+- rust/voxel-core/src/streams/instance_data.rs
+- rust/voxel-core/src/streams/region/forest_meta.rs
+- rust/voxel-core/src/streams/region/region_file.rs
+- rust/voxel-core/src/streams/region/region_files_stream.rs
+- rust/voxel-core/src/streams/variant_wire.rs
+- rust/voxel-core/src/tasks/threaded_task_runner.rs
+- rust/voxel-core/src/terrain/collision_sync.rs
+- rust/voxel-core/src/terrain/publication_gate.rs
+- rust/voxel-core/src/terrain/replication.rs
+- rust/voxel-core/src/terrain/voxel_terrain_core.rs
+- rust/voxel-core/src/terrain/voxel_terrain_core/tests.rs
+- rust/voxel-core/src/terrain/voxel_terrain_core/tracked_save.rs
+- rust/voxel-core/src/testing.rs
+- rust/voxel-core/src/thread/mod.rs
+- rust/voxel-core/tests/fastnoise_parity.rs
+- rust/voxel-core/tests/parity_suite.rs
+- rust/voxel-gdext/api/port_status.json
+- rust/voxel-gdext/smoke_test/api_test.gd
+- rust/voxel-gdext/smoke_test/blocky_parity.gd
+- rust/voxel-gdext/smoke_test/graph_function.gd
+- rust/voxel-gdext/smoke_test/lod_terrain_api.gd
+- rust/voxel-gdext/smoke_test/run_smoke_test.sh
+- rust/voxel-gdext/smoke_test/runtime_correctness.gd
+- rust/voxel-gdext/smoke_test/script_classes.gd
+- rust/voxel-gdext/smoke_test/script_stream_fixture.gd
+- rust/voxel-gdext/smoke_test/shutdown_failure.gd
+- rust/voxel-gdext/smoke_test/voxel_tool.gd
+- rust/voxel-gdext/src/blocky_model.rs
+- rust/voxel-gdext/src/debris_budget.rs
+- rust/voxel-gdext/src/destruction.rs
+- rust/voxel-gdext/src/graph_function.rs
+- rust/voxel-gdext/src/graph_generator.rs
+- rust/voxel-gdext/src/instancer.rs
+- rust/voxel-gdext/src/lod_terrain.rs
+- rust/voxel-gdext/src/mesh_sdf.rs
+- rust/voxel-gdext/src/noise.rs
+- rust/voxel-gdext/src/script_callbacks.rs
+- rust/voxel-gdext/src/terrain.rs
+- rust/voxel-gdext/src/voxel_buffer.rs
+- rust/voxel-gdext/src/voxel_tool.rs
+- rust/voxel-jolt/src/bin/bridge_server.rs
+- rust/voxel-jolt/src/bin/bridge_server/geometry.json
+- rust/voxel-jolt/src/bin/bridge_server/session.rs
+- rust/voxel-jolt/src/bin/castle_server.rs
+- rust/voxel-jolt/src/bin/castle_server/live.rs
+- rust/voxel-jolt/src/bin/castle_server/world.rs
+- rust/voxel-jolt/src/bin/mine_server.rs
+- rust/voxel-jolt/src/bin/mine_server/session.rs
+- rust/voxel-jolt/src/bin/rift_server/main.rs
+- rust/voxel-jolt/src/bin/rift_server/region.rs
+- rust/voxel-jolt/src/bin/shared/hello.rs
+- rust/voxel-jolt/src/bin/shared/rejoin.rs
+- rust/voxel-jolt/src/checkpoint.rs
+- rust/voxel-jolt/src/lib.rs
+- rust/voxel-jolt/src/terrain.rs
+- rust/voxel-jolt/src/town.rs
+- rust/voxel-jolt/src/town/rooms.rs
+- rust/voxel-jolt/src/town/support.rs
+- rust/voxel-jolt/tests/server.rs
+- rust/voxel-jolt/tests/terrain.rs
+
+## What the scout says of the files master changed under rust/, doc/ and scripts/ — its words, not a measurement
+
+_Recorded 2026-12-26 15:23:01 from the output of the commands._
+
+Диапазон 5ca02fa1..1c926044 — это восемь коммитов master (957cd3ca…4fd8388f и 328a4ed7, 166 файлов списка; в двух слияниях вручную разрешены 12 конфликтных кусков в threaded_task_runner.rs и voxel_terrain_core.rs, все «оставить оба»), и принёс он в пейджинг шаг зрителя по двум плитам вместо двух коробок (6 156 → 648 и 40 460 → 2 312 чтений снимка на шаг — по REVIEW_02.md:36-46 это обращения к карте, а не время кадра), порядок очереди load/mesh по позиции зрителя (band0 — дальность, band1 — уровень LOD; у сохранений band 3 = 10, у пейджинга 0), одно оповещение пула вместо по одному на задачу и refresh-пробу на worker'е; в публикацию — удержание правки только за той топологией, чей payload убирает её меш (сплошной барьер отклонён: 1 → 110 обновлений fixture'а), общие вершины шва (120 → 84 вершин, меш 796 → 760) и sync_data на каждой журнальной фазе; в физику разрушения — восстановление замка подтверждённым replay от контрольной точки вместо холодной загрузки, порядок тел Jolt «отсоединить → вывести старые → добавить» и возврат отклонённого batch разреза. Для цены кадра по чтению кода (ничего не собиралось и не мерялось): шаг зрителя на главном потоке стал дешевле тем, что перестал обходить куб вокруг плит; каждое сохранение блока в region-файле теперь стоит два device sync на serial-полосе — впереди всех загрузок и мешей, на той же полосе, где checkpoint и refresh-проба (до 8 загрузок блока за пробу с TaskPriority::max()), так что мазок из N блоков — это 2N sync, которых ни один меш не ждёт, а следующий checkpoint ждёт; меш блока с резидентным halo по bench master на 25,4 % дешевле (24,411 против 32,724 мкс на macOS arm64; на этой машине 31,5 % — 29,109 против 42,509 мкс), но это два входа одного мешера, а не ускорение кода; цена восстановления — это расстояние от базы до цели в тиках (длинная сессия замка — 23 250 тиков ≈ 387 с моделирования), а обрушение в демо не повторяется от запуска к запуску (0,184–2,797 м в одной сборке), поэтому изменение физики патчу не приписать. Проверено в этой сессии только чтением: git diff по всем 166 файлам списка (тела двух lockfile — лишь по именам пакетов), 241 цитата path:line сверена скриптом с HEAD 1c926044 (файлы существуют, диапазоны внутри файлов, 0 проблем); не прочитаны research/f3-recovery/measurements.csv и README E5/F1–F4 (вне списка), так что времени восстановления замка нет; ни один тест, smoke, замер кадра, sync или replay не запускались; заметка (688 строк, What came / What it costs / Ideas) записана в research/rd05-new-math/survey/master-changes-round-4b.md, без коммитов, push, переключения веток и stash — дерево под rust/, doc/, scripts/ равно HEAD.
