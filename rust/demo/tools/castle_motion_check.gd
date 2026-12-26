@@ -53,6 +53,13 @@ func _initialize() -> void:
 	_run.call_deferred()
 
 
+# A line of this scene's report. The probe of the physics, physics_probe.gd,
+# extends this script to measure the same fixture and checks, and overrides
+# this to keep the stdout its own.
+func _line(text: String) -> void:
+	print(text)
+
+
 func _check(ok: bool, label: String) -> void:
 	if not ok:
 		_errors.append(label)
@@ -202,7 +209,7 @@ func _run_controls() -> void:
 	_check(first >= 0.002 and first <= 0.0035, "free drop first step was not approximately 2.7 mm")
 	_check(_controls.free_fall > 0.5 and _controls.free_contacts == 0, "free fall did not progress without contact")
 	_check(maximum_resting_step <= 0.025 and supported_contact, "supported control failed to remain on its platform")
-	print("MOTION controls ", _controls)
+	_line("MOTION controls " + str(_controls))
 	_emit_trace("controls", _controls)
 	platform.queue_free()
 	resting.queue_free()
@@ -298,7 +305,7 @@ func _note_releases(_source: String = "") -> void:
 
 func _retirement(source: String, reason: String) -> void:
 	_retired[reason] = int(_retired.get(reason, 0)) + 1
-	print("MOTION retired tick=%d source=%s reason=%s" % [_tick, source, reason])
+	_line("MOTION retired tick=%d source=%s reason=%s" % [_tick, source, reason])
 	_emit_trace("retired", {"tick": _tick, "source": source, "reason": reason})
 	_note_releases()
 
@@ -513,11 +520,7 @@ func _run() -> void:
 	physics_frame.connect(_sample)
 	for i in 30:
 		await physics_frame
-	# The public fixture method cuts the lower 23% band in every configuration.
-	for id in supports:
-		district.actor(id).prepared.connect(_cut_input.bind(id), CONNECT_ONE_SHOT)
-		district.actor(id).changed.connect(_cut_output.bind(id), CONNECT_ONE_SHOT)
-		_check(district.break_support(id), "support cut rejected: " + id)
+	_cut_supports(supports)
 	var end := Time.get_ticks_msec() + TIMEOUT_MSEC
 	var move_viewer := args.has("--move-viewer")
 	while Time.get_ticks_msec() < end:
@@ -540,6 +543,16 @@ func _run() -> void:
 	_finish()
 
 
+# The stroke of the fixture: the public fixture method cuts the lower 23% band
+# of every support, with the balance of each cut checked on either side of its
+# publication. The probe of the physics cuts with this method too.
+func _cut_supports(supports: Array) -> void:
+	for id in supports:
+		district.actor(id).prepared.connect(_cut_input.bind(id), CONNECT_ONE_SHOT)
+		district.actor(id).changed.connect(_cut_output.bind(id), CONNECT_ONE_SHOT)
+		_check(district.break_support(id), "support cut rejected: " + id)
+
+
 func _report(supports: Array, mode: String, cascade: bool) -> void:
 	var seen := {}
 	var falling := 0
@@ -558,7 +571,7 @@ func _report(supports: Array, mode: String, cascade: bool) -> void:
 		var source: String = record.source
 		seen[source] = true
 		var first := maxf(record.first, record.initial_gap)
-		print("MOTION body=%s tick=%d samples=%d gravity=%s first=%.4f initial_gap=%.4f " % [
+		_line("MOTION body=%s tick=%d samples=%d gravity=%s first=%.4f initial_gap=%.4f " % [
 			source, record.release_tick, record.samples, record.gravity_only, first, record.initial_gap] +
 			"up=%.4f early_up=%.4f unexplained_up=%.4f rise=%.4f fall=%.4f step_error=%.4f " % [
 			record.up, record.up_early, record.unexplained_up, record.rise, record.fall, record.step_error] +
@@ -574,7 +587,7 @@ func _report(supports: Array, mode: String, cascade: bool) -> void:
 			escapes_uncovered += int(not record.escape.ground.coverage)
 			_check(false, "%s escaped deep inside terrain at %s (coverage=%s, SDF=%.3f)" % [source,
 				record.escape.position, record.escape.ground.coverage, record.escape.ground.generator_sdf])
-		print("MOTION position body=%s final=%s lowest=%s deep=%.3f missing_coverage_ticks=%d partners=%s" % [
+		_line("MOTION position body=%s final=%s lowest=%s deep=%.3f missing_coverage_ticks=%d partners=%s" % [
 			source, record.previous, record.lowest, record.deepest_metres, record.missing_coverage_ticks, record.partners])
 		if not record.gravity_only:
 			continue
@@ -597,7 +610,7 @@ func _report(supports: Array, mode: String, cascade: bool) -> void:
 		"max_up": most_up, "max_unexplained_up": most_unexplained, "max_rise": most_rise,
 		"max_fall": most_fall, "retired": _retired, "district": stats, "contacted_bodies": contacted,
 		"escapes_with_coverage": escapes_covered, "escapes_without_coverage": escapes_uncovered}
-	print("MOTION summary mode=%s cascade=%s tick=%d bodies=%d gravity=%d falling=%d early_falling=%d first_over_limit=%d " % [
+	_line("MOTION summary mode=%s cascade=%s tick=%d bodies=%d gravity=%d falling=%d early_falling=%d first_over_limit=%d " % [
 		mode, cascade, _tick, _tracks.size(), gravity, falling, falling_early, jumped] +
 		"max_first=%.4f max_up=%.4f max_unexplained_up=%.4f max_rise=%.4f max_fall=%.4f " % [
 			most_first, most_up, most_unexplained, most_rise, most_fall] +
@@ -619,7 +632,7 @@ func _report(supports: Array, mode: String, cascade: bool) -> void:
 		var missing: int = actor.initial_solid_count - parent_samples - debris_samples
 		_support_ledger[id] = {"cut": initial, "initial_samples": actor.initial_solid_count,
 			"parent_samples": parent_samples, "active_debris_samples": debris_samples, "removed_or_missing": missing}
-		print("MOTION support=%s embedded=%d lod=%d initial=%d parent=%d debris=%d removed_or_missing=%d" % [
+		_line("MOTION support=%s embedded=%d lod=%d initial=%d parent=%d debris=%d removed_or_missing=%d" % [
 			id, retained, level, actor.initial_solid_count, parent_samples, debris_samples, missing])
 		_check(initial.get("parent", -1) >= retained and parent_samples >= 0 and missing == initial.get("removed", -1),
 			"inconsistent retained/static/active sample counts for " + id)
