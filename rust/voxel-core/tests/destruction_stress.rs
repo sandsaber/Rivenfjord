@@ -64,6 +64,91 @@ fn coincident_bearings_use_area_and_many_feet_conserve_mass() {
     assert_eq!(result[0].kg, 200.);
 }
 
+/// How far the reactions of a floor act from its load, in metres.
+fn imbalance(seats: &[(f32, f32, f32)], at: (f32, f32)) -> (f64, Vec<f32>) {
+    let mut bodies = vec![Load {
+        kg: 10_000.,
+        point: V::new(at.0, 0., at.1),
+    }];
+    let mut contacts = Vec::new();
+    for (i, &(x, z, area)) in seats.iter().enumerate() {
+        let point = V::new(x, 0., z);
+        bodies.push(Load { kg: 1., point });
+        contacts.push(Bearing {
+            support: i + 1,
+            member: 0,
+            point,
+            area,
+        });
+    }
+    let result = bearing_loads(&bodies, &contacts).unwrap();
+    let kg: Vec<f32> = result[1..].iter().map(|l| l.kg).collect();
+    let moment = |f: &dyn Fn(&(f32, f32, f32)) -> f32| -> f64 {
+        kg.iter()
+            .zip(seats)
+            .map(|(&kg, seat)| f64::from(kg) * f64::from(f(seat)))
+            .sum::<f64>()
+            / 10_000.
+    };
+    let x = moment(&|s| s.0) - f64::from(at.0);
+    let z = moment(&|s| s.1) - f64::from(at.1);
+    (x.hypot(z), kg)
+}
+
+#[test]
+fn three_and_four_seats_carry_the_load_where_it_stands() {
+    let tripod = [(-3., -3., 0.5), (3., -3., 0.5), (0., 3., 0.5)];
+    let table = [
+        (-3., -3., 0.5),
+        (3., -3., 0.5),
+        (-3., 3., 0.5),
+        (3., 3., 0.05),
+    ];
+    let row = [(-3., 0., 0.5), (-1., 0., 0.2), (2., 0., 0.5), (3., 0., 0.1)];
+    for i in -28..=28 {
+        for j in -28..=28 {
+            let at = (i as f32 * 0.1, j as f32 * 0.1);
+            if at.1 < 2.8 - at.0.abs() * 2. {
+                let (off, kg) = imbalance(&tripod, at);
+                assert!(off < 1e-3, "three seats at {at:?}: {off} m, {kg:?}");
+            }
+            let (off, kg) = imbalance(&table, at);
+            assert!(off < 1e-3, "four seats at {at:?}: {off} m, {kg:?}");
+        }
+        let at = (i as f32 * 0.1, 0.);
+        let (off, kg) = imbalance(&row, at);
+        assert!(off < 1e-3, "seats in a row at {at:?}: {off} m, {kg:?}");
+    }
+    // Outside the footprint nothing balances: the nearest edge takes all.
+    let (_, kg) = imbalance(&table, (-5., -3.));
+    assert!((kg[0] - 10_000.).abs() < 1., "{kg:?}");
+}
+
+#[test]
+fn a_nearly_destroyed_seat_gives_its_load_to_the_others() {
+    let seat = |area| {
+        [
+            (-3., -3., 0.5),
+            (3., -3., 0.5),
+            (-3., 3., 0.5),
+            (3., 3., area),
+        ]
+    };
+    let share = |area| imbalance(&seat(area), (0., 0.)).1[3];
+    assert!((share(0.5) - 2500.).abs() < 1.);
+    assert!((share(0.05) - 769.2).abs() < 1., "{}", share(0.05));
+    // Both reactions of a diagonal fall together, and never jump.
+    let mut before = share(0.5);
+    for step in 1..200 {
+        let now = share(0.5 * (1. - step as f32 / 200.));
+        assert!(
+            now <= before + 0.5 && before - now < 200.,
+            "{before} to {now}"
+        );
+        before = now;
+    }
+}
+
 use std::sync::Arc;
 use voxel_core::destruction::{
     source::SourceMesh,
@@ -109,6 +194,31 @@ fn same_area_edge_notch_fails_while_the_central_opening_holds() {
     assert_eq!(b.ratio, mirrored.ratio);
     assert!(mirrored.direction.x < -0.99);
     assert_eq!(report(&pier()).ratio, 0.);
+}
+
+#[test]
+fn matter_built_beside_a_notch_does_not_hide_it() {
+    let weight = load(620_000., 0.);
+    let mut v = notch(1.5);
+    let cut = v.section_stress(1, 1600., weight).unwrap();
+    // A buttress in front brings back as many cells as the notch took.
+    v.edit(
+        V::new(0., 0., 1.25),
+        Brush::Box(V::new(2., 1.5, 0.25)),
+        Operation::Build(1),
+    )
+    .unwrap();
+    assert!(v.solid_count() >= pier().solid_count());
+    let built = v.section_stress(1, 1600., weight).unwrap();
+    assert!(
+        built.ratio > 0. && built.ratio < cut.ratio,
+        "{built:?} against {cut:?}"
+    );
+    assert!(v.load_ratio(1600., 200_000., 620_000.).unwrap() > 0.);
+    // The same cells put back do repair it.
+    v.edit(V::zero(), Brush::Sphere(5.), Operation::Restore)
+        .unwrap();
+    assert_eq!(v.section_stress(1, 1600., weight).unwrap().ratio, 0.);
 }
 
 #[test]

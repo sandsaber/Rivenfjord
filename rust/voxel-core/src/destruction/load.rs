@@ -60,6 +60,9 @@ struct Row {
     mx: f64,
     mz: f64,
     weakened: bool,
+    /// A cell the original filled is empty. Matter built elsewhere in the
+    /// row does not put it back, so counting the cells would hide the cut.
+    cut: bool,
 }
 
 impl Row {
@@ -240,6 +243,7 @@ impl Volume {
                 mx: m.x * rho,
                 mz: m.z * rho,
                 weakened: false,
+                cut: false,
             })
             .collect();
         self.field.visit_changes(|i, value, ink| {
@@ -247,6 +251,7 @@ impl Volume {
             let section = &mut sections[p.y as usize];
             if self.base.samples[i] < 0 {
                 section.change(p, original, -1.);
+                section.cut |= value >= 0;
             }
             if value < 0 {
                 let profile = self.catalogue.material(i32::from(ink)).unwrap_or(original);
@@ -284,7 +289,7 @@ impl Volume {
         let mut peak = Stress::default();
         for (y, r) in sections.iter().enumerate().rev() {
             let m = r.area;
-            let cut = m.n < base[y].n;
+            let cut = r.cut;
             if above > 0. && m.n > 0. && (cut || r.weakened) {
                 let x = m.x / m.n;
                 let z = m.z / m.n;
@@ -397,12 +402,12 @@ impl Volume {
 
         // Y runs fastest, including across page boundaries. Count both
         // fields in one pass without allocating an occupancy grid.
-        let mut sections = [(0u32, 0u32); MAX_AXIS as usize];
+        let mut sections = [(0u32, false); MAX_AXIS as usize];
         let sections = &mut sections[..self.size.y as usize];
         let samples = self.field.iter().zip(self.base.samples.iter());
         for ((&now, &source), y) in samples.zip((0..sections.len()).cycle()) {
             sections[y].0 += u32::from(now < 0);
-            sections[y].1 += u32::from(source < 0);
+            sections[y].1 |= source < 0 && now >= 0;
         }
 
         let pitch = f64::from(self.base.pitch);
@@ -411,8 +416,8 @@ impl Volume {
         let sample_capacity = area * f64::from(capacity_pa);
         let mut above = 0u32;
         let mut peak = (0.0_f64, 0);
-        for (y, &(remaining, original)) in sections.iter().enumerate().rev() {
-            if remaining > 0 && remaining < original {
+        for (y, &(remaining, cut)) in sections.iter().enumerate().rev() {
+            if remaining > 0 && cut {
                 let weight = 9.81 * (f64::from(above) * sample_kg + f64::from(carried_kg));
                 let ratio = weight / (f64::from(remaining) * sample_capacity);
                 if ratio > peak.0 {

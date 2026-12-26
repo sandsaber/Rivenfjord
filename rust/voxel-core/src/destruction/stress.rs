@@ -49,17 +49,87 @@ impl Resultant {
     }
 }
 
-/// Start with uniform pressure. Move weight towards the contact that
-/// most reduces the remaining horizontal moment. Each update is a convex
+/// Shares of a rigid plate on springs as stiff as each contact is wide. A
+/// contact that would have to pull lets go, the one pulling most first. Seats
+/// in one line, or on one point, have no plane: they answer along that line,
+/// or by their area alone. The last contact is never let go.
+fn plate(bed: &[Bearing], at: [f64; 2], fractions: &mut [f64]) {
+    // A negative fraction marks a contact that let go.
+    fractions.fill(0.);
+    for _ in 0..bed.len() {
+        let mut area = 0.;
+        let mut center = [0.; 2];
+        for (b, _) in bed.iter().zip(&*fractions).filter(|(_, &f)| f >= 0.) {
+            let k = f64::from(b.area);
+            area += k;
+            center[0] += k * f64::from(b.point.x);
+            center[1] += k * f64::from(b.point.z);
+        }
+        let center = center.map(|v| v / area);
+        let arm = |b: &Bearing| {
+            [
+                f64::from(b.point.x) - center[0],
+                f64::from(b.point.z) - center[1],
+            ]
+        };
+        let (mut xx, mut xz, mut zz) = (0., 0., 0.);
+        for (b, _) in bed.iter().zip(&*fractions).filter(|(_, &f)| f >= 0.) {
+            let k = f64::from(b.area);
+            let [x, z] = arm(b);
+            xx += k * x * x;
+            xz += k * x * z;
+            zz += k * z * z;
+        }
+        let load = [at[0] - center[0], at[1] - center[1]];
+        let trace = xx + zz;
+        let det = xx * zz - xz * xz;
+        let tilt = if trace <= area * 1e-12 {
+            [0.; 2]
+        } else if det <= trace * trace * 1e-9 {
+            // One line: only the part of the moment along it has an answer.
+            [
+                (xx * load[0] + xz * load[1]) / (trace * trace),
+                (xz * load[0] + zz * load[1]) / (trace * trace),
+            ]
+        } else {
+            [
+                (zz * load[0] - xz * load[1]) / det,
+                (xx * load[1] - xz * load[0]) / det,
+            ]
+        };
+        let mut pulling = None;
+        let mut most = -1e-12;
+        for (i, b) in bed.iter().enumerate() {
+            if fractions[i] < 0. {
+                continue;
+            }
+            let [x, z] = arm(b);
+            let share = f64::from(b.area) * (1. / area + tilt[0] * x + tilt[1] * z);
+            fractions[i] = share.max(0.);
+            if share < most {
+                most = share;
+                pulling = Some(i);
+            }
+        }
+        let Some(i) = pulling else { break };
+        fractions[i] = -1.;
+    }
+    for f in fractions {
+        *f = f.max(0.);
+    }
+}
+
+/// Start with the answer of a rigid plate. Where it leaves a moment, move
+/// weight towards the contact that most reduces it. Each update is a convex
 /// combination and preserves the total force even outside the footprint.
-/// Two distinct bearings give the lever rule in one step.
+/// Two distinct bearings give the lever rule.
 fn shares(bed: &[Bearing], at: Vector3f, fractions: &mut Vec<f64>) {
     fractions.clear();
-    let area: f64 = bed.iter().map(|b| f64::from(b.area)).sum();
-    fractions.extend(bed.iter().map(|b| f64::from(b.area) / area));
+    fractions.resize(bed.len(), 1.);
     if bed.len() < 2 {
         return;
     }
+    plate(bed, [f64::from(at.x), f64::from(at.z)], fractions);
     let offset = |b: &Bearing| {
         [
             f64::from(b.point.x) - f64::from(at.x),

@@ -41,10 +41,12 @@ rejected one publication. The 64-body limit is unchanged.
   authored mass and bounding-box centre. An edited member uses its
   occupied, density-weighted samples. Each bearing supplies the area
   and position of a surviving contact patch.
-- Start with a share proportional to area. Up to 12 bounded corrections
-  move the pressure centre towards the projected mass centre. Two
-  bearings recover the lever rule in one step. Shares stay nonnegative
-  and sum to one. A missing member transmits no load. A cyclic graph
+- Treat a member as a rigid plate on springs as stiff as each contact is
+  wide. A contact that would have to pull lets go. Two bearings give the
+  lever rule, three give statics, and a worn seat hands its load to the
+  others. Where the projected mass centre lies outside the footprint, up
+  to 12 bounded corrections move the pressure centre towards it. Shares
+  stay nonnegative and sum to one. A missing member transmits no load. A cyclic graph
   returns an error, and the binding returns no reactions. Use acyclic
   support metadata. The older scalar `carried_loads` API remains available.
 - The [section calculation](../voxel-core/src/destruction/load.rs)
