@@ -328,6 +328,10 @@ trials, 45 seconds by default. The runner refuses a device that is asleep,
 locked, or has another app in front of it, and keeps its screen on while
 the batch runs.
 
+The runner takes the demo's project settings. Since 26 December 2026 they
+fix the [frame pacing mode](../../doc/source/performance.md#frame-pacing-on-android).
+Do not compare frame times on the Galaxy A16 across that day.
+
 Check `run.before` and `run.after` for `low_power` (the setting) and
 `battery_saver` (the live policy where the device reports it). An empty
 value means unknown. Keep power-saving and normal trials separate.
