@@ -792,10 +792,12 @@ Pages fixed-resolution blocks around each viewer and remeshes affected blocks af
 
 **Signals**
 
+- `block_load_failed(position: Vector3i, lod_index: int, reason: String)`
 - `block_loaded(position: Vector3i)`
 - `block_unloaded(position: Vector3i)`
 - `mesh_block_entered(position: Vector3i)`
 - `mesh_block_exited(position: Vector3i)`
+- `stream_refused(reason: String)`
 
 **Constants**
 
@@ -803,7 +805,7 @@ Pages fixed-resolution blocks around each viewer and remeshes affected blocks af
 
 **Rivenfjord additions**
 
-`flush_pending_saves() -> bool`, `get_area_edit_notification_enabled() -> bool`, `get_block_enter_notification_enabled() -> bool`, `get_debug_draw_enabled() -> bool`, `get_debug_draw_shadow_occluders() -> bool`, `get_debug_draw_visual_and_collision_blocks() -> bool`, `get_debug_draw_volume_bounds() -> bool`, `get_debug_draw_voxel_metadata() -> bool`, `get_generate_collision() -> bool`, `get_indeterminate_persistence() -> Dictionary`, `get_lod_count() -> int`, `get_mesh_block_count() -> int`, `get_mesh_block_locations() -> PackedInt32Array`, `get_mesh_revision() -> int`, `get_retain_mesh_geometry() -> bool`, `get_version() -> String`, `get_voxel_sdf(world_x: int, world_y: int, world_z: int) -> float`, `raycast(origin_x: float, origin_y: float, origin_z: float, dir_x: float, dir_y: float, dir_z: float, max_distance: float) -> PackedFloat32Array`, `resolve_indeterminate_persistence(ticket: String, decision: String) -> bool`, `set_debug_draw_enabled(enabled: bool)`, `set_debug_draw_shadow_occluders(enabled: bool)`, `set_debug_draw_visual_and_collision_blocks(enabled: bool)`, `set_debug_draw_volume_bounds(enabled: bool)`, `set_debug_draw_voxel_metadata(enabled: bool)`, `set_generate_collision(enabled: bool)`, `set_lod_count(count: int)`, `set_retain_mesh_geometry(retain: bool)`, `set_voxel_sdf(world_x: int, world_y: int, world_z: int, value: float) -> bool`, `shutdown_and_flush() -> bool`, `retain_mesh_geometry`
+`flush_pending_saves() -> bool`, `get_area_edit_notification_enabled() -> bool`, `get_block_enter_notification_enabled() -> bool`, `get_debug_draw_enabled() -> bool`, `get_debug_draw_shadow_occluders() -> bool`, `get_debug_draw_visual_and_collision_blocks() -> bool`, `get_debug_draw_volume_bounds() -> bool`, `get_debug_draw_voxel_metadata() -> bool`, `get_generate_collision() -> bool`, `get_indeterminate_persistence() -> Dictionary`, `get_lod_count() -> int`, `get_mesh_block_count() -> int`, `get_mesh_block_locations() -> PackedInt32Array`, `get_mesh_revision() -> int`, `get_retain_mesh_geometry() -> bool`, `get_version() -> String`, `get_voxel_sdf(world_x: int, world_y: int, world_z: int) -> float`, `raycast(origin_x: float, origin_y: float, origin_z: float, dir_x: float, dir_y: float, dir_z: float, max_distance: float) -> PackedFloat32Array`, `resolve_indeterminate_persistence(ticket: String, decision: String) -> bool`, `set_debug_draw_enabled(enabled: bool)`, `set_debug_draw_shadow_occluders(enabled: bool)`, `set_debug_draw_visual_and_collision_blocks(enabled: bool)`, `set_debug_draw_volume_bounds(enabled: bool)`, `set_debug_draw_voxel_metadata(enabled: bool)`, `set_generate_collision(enabled: bool)`, `set_lod_count(count: int)`, `set_retain_mesh_geometry(retain: bool)`, `set_voxel_sdf(world_x: int, world_y: int, world_z: int, value: float) -> bool`, `shutdown_and_flush() -> bool`, `retain_mesh_geometry`, `block_load_failed(...)`, `stream_refused(...)`
 
 
 ### VoxelLodTerrain
@@ -1009,10 +1011,12 @@ Streams several levels of detail. Blocks split and merge as viewers move.
 
 **Signals**
 
+- `block_load_failed(position: Vector3i, lod_index: int, reason: String)`
 - `block_loaded(position: Vector3i)`
 - `block_unloaded(position: Vector3i)`
 - `mesh_block_entered(position: Vector3i)`
 - `mesh_block_exited(position: Vector3i)`
+- `stream_refused(reason: String)`
 
 **Constants**
 
@@ -1020,7 +1024,7 @@ Streams several levels of detail. Blocks split and merge as viewers move.
 
 **Rivenfjord additions**
 
-`flush_pending_saves() -> bool`, `get_debug_draw_active_mesh_blocks() -> bool`, `get_debug_draw_active_visual_and_collision_blocks() -> bool`, `get_debug_draw_edit_boxes() -> bool`, `get_debug_draw_edited_blocks() -> bool`, `get_debug_draw_loaded_visual_and_collision_blocks() -> bool`, `get_debug_draw_mesh_updates() -> bool`, `get_debug_draw_modifier_bounds() -> bool`, `get_debug_draw_octree_bounds() -> bool`, `get_debug_draw_octree_nodes() -> bool`, `get_debug_draw_viewer_clipboxes() -> bool`, `get_debug_draw_volume_bounds() -> bool`, `get_debug_draw_voxel_metadata() -> bool`, `get_generate_collision() -> bool`, `get_indeterminate_persistence() -> Dictionary`, `get_material_override()`, `get_mesh_block_count() -> int`, `get_mesh_block_locations() -> PackedInt32Array`, `get_mesh_revision() -> int`, `get_mesh_upload_budget() -> int`, `get_mesh_upload_time_budget_usec() -> int`, `get_octree_node_count() -> int`, `get_retain_mesh_geometry() -> bool`, `get_version() -> String`, `resolve_indeterminate_persistence(ticket: String, decision: String) -> bool`, `set_debug_draw_active_mesh_blocks(enabled: bool)`, `set_debug_draw_active_visual_and_collision_blocks(enabled: bool)`, `set_debug_draw_edit_boxes(enabled: bool)`, `set_debug_draw_edited_blocks(enabled: bool)`, `set_debug_draw_loaded_visual_and_collision_blocks(enabled: bool)`, `set_debug_draw_mesh_updates(enabled: bool)`, `set_debug_draw_modifier_bounds(enabled: bool)`, `set_debug_draw_octree_bounds(enabled: bool)`, `set_debug_draw_octree_nodes(enabled: bool)`, `set_debug_draw_viewer_clipboxes(enabled: bool)`, `set_debug_draw_volume_bounds(enabled: bool)`, `set_debug_draw_voxel_metadata(enabled: bool)`, `set_generate_collision(enabled: bool)`, `set_material_override(value: Material)`, `set_mesh_upload_budget(uploads: int)`, `set_mesh_upload_time_budget_usec(microseconds: int)`, `set_retain_mesh_geometry(retain: bool)`, `shutdown_and_flush() -> bool`, `mesh_upload_time_budget_usec`, `retain_mesh_geometry`, `block_loaded(...)`, `block_unloaded(...)`, `mesh_block_entered(...)`, `mesh_block_exited(...)`, `DEBUG_DRAW_VOXEL_METADATA`
+`flush_pending_saves() -> bool`, `get_debug_draw_active_mesh_blocks() -> bool`, `get_debug_draw_active_visual_and_collision_blocks() -> bool`, `get_debug_draw_edit_boxes() -> bool`, `get_debug_draw_edited_blocks() -> bool`, `get_debug_draw_loaded_visual_and_collision_blocks() -> bool`, `get_debug_draw_mesh_updates() -> bool`, `get_debug_draw_modifier_bounds() -> bool`, `get_debug_draw_octree_bounds() -> bool`, `get_debug_draw_octree_nodes() -> bool`, `get_debug_draw_viewer_clipboxes() -> bool`, `get_debug_draw_volume_bounds() -> bool`, `get_debug_draw_voxel_metadata() -> bool`, `get_generate_collision() -> bool`, `get_indeterminate_persistence() -> Dictionary`, `get_material_override()`, `get_mesh_block_count() -> int`, `get_mesh_block_locations() -> PackedInt32Array`, `get_mesh_revision() -> int`, `get_mesh_upload_budget() -> int`, `get_mesh_upload_time_budget_usec() -> int`, `get_octree_node_count() -> int`, `get_retain_mesh_geometry() -> bool`, `get_version() -> String`, `resolve_indeterminate_persistence(ticket: String, decision: String) -> bool`, `set_debug_draw_active_mesh_blocks(enabled: bool)`, `set_debug_draw_active_visual_and_collision_blocks(enabled: bool)`, `set_debug_draw_edit_boxes(enabled: bool)`, `set_debug_draw_edited_blocks(enabled: bool)`, `set_debug_draw_loaded_visual_and_collision_blocks(enabled: bool)`, `set_debug_draw_mesh_updates(enabled: bool)`, `set_debug_draw_modifier_bounds(enabled: bool)`, `set_debug_draw_octree_bounds(enabled: bool)`, `set_debug_draw_octree_nodes(enabled: bool)`, `set_debug_draw_viewer_clipboxes(enabled: bool)`, `set_debug_draw_volume_bounds(enabled: bool)`, `set_debug_draw_voxel_metadata(enabled: bool)`, `set_generate_collision(enabled: bool)`, `set_material_override(value: Material)`, `set_mesh_upload_budget(uploads: int)`, `set_mesh_upload_time_budget_usec(microseconds: int)`, `set_retain_mesh_geometry(retain: bool)`, `shutdown_and_flush() -> bool`, `mesh_upload_time_budget_usec`, `retain_mesh_geometry`, `block_load_failed(...)`, `block_loaded(...)`, `block_unloaded(...)`, `mesh_block_entered(...)`, `mesh_block_exited(...)`, `stream_refused(...)`, `DEBUG_DRAW_VOXEL_METADATA`
 
 
 ### VoxelViewer

@@ -31,7 +31,7 @@ use voxel_core::meshers::{
 use voxel_core::storage::voxel_buffer::{channel_id_from_index, MAX_CHANNELS};
 use voxel_core::storage::{ChannelDepth, ChannelId, VoxelData, VoxelFormat};
 use voxel_core::terrain::{
-    CoverageFeature, MeshDemand, SaveFlushError, TickTimings, TransitionMask, ViewerId,
+    CoverageFeature, FailedLoad, MeshDemand, SaveFlushError, TickTimings, TransitionMask, ViewerId,
     ViewerUpdate, VoxelTerrainCore, VoxelTerrainEvent, VoxelTerrainRuntimeError,
 };
 
@@ -46,7 +46,7 @@ fn core_vector3i_from_godot(value: Vector3iGd) -> Vector3i {
 }
 
 /// Converts the engine-agnostic voxel-core `Vector3i` to a Godot `Vector3i`.
-fn godot_vector3i_from_core(value: Vector3i) -> Vector3iGd {
+pub(crate) fn godot_vector3i_from_core(value: Vector3i) -> Vector3iGd {
     Vector3iGd::new(value.x, value.y, value.z)
 }
 
@@ -1907,7 +1907,7 @@ impl INode3D for VoxelTerrain {
             if let Err(error) =
                 take_stored_format(&mut data, self.format_resource.is_some(), stream.as_ref())
             {
-                godot_error!("VoxelTerrain: {error}");
+                refuse_stream("VoxelTerrain", &mut self.to_gd().upcast(), &error);
                 return;
             }
         }
@@ -1947,7 +1947,7 @@ impl INode3D for VoxelTerrain {
         );
 
         let tell_areas = self.area_edit_notification_enabled_value;
-        let (pending_ops, edited_areas, told) = {
+        let (pending_ops, edited_areas, told, failed) = {
             let Some(core) = self.core.as_mut() else {
                 return;
             };
@@ -1964,7 +1964,6 @@ impl INode3D for VoxelTerrain {
                 })
                 .collect();
             core.set_timings_enabled(timed);
-            log_load_problem("VoxelTerrain", core);
             let report = match core.try_process_timed(&viewers) {
                 Ok(report) => {
                     let events = report.events;
@@ -2001,7 +2000,7 @@ impl INode3D for VoxelTerrain {
                             told.entered = entered.collect();
                         }
                     }
-                    (events, told, report.timings)
+                    (events, told, report.timings, core.take_failed_loads())
                 }
                 Err(error) => {
                     godot_error!("VoxelTerrain.process: core rejected the viewer update: {error}");
@@ -2019,8 +2018,9 @@ impl INode3D for VoxelTerrain {
                     .count(),
             );
             published(&mut self.update_timings, started);
-            (pending_ops, edited_areas, report.1)
+            (pending_ops, edited_areas, report.1, report.3)
         };
+        log_failed_loads("VoxelTerrain", &failed);
         // Release the borrow for each callback. Any one can replace the
         // grid or remove and immediately re-add the terrain.
         let mut gd = self.to_gd();
@@ -2055,6 +2055,17 @@ impl INode3D for VoxelTerrain {
                 gd.signals().mesh_block_exited().emit(p);
             }
             entered.extend(told.entered);
+        }
+        for failed in failed {
+            if self.scene_generation != generation {
+                return;
+            }
+            let _base = self.base_mut();
+            gd.signals().block_load_failed().emit(
+                godot_vector3i_from_core(failed.position),
+                i32::from(failed.lod_index),
+                &failed.error.to_string(),
+            );
         }
         if self.scene_generation == generation && gd.get_script().is_some() {
             for info in entered {
@@ -3400,6 +3411,18 @@ impl VoxelTerrain {
     /// Emitted when a data block is unloaded due to being outside view distance.
     #[signal]
     fn block_unloaded(position: godot::builtin::Vector3i);
+
+    /// Emitted when the stream cannot give a data block: each attempt to load
+    /// it ended with an error, so it stays missing, or it was loaded without
+    /// its metadata. The position is in blocks of the level `lod_index`. A
+    /// block is reported once, until a load of it succeeds.
+    #[signal]
+    fn block_load_failed(position: godot::builtin::Vector3i, lod_index: i32, reason: GString);
+
+    /// Emitted when the terrain does not start with its stream, because the
+    /// world in it has another block size or other channel depths.
+    #[signal]
+    fn stream_refused(reason: GString);
 
     /// Emitted when a mesh block receives its first update since it was added
     /// in the range of viewers.
@@ -4908,20 +4931,33 @@ pub(crate) fn take_stored_format(
     ))
 }
 
-/// Say which blocks the stream failed to load since the last update.
-pub(crate) fn log_load_problem(context: &str, core: &mut VoxelTerrainCore) {
-    if let Some(problem) = core.take_load_problem() {
-        let position = godot_vector3i_from_core(problem.position);
-        let more = match problem.count {
-            1 => String::new(),
-            count => format!(" ({count} loads ended with an error since the last report)"),
-        };
-        godot_error!(
-            "{context}: block {position} of LOD {}: {}{more}",
-            problem.lod_index,
-            problem.error
-        );
-    }
+/// Say which blocks the stream could not give since the last update: the first
+/// of them, and how many there were. A world of the wrong form fails for each.
+pub(crate) fn log_failed_loads(context: &str, failed: &[FailedLoad]) {
+    let Some(first) = failed.first() else {
+        return;
+    };
+    let more = match failed.len() - 1 {
+        0 => String::new(),
+        more => format!(" (and {more} more)"),
+    };
+    godot_error!(
+        "{context}: block {} of LOD {}: {}{more}",
+        godot_vector3i_from_core(first.position),
+        first.lod_index,
+        first.error
+    );
+}
+
+/// Report a refused stream, in the log and to the scripts. The signal waits
+/// for the end of the frame: a parent connects to its children in its own
+/// `_ready`, which comes after theirs.
+pub(crate) fn refuse_stream(context: &str, terrain: &mut Gd<Node3D>, reason: &str) {
+    godot_error!("{context}: {reason}");
+    terrain.call_deferred(
+        "emit_signal",
+        &["stream_refused".to_variant(), reason.to_variant()],
+    );
 }
 
 /// Resolve a Godot mesher resource into a voxel-core mesher. Defaults to

@@ -2994,9 +2994,10 @@ func _run_world_format_checks() -> void:
 			OS.get_process_id(), Time.get_ticks_usec()]
 		var world := ClassDB.instantiate("VoxelStreamRegionFiles") as Resource
 		world.set("directory", directory)
-		for z in range(-3, 3):
+		# Block (-1, 0, 0) is the last of its region file, for the damage below.
+		for z in range(2, -4, -1):
 			for x in range(-3, 3):
-				for y in range(-3, 3):
+				for y in range(2, -4, -1):
 					var block := VoxelBuffer.new()
 					block.create(16, 16, 16)
 					block.fill_f(1.0 if y >= 0 else -1.0, sdf)
@@ -3024,15 +3025,55 @@ func _run_world_format_checks() -> void:
 			and absf(loaded.get_voxel_f(1, 5, 1, sdf) + 0.5) < 0.02,
 			"%s: which are in the world afterwards" % kind)
 		loaded = null
+		world = null
+		await _check_damaged_block(kind, directory)
+		world = ClassDB.instantiate("VoxelStreamRegionFiles") as Resource
+		world.set("directory", directory)
 		world.convert_files({"block_size_po2": 3})
 		world = null
 		terrain = _new_terrain_of(kind, directory)
 		add_child(terrain)
+		# After the terrain is ready, as a parent connects.
+		var reasons: Array[String] = []
+		terrain.connect("stream_refused", func(reason: String) -> void: reasons.append(reason))
 		for i in 5:
 			await get_tree().process_frame
 		_ok(not terrain.flush_pending_saves(), "%s: and is refused then" % kind)
+		_ok(reasons.size() == 1 and reasons[0].contains("blocks of 8"),
+			"%s: which it tells once (%s)" % [kind, reasons])
 		await _queue_free_and_wait(terrain)
 		_ok(_remove_generated_directory(directory), "%s: the world is removed" % kind)
+
+
+## A block the disk damaged. Its handler gets it once, after the terrain gave
+## it up, and may use the terrain. The other blocks load and save.
+func _check_damaged_block(kind: String, directory: String) -> void:
+	var path := directory.path_join("lod0/r.-1.0.0.vxr")
+	var file := FileAccess.open(path, FileAccess.READ_WRITE)
+	_ok(file != null, "%s: the region file is there" % kind)
+	if file == null:
+		return
+	var intact := file.get_buffer(file.get_length())
+	file.seek(file.get_length() - 512 + 4)
+	for i in 24:
+		file.store_8(0xA5)
+	file.close()
+	var terrain := _new_terrain_of(kind, directory)
+	var told := []
+	terrain.connect("block_load_failed", func(block: Vector3i, lod: int, reason: String) -> void:
+		told.append([block, lod, reason, terrain.get_voxel_tool() != null]))
+	add_child(terrain)
+	_ok(await _wait_for_mesh(terrain) != null, "%s: a world with a damaged block has its ground" % kind)
+	for i in 120:
+		await get_tree().process_frame
+	_ok(told.size() == 1 and told[0][0] == Vector3i(-1, 0, 0) and told[0][1] == 0
+		and told[0][2].contains("corrupt") and told[0][3],
+		"%s: the damaged block is told once (%s)" % [kind, told])
+	_ok(terrain.flush_pending_saves(), "%s: and holds up no save" % kind)
+	await _queue_free_and_wait(terrain)
+	file = FileAccess.open(path, FileAccess.WRITE)
+	file.store_buffer(intact)
+	file.close()
 
 
 func _new_terrain_of(kind: String, directory: String) -> Node3D:

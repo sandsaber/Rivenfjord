@@ -17016,7 +17016,7 @@ fn a_loaded_block_takes_the_form_of_the_terrain() {
     data.set_generator(Some(Arc::new(Flat::default())));
     let data = Arc::new(SharedVoxelData::new(data));
     let run = |size, found| {
-        let problems = Arc::new(LoadProblems::default());
+        let failing = Arc::new(FailingLoads::default());
         let mut task = LoadBlockForTerrainTask::new(
             Vector3i::new(1, 2, 3),
             0,
@@ -17024,10 +17024,13 @@ fn a_loaded_block_takes_the_form_of_the_terrain() {
             data.clone(),
             Arc::new(Shaped { size, found }),
         )
-        .with_problems(problems.clone());
-        let _ = task.run(ThreadedTaskContext::new(0, TaskPriority::max()));
-        let problem = problems.0.lock().unwrap().take();
-        (task.output.unwrap().block_data, problem)
+        .with_failing(failing.clone());
+        // The terrain gives a block up at its eleventh failure.
+        for _ in 0..=MAX_LOAD_RETRIES {
+            let _ = task.run(ThreadedTaskContext::new(0, TaskPriority::max()));
+        }
+        let failed = failing.lock().told.pop();
+        (task.output.unwrap().block_data, failed)
     };
 
     let (block, problem) = run(16, true);
@@ -17052,10 +17055,7 @@ fn a_loaded_block_takes_the_form_of_the_terrain() {
     let (block, problem) = run(8, true);
     assert!(block.dropped && block.voxels.is_none());
     let problem = problem.unwrap();
-    assert_eq!(
-        (problem.position, problem.count),
-        (Vector3i::new(1, 2, 3), 1)
-    );
+    assert_eq!(problem.position, Vector3i::new(1, 2, 3));
     assert!(matches!(
         problem.error,
         VoxelStreamError::BlockFormatMismatch(_)

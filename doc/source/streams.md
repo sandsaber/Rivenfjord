@@ -139,9 +139,26 @@ uses `lod<N>/`. Existing worlds using `regions/lod<N>/` are detected on
 open, and a world whose `meta.vxrm` is missing keeps the layout its region
 files name. A terrain without a `format` takes the channel depths the world
 was saved with. One with a `format` of other depths, or a world of other
-than 16³ blocks, stops the terrain from starting and prints the reason. A
-block the stream cannot load is reported in the log. The nested layout check
+than 16³ blocks, stops the terrain from starting. The nested layout check
 uses Rust-generated fixtures. It does not certify every external C++ world.
+
+### Learning about a world that does not load
+
+Both terrains print these failures and tell scripts with a signal:
+
+- `stream_refused(reason)`: the terrain did not start, because the world has
+  another block size or other channel depths. The signal comes at the end of
+  the frame, so a parent can connect to it in its own `_ready`.
+- `block_load_failed(position, lod_index, reason)`: a block could not be read.
+  The terrain tries a block 11 times before it gives it up, so an error that
+  passes tells nothing. The block stays missing, and the others load and
+  save. A block whose metadata cannot be read is loaded without it and
+  reported too. Each block is reported once, until a load of it succeeds.
+
+```gdscript
+terrain.block_load_failed.connect(func(position, lod_index, reason):
+    push_warning("Block %s of level %d is damaged: %s" % [position, lod_index, reason]))
+```
 
 ### Recovering a failed block write
 

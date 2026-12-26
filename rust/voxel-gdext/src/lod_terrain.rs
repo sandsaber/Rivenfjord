@@ -765,7 +765,7 @@ impl INode3D for VoxelLodTerrainGD {
             self.format_resource.is_some(),
             selected_stream.as_ref(),
         ) {
-            godot_error!("VoxelLodTerrain: {error}");
+            crate::terrain::refuse_stream("VoxelLodTerrain", &mut self.to_gd().upcast(), &error);
             return;
         }
 
@@ -902,7 +902,7 @@ impl VoxelLodTerrainGD {
             viewers.drain(..viewers.len() - 1);
         }
 
-        let (events, data_block_size) = {
+        let (events, data_block_size, failed) = {
             let Some(core) = self.core.as_mut() else {
                 return;
             };
@@ -911,7 +911,6 @@ impl VoxelLodTerrainGD {
                 crate::terrain::surface_is_smooth(self.mesher_resource.as_ref()),
             );
             core.set_timings_enabled(timed);
-            crate::terrain::log_load_problem("VoxelLodTerrain", core);
             let report = match core.try_process_timed(&viewers) {
                 Ok(report) => report,
                 Err(error) => {
@@ -922,12 +921,26 @@ impl VoxelLodTerrainGD {
                 }
             };
             let data_block_size = core.data().block_size() as i32;
+            let failed = core.take_failed_loads();
             self.update_timings.ticked(report.timings);
-            (report.events, data_block_size)
+            (report.events, data_block_size, failed)
         };
+        crate::terrain::log_failed_loads("VoxelLodTerrain", &failed);
         // Godot nodes are mutated only after the terrain core borrow ends.
         let budget = self.mesh_upload_time_budget();
         self.take_reported(events, data_block_size, true, generation);
+        let gd = self.to_gd();
+        for failed in failed {
+            if self.scene_generation != generation {
+                return;
+            }
+            let _base = self.base_mut();
+            gd.signals().block_load_failed().emit(
+                crate::terrain::godot_vector3i_from_core(failed.position),
+                i32::from(failed.lod_index),
+                &failed.error.to_string(),
+            );
+        }
         if self.scene_generation != generation {
             return;
         }
@@ -1110,6 +1123,18 @@ impl VoxelLodTerrainGD {
     /// Emitted when a data block is unloaded due to being outside view distance.
     #[signal]
     fn block_unloaded(position: godot::builtin::Vector3i);
+
+    /// Emitted when the stream cannot give a data block: each attempt to load
+    /// it ended with an error, so it stays missing, or it was loaded without
+    /// its metadata. The position is in blocks of the level `lod_index`. A
+    /// block is reported once, until a load of it succeeds.
+    #[signal]
+    fn block_load_failed(position: godot::builtin::Vector3i, lod_index: i32, reason: GString);
+
+    /// Emitted when the terrain does not start with its stream, because the
+    /// world in it has another block size or other channel depths.
+    #[signal]
+    fn stream_refused(reason: GString);
 
     /// Emitted when a mesh block receives its first update since it was added
     /// in the range of viewers.
