@@ -20,10 +20,23 @@ to run. The order below is a proposal. Public release remains on hold.
 
 ## Next goal
 
+**Proposed G1 · Redistribute load after arbitrary cuts.** Compare an
+intact furnished house, a non-bearing cut and a partially severed bearing.
+Check whether the remaining contact can carry the floor before it loses
+its last connection. Compare full and local solves, repair, reload and
+repeat commands. The [G–N review brief](ENGINE_PLAN.md) lists controls,
+exit checks and open questions. Implementation awaits review.
+
+**Parallel preparation for H.** Account for every Tony element and
+interaction, including inactive reference entries and host events.
+Start the wood extension with birch alongside pine and oak. Keep the
+[existing pack and compatibility rules](../rust/docs/MATERIALS.md).
+
 **Recovery follow-up if longer sessions need it.** Measure peak memory
 when both origins are resident and time a late verification failure
 with intact file checksums and a plausible ownership revision. That
-case needs an extra replay before the server can offer the older slot. Keep external bindings in
+case needs an extra replay before the server can offer the older slot.
+Keep external bindings in
 [later integration](#later-integration).
 
 [F4](f4-rejoin/README.md) enabled shared verification on the live

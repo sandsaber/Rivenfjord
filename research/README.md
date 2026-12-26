@@ -9,6 +9,9 @@ presents selected scenes. Its edited reel illustrates game behaviour.
 Use the separate [timing samples](c6-rollout/measurements.csv) for
 performance comparisons.
 
+Read the [G–N review brief](ENGINE_PLAN.md) for the proposed next
+sequence, the G1 acceptance check and the material migration plan.
+
 [F4](f4-rejoin/README.md) enables shared replay on the castle authority.
 Two Godot processes reconnect after a delayed restart with
 a healthy save pair, a truncated file or an invalid revision.

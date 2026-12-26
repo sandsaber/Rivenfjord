@@ -17,6 +17,11 @@ C++ comparison.
 
 ## Delivery sequence
 
+The [G–N proposal](research/ENGINE_PLAN.md) starts after F4 and awaits
+review. G1 tests load redistribution in a furnished two-storey house.
+H covers the complete element and interaction inventory, including
+wood species. The proposal keeps the parallel R&D 5 branch separate.
+
 The [A–F plan](research/PLAN.md#delivery-sequence) keeps the next
 milestones and [deferred ideas](research/PLAN.md#ideas-to-revisit)
 together. [Stage A](research/stage-a/README.md) consolidated cube
@@ -456,7 +461,7 @@ findings](research/c5-combined/findings.md) for the limits of shared tracking.
 [C6](research/c6-rollout/README.md) enables bounded anchor repair on
 repeated queries and skips diagnostic work during normal mine ticks.
 The [register](research/ADOPTION.md) identifies which callers use each result.
-The [research plan](research/PLAN.md#next-goal) tracks remaining recovery limits and later integration work.
+The [research plan](research/PLAN.md#next-goal) tracks G1, remaining recovery limits and later integration work.
 
 <a id="r9--canonical-api-compatibility"></a>
 

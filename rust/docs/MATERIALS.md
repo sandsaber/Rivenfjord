@@ -67,6 +67,15 @@ IDs and a small JSON document. The runtime has no Tony dependency.
   occupied field regardless of collider budget. Splits transfer thermal
   state to the same owner as the original sample.
 
+## Proposed material expansion
+
+[Stage H](../../research/ENGINE_PLAN.md)
+tracks the full element inventory, reactions and behaviour implemented
+outside the reaction table. Resolve aliases before allocating IDs.
+The first proposed additional species is birch. Keep moisture, heat and
+damage in local state and preserve the original pine and oak pack for
+save compatibility tests.
+
 ## Timber packs for rectangular beams
 
 The opt-in [timber lab](../../research/rd04-1a-timber/README.md) loads

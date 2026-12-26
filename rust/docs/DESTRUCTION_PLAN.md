@@ -393,6 +393,10 @@ needs a baseline, a counterexample and a decision before becoming a default.
 
 ### After 11.3
 
+The [G1 proposal](../../research/ENGINE_PLAN.md) tests partial damage
+under load in a furnished house. It uses the two-seat bridge and tower
+contact experiments as controls.
+
 The last wall can hold the entire floor in the current room experiment.
 The [baked room](../../research/rd04-2c-room/README.md) supplied the
 upper compound in [4.2d](../../research/rd04-2d-inertia/README.md). [4.3a](../../research/rd04-3a-hybrid/README.md)
