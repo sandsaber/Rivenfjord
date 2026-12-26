@@ -1,6 +1,11 @@
 extends RefCounted
 
 const TEXT := {
+	"Free play": "步行模式",
+	"Flyover": "飞行观景",
+	"Free play or flyover  /  Camera": "步行或飞行观景  /  画面切换",
+	"Old Town": "城区",
+	"WASD   Move      Shift   Sprint      F   Fly or walk": "WASD   移动      Shift   加速      F   飞行或步行",
 	"Start": "起点",
 	"Cabin": "木屋",
 	"Bay": "海湾",

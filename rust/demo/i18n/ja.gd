@@ -1,6 +1,11 @@
 extends RefCounted
 
 const TEXT := {
+	"Free play": "フリープレイ",
+	"Flyover": "フライト",
+	"Free play or flyover  /  Camera": "フリープレイ・フライト  /  カメラ",
+	"Old Town": "オールドタウン",
+	"WASD   Move      Shift   Sprint      F   Fly or walk": "WASD   移動      Shift   ダッシュ      F   飛行 / 歩行",
 	"Start": "出発点",
 	"Cabin": "小屋",
 	"Bay": "入り江",

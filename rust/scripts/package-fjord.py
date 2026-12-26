@@ -45,6 +45,7 @@ def verify(archive, jolt=False):
             (["--", "--verify-write"], "VERIFY PASS"),
             (["--", "--verify-read"], "VERIFY PASS"),
             (["--script", "res://tools/controls.gd"], "PASS close checkpoint"),
+            (["--script", "res://tools/tour_check.gd"], "TOUR PASS"),
             (["--script", "res://tools/destructible_check.gd"], "DESTRUCTIBLE PASS"),
             (["--script", "res://tools/fracture_check.gd"], "FRACTURE PASS"),
             (["--script", "res://tools/debris_check.gd"], "DEBRIS PASS"),

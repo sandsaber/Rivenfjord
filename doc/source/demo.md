@@ -79,6 +79,11 @@ Extract them into separate directories and run one at a time.
 
 ## From the ridge to the water
 
+The demo opens as a flight past the cabin, the harbour, the castle, the old
+town and the grotto. Press **Enter** to take over. You start on foot beside
+the cabin, with the camera behind the figure. **X** switches to their eyes.
+Press **Enter** again to return to the flight.
+
 Use the mouse to look around and **W A S D** to move. Hold **Shift** to
 speed up. In flight, **E** rises and **Q** descends. **F** toggles walking
 and flight. Press **Space** to jump on foot. **0** returns to the ridge.

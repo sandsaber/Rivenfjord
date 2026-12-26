@@ -274,6 +274,27 @@ func build(field: VoxelGeneratorFjord, optimized: bool, low: bool) -> Dictionary
 		"build_ms":snappedf((Time.get_ticks_usec()-start)*.001,.1)}
 
 
+## Make the streets and the houses solid. The houses of one kind share a shape.
+func make_solid(layer: int) -> void:
+	var body := StaticBody3D.new()
+	body.collision_layer = layer
+	body.collision_mask = 0
+	add_child(body)
+	var shapes: Array[Shape3D] = []
+	for kind in TYPES:
+		shapes.append(Art.new().house(kind, false).create_trimesh_shape())
+	_solid(body, get_child(0).mesh.create_trimesh_shape(), Transform3D.IDENTITY)
+	for i in _poses.size():
+		_solid(body, shapes[_kinds[i]], _poses[i])
+
+
+func _solid(body: StaticBody3D, shape: Shape3D, pose: Transform3D) -> void:
+	var collider := CollisionShape3D.new()
+	collider.shape = shape
+	collider.transform = pose
+	body.add_child(collider)
+
+
 func update_detail(eye: Vector3) -> void:
 	if _groups.is_empty() or _previous.distance_squared_to(eye)<16.:
 		return

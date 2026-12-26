@@ -28,6 +28,7 @@ var menu := false
 var metrics := false
 var hud_hidden := false
 var flying := true
+var touring := false
 var muted := false
 var wood := false
 var radius := 0.0
@@ -175,6 +176,7 @@ func _guide(c: Vector2) -> void:
 	o.y += 52
 	draw_line(o+Vector2(40,100),o+Vector2(752,100),Color("42616b"),1.0)
 	var rows := [
+		["Enter   ·   X","Free play or flyover  /  Camera"],
 		["W A S D    ·    Shift","Move  /  Sprint"],
 		["F    ·    Space","Fly or walk  /  Jump"],
 		["E   /   Q","Ascend or descend in flight"],
@@ -185,7 +187,7 @@ func _guide(c: Vector2) -> void:
 		["F5    ·    Esc","Save  /  Resume"],
 	]
 	for i in rows.size():
-		var y := 136.0 + i*33
+		var y := 131.0 + i*30.5
 		_text(o+Vector2(46,y),rows[i][0],18,MINT,bold,false,258)
 		_text(o+Vector2(314,y),rows[i][1],19,PAPER,null,false,435)
 	_text(o+Vector2(44,415),"FORTRESS TOOLS",15,AMBER,spaced)
@@ -211,8 +213,9 @@ func _guide(c: Vector2) -> void:
 		_button("discard","Save failed · Quit without saving",Rect2(o+Vector2(44,690),Vector2(704,46)))
 	else:
 		_text(o+Vector2(44,719),"Changes are saved automatically.",18,SUB)
-	_button("resume","Resume",Rect2(o+Vector2(44,753),Vector2(346,65)),true)
-	_button("exit","Save and quit",Rect2(o+Vector2(402,753),Vector2(346,65)))
+	_button("resume","Resume",Rect2(o+Vector2(44,753),Vector2(226,65)),true)
+	_button("mode","Free play" if touring else "Flyover",Rect2(o+Vector2(283,753),Vector2(226,65)))
+	_button("exit","Save and quit",Rect2(o+Vector2(522,753),Vector2(226,65)))
 
 
 func _brush_icon(p: Vector2) -> void:
@@ -284,6 +287,23 @@ func _status() -> void:
 	_text(Vector2(edge+70,67),"Menu",18,PAPER,bold)
 
 
+func _tour_bar(c: Vector2) -> void:
+	_panel(Rect2(36,33,349,86),INK,16,Color("ffefb533"))
+	_badge(Vector2(82,73),1.17)
+	_text(Vector2(127,70),"RIVENFJORD",24,PAPER,spaced)
+	_text(Vector2(128,97),place,17,MINT,null,false,244)
+	# A phone has neither key.
+	if OS.has_feature("mobile"):
+		return
+	var bar := Vector2(c.x-196,size.y-105)
+	_panel(Rect2(bar,Vector2(392,64)),INK,17,Color("f9e3b448"))
+	_text(bar+Vector2(28,40),"Enter",19,AMBER,bold)
+	_text(bar+Vector2(94,40),"Free play",19,PAPER,bold,false,140)
+	draw_line(bar+Vector2(246,15),bar+Vector2(246,49),Color("657e7c"),1)
+	_text(bar+Vector2(270,40),"Esc",19,AMBER,bold)
+	_text(bar+Vector2(314,40),"Menu",19,PAPER,bold,false,70)
+
+
 func _draw() -> void:
 	var c := size*.5
 	hit_boxes.clear()
@@ -297,6 +317,8 @@ func _draw() -> void:
 		return
 	if menu:
 		_guide(c)
+	elif touring and not hud_hidden:
+		_tour_bar(c)
 	elif not hud_hidden:
 		_panel(Rect2(36,33,349,86),INK,16,Color("ffefb533"))
 		_badge(Vector2(82,73),1.17)

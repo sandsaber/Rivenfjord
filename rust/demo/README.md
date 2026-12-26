@@ -611,8 +611,21 @@ for play. The live castle has touch controls. Use the
 
 ## Explore and edit
 
+The demo starts as a flight. The camera passes the cabin, the harbour, the
+castle, the old town and the grotto in about a minute and a half and goes
+on in a loop. Press **Enter** for free play. You walk with a figure, seen
+from behind. **X** switches to their eyes, and **Enter** returns to the
+flight. Free play goes on from the place where you left it. Start with
+`bash demo/start.sh -- --play` to skip the flight.
+
+The town belongs to the coast you start this way. Its houses are solid and
+cannot be broken yet. The checks, the captures and the benchmark use the
+coast without the town. Add `--town` to include it.
+
 | Input | Action |
 |---|---|
+| Enter | Switch between the flight and free play |
+| X | See the figure from behind or look through their eyes |
 | Mouse, W A S D | Look and move |
 | Shift | Move quickly |
 | F | Switch between free flight and walking with collisions |

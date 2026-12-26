@@ -3,9 +3,18 @@ extends CharacterBody3D
 const EYE := .68
 const LIMIT := 8100.0
 const SENSITIVITY := .0022
+## The camera behind the walker: how far, and beside which shoulder.
+const REACH := 3.3
+const SHOULDER := Vector3(.46, .22, 0)
+const LENS := .2
 
 var camera := Camera3D.new()
 var flying := true
+var third_person := false
+var figure := preload("res://wanderer.gd").new()
+var _arm := 0.0
+var _before := Vector3.ZERO
+var _heading := 0.0
 var step_distance := 0.0
 var swimming := false
 
@@ -28,6 +37,8 @@ func _ready() -> void:
 	camera.position.y = EYE
 	add_child(camera)
 	camera.make_current()
+	figure.visible = false
+	add_child(figure)
 
 
 func place(eye: Vector3, focus: Vector3) -> void:
@@ -38,6 +49,8 @@ func place(eye: Vector3, focus: Vector3) -> void:
 	velocity = Vector3.ZERO
 	flying = true
 	swimming = false
+	_before = position
+	_heading = rotation.y
 
 
 func look(motion: Vector2) -> void:
@@ -58,6 +71,7 @@ func move_flight(delta: float) -> void:
 
 
 func walk(delta: float, jumping: bool) -> bool:
+	_before = position
 	var direction := basis * Vector3(axis(KEY_D,KEY_A), 0, axis(KEY_S,KEY_W)).limit_length()
 	swimming = position.y < -.35
 	var speed := 7.8 if Input.is_key_pressed(KEY_SHIFT) else 4.7
@@ -80,6 +94,50 @@ func walk(delta: float, jumping: bool) -> bool:
 	return false
 
 
+## Place the camera, and the figure it follows, between two physics ticks.
+func present(delta: float) -> void:
+	var glide := Vector3.ZERO
+	if not flying:
+		glide = basis.inverse() * (_before.lerp(position, Engine.get_physics_interpolation_fraction()) - position)
+	var head := glide + Vector3.UP * EYE
+	if flying or not third_person:
+		figure.visible = false
+		camera.position = head
+		_arm = 0.0
+		return
+	var shoulder := head + SHOULDER * _clear(head, SHOULDER)
+	var back := camera.basis.z * REACH
+	var room := REACH * _clear(shoulder, back)
+	# Come in at once when something is in the way, and go back slowly.
+	_arm = minf(room, lerpf(_arm, REACH, 1.0 - exp(-5.0 * delta)))
+	camera.position = shoulder + camera.basis.z * _arm
+	figure.visible = _arm > .75
+	figure.position = glide - Vector3.UP * .9
+	var pace := Vector2(velocity.x, velocity.z)
+	if pace.length() > .3:
+		_heading = lerp_angle(_heading, atan2(-pace.x, -pace.y), 1.0 - exp(-12.0 * delta))
+	figure.global_rotation = Vector3(0, _heading, 0)
+	figure.animate(delta, pace.length(), is_on_floor() or swimming, velocity.y)
+
+
+## The share of `motion` a small ball at `from` can go. Both are in the frame
+## of the walker.
+func _clear(from: Vector3, motion: Vector3) -> float:
+	var ball := SphereShape3D.new()
+	ball.radius = LENS
+	var query := PhysicsShapeQueryParameters3D.new()
+	query.shape = ball
+	query.transform = Transform3D(Basis.IDENTITY, global_transform * from)
+	query.motion = global_basis * motion
+	query.collision_mask = collision_mask
+	return get_world_3d().direct_space_state.cast_motion(query)[0]
+
+
+## Where a look starts: beside the walker, never at what stands behind them.
+func sight() -> Vector3:
+	return camera.global_position - camera.global_basis.z * _arm
+
+
 func confine() -> void:
 	position = position.clamp(Vector3(-LIMIT,-165,-LIMIT),Vector3(LIMIT,190,LIMIT))
 
@@ -90,4 +148,4 @@ func cast(origin: Vector3, direction: Vector3, distance := 26.0, mask := 11) -> 
 
 
 func aim() -> Dictionary:
-	return cast(camera.global_position, -camera.global_basis.z, 26.0, 15)
+	return cast(sight(), -camera.global_basis.z, 26.0, 15)

@@ -27,6 +27,13 @@ const HIT_ROOM := 12
 const GROUND_RADII := [1.0,1.5,2.25,3.0,4.0,5.0]
 const WOOD_RADII := [.18,.3,.5,.75,1.2,1.5]
 const Quality := preload("res://quality.gd")
+const Town := preload("res://tools/harbour_town.gd")
+const Tour := preload("res://tour.gd")
+## Where free play starts on foot, and what it looks at first.
+const START := Vector3(8.6, 0, 12.4)
+const START_VIEW := Vector3(1, 14.5, 0)
+## Give up on ground that does not load, and fly.
+const LANDING_SECONDS := 12.0
 
 var atmosphere := preload("res://art/atmosphere.gd").new()
 var audio := preload("res://art/soundscape.gd").new()
@@ -76,6 +83,14 @@ var _loading_updates := 0
 var template_warmup := {}
 var save_failed := false
 var journal: Dictionary = {}
+var town: Town
+var tour := Tour.new()
+## The camera flies past every place by itself until the player takes over.
+var touring := false
+## The eye, yaw and pitch of free play while the camera flies.
+var _play_pose := []
+var _play_on_foot := true
+var _landing := 0.0
 
 
 func _ready() -> void:
@@ -99,6 +114,10 @@ func _ready() -> void:
 		directory = "test-%s" % OS.get_process_id()
 		if demo_mode.begins_with("--verify-"):
 			directory = "verification"
+	# The checks, the captures and the benchmark move the camera themselves and
+	# compare with a coast that has no town.
+	var visitor := demo_mode.is_empty() and not has_meta("test_controls") \
+		and (not has_meta("test_directory") or has_meta("visitor"))
 	archive.open(directory, SEED)
 	hud.language.load_preference(archive.directory.path_join("language.cfg"))
 	# Zero is no count: a terrain takes half the threads the machine gives this
@@ -135,6 +154,18 @@ func _ready() -> void:
 			explorer.rotation.y = float(pose[3])
 			explorer.camera.rotation.x = float(pose[4])
 			explorer.confine()
+			_play_pose = pose
+			_play_on_foot = archive.restored.get("on_foot", false) == true
+	if visitor:
+		explorer.third_person = true
+		touring = not args.has("--play")
+		if _play_pose.is_empty():
+			_play_pose = _first_steps()
+		if touring:
+			var start := tour.at(0.0)
+			explorer.place(start[0], start[1])
+		else:
+			_enter_play()
 	if DisplayServer.get_name() != "headless":
 		_warm_effects = preload("res://addons/rivenfjord/fracture_effects.gd").warm_up(explorer.camera)
 	terrain.name = "Shore"
@@ -178,6 +209,12 @@ func _ready() -> void:
 		_warm_tiles = preload("res://addons/rivenfjord/fracture_tiles.gd").warm_up(explorer.camera,
 			fortress.publication_materials())
 	add_child(flora)
+	if visitor or args.has("--town"):
+		town = Town.new()
+		add_child(town)
+		town.build(field, profile == "low", profile == "low")
+		town.make_solid(2)
+		flora.lot_reserved = town.reserved
 	flora.setup(field,SEED,Quality.FLORA[profile])
 	flora.invalidate(Vector3(15, 11, -11), 5.2)
 	flora.invalidate(Vector3(16, 10, -16), 4.8)
@@ -200,7 +237,7 @@ func _ready() -> void:
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_CLOSE_REQUEST and is_node_ready():
 		_command("exit")
-	if what == NOTIFICATION_APPLICATION_FOCUS_OUT and playing and demo_mode.is_empty():
+	if what == NOTIFICATION_APPLICATION_FOCUS_OUT and playing and demo_mode.is_empty() and not touring:
 		_menu(true)
 
 
@@ -212,6 +249,15 @@ func _input(event: InputEvent) -> void:
 			_menu(not hud.menu)
 			return
 		if not playing or hud.menu:
+			return
+		if event.keycode in [KEY_ENTER, KEY_KP_ENTER]:
+			if touring:
+				free_play()
+			else:
+				fly_over()
+			return
+		if touring:
+			_tour_key(event.physical_keycode)
 			return
 		if sculptor.key(event.physical_keycode):
 			if event.physical_keycode == KEY_V:
@@ -230,6 +276,7 @@ func _input(event: InputEvent) -> void:
 			KEY_F:
 				explorer.flying = not explorer.flying
 				explorer.velocity = Vector3.ZERO
+			KEY_X: explorer.third_person = not explorer.third_person
 			KEY_L: atmosphere.lamp.visible = not atmosphere.lamp.visible
 			KEY_M:
 				hud.muted = not hud.muted
@@ -239,7 +286,7 @@ func _input(event: InputEvent) -> void:
 			KEY_F3: hud.metrics = not hud.metrics
 			KEY_F5: save_world(true)
 			KEY_0,KEY_1,KEY_2,KEY_3,KEY_4,KEY_5,KEY_6,KEY_7,KEY_8,KEY_9: travel(event.physical_keycode - KEY_0)
-	if not playing or hud.menu:
+	if not playing or hud.menu or touring:
 		return
 	if event is InputEventMouseMotion:
 		explorer.look(event.screen_relative)
@@ -263,7 +310,80 @@ func _menu(open: bool) -> void:
 	action = 0
 	held = 0
 	jump = false
-	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE if open else Input.MOUSE_MODE_CAPTURED
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE if open or touring else Input.MOUSE_MODE_CAPTURED
+
+
+func _tour_key(code: Key) -> void:
+	match code:
+		KEY_M:
+			hud.muted = not hud.muted
+			audio.set_muted(hud.muted)
+		KEY_H: hud.hud_hidden = not hud.hud_hidden
+		KEY_F3: hud.metrics = not hud.metrics
+		KEY_0,KEY_1,KEY_2,KEY_3,KEY_4,KEY_5,KEY_6,KEY_7,KEY_8,KEY_9:
+			free_play()
+			travel(code - KEY_0)
+
+
+func _pose() -> Array:
+	var eye := explorer.position + Vector3.UP * explorer.EYE
+	return [eye.x, eye.y, eye.z, explorer.rotation.y, explorer.camera.rotation.x]
+
+
+func _first_steps() -> Array:
+	var eye := Vector3(START.x, field.height_at(START.x, START.z) + 1.7, START.z)
+	var ahead := (START_VIEW - eye).normalized()
+	return [eye.x, eye.y, eye.z, atan2(-ahead.x, -ahead.z), asin(ahead.y)]
+
+
+## Hand the player the figure, or the free camera they left from.
+func free_play() -> void:
+	if not touring:
+		return
+	touring = false
+	_enter_play()
+	_menu(false)
+	hud.notify("WASD   Move      Shift   Sprint      F   Fly or walk", 5.0)
+
+
+func _enter_play() -> void:
+	var eye := Vector3(_play_pose[0], _play_pose[1], _play_pose[2])
+	explorer.place(eye, eye + Vector3.FORWARD)
+	explorer.rotation.y = float(_play_pose[3])
+	explorer.camera.rotation.x = float(_play_pose[4])
+	explorer.flying = not _play_on_foot
+	_landing = LANDING_SECONDS if _play_on_foot else 0.0
+
+
+## Give the camera back to the flight. The player returns to where they were.
+func fly_over() -> void:
+	if touring or not playing or exiting or pending_exit:
+		return
+	_play_pose = _pose()
+	_play_on_foot = not explorer.flying
+	_landing = 0.0
+	touring = true
+	hit = {}
+	var eye := explorer.camera.global_position
+	tour.join(eye, eye - explorer.camera.global_basis.z * 20.0)
+	atmosphere.lamp.visible = false
+	_menu(false)
+
+
+## Hold the walker in the air until the ground under them has a collider.
+func _land(delta: float) -> bool:
+	if _landing <= 0.0:
+		return true
+	_landing -= delta
+	var ground := explorer.cast(explorer.position + Vector3.UP * .5, Vector3.DOWN, 40.0, explorer.collision_mask)
+	if ground.is_empty():
+		if _landing <= 0.0:
+			explorer.flying = true
+		return false
+	explorer.position.y = ground.position.y + .92
+	explorer.velocity = Vector3.ZERO
+	_landing = 0.0
+	return true
 
 
 func _command(key: String) -> void:
@@ -283,9 +403,15 @@ func _command(key: String) -> void:
 		action = 0
 		held = 0
 		save_world(true)
+	elif key == "mode" and not terrain_shutdown_pending:
+		if touring:
+			free_play()
+		else:
+			fly_over()
 	elif not terrain_shutdown_pending:
 		_menu(false)
 		if key.is_valid_int():
+			free_play()
 			travel(key.to_int())
 
 
@@ -321,6 +447,8 @@ func _physics_process(delta: float) -> void:
 	if not demo_mode.is_empty():
 		hit = aim()
 		return
+	if touring or not _land(delta):
+		return
 	if not explorer.flying:
 		if explorer.walk(delta,jump):
 			audio.step()
@@ -355,7 +483,7 @@ func visit_yard() -> void:
 
 func aim() -> Dictionary:
 	var solid := explorer.aim()
-	var eye := explorer.camera.global_position
+	var eye := explorer.sight()
 	var end: Vector3 = solid.get("position", eye - explorer.camera.global_basis.z * 26.0)
 	var tree := flora.pick(eye, end)
 	return solid if tree.is_empty() else tree
@@ -483,7 +611,7 @@ func sculpt(contact: Dictionary, add: bool, radius: float) -> bool:
 		return true
 	var pos: Vector3 = contact.position
 	var normal: Vector3 = contact.normal
-	if add and pos.distance_to(explorer.camera.global_position) < radius + .6:
+	if add and pos.distance_to(explorer.sight()) < radius + .6:
 		hud.notify("Step back from the surface")
 		return false
 	if kind in [Target.STRUCTURE, Target.FRAGMENT]:
@@ -556,8 +684,8 @@ func save_world(manual: bool) -> void:
 		return
 	_save_waiting = false
 	_save_requested = false
-	var eye := explorer.camera.global_position
-	journal = {"seed":SEED, "pose":[eye.x,eye.y,eye.z,explorer.rotation.y,explorer.camera.rotation.x],
+	journal = {"seed":SEED, "pose":_play_pose if touring else _pose(),
+		"on_foot":_play_on_foot if touring else not explorer.flying,
 		"cabin":cabin.snapshot(), "fortress":district, "muted":hud.muted, "cuts":archive.cuts.duplicate()}
 	ticket = terrain.save_modified_blocks()
 	hud.busy = true
@@ -652,8 +780,15 @@ func _process(delta: float) -> void:
 	poll_save()
 	if exiting or terrain_shutdown_pending:
 		return
-	if playing and demo_mode.is_empty() and not hud.menu and not pending_exit and explorer.flying:
-		explorer.move_flight(minf(delta,.05))
+	if playing and demo_mode.is_empty() and not hud.menu and not pending_exit:
+		if touring:
+			var view := tour.advance(minf(delta, .1))
+			explorer.place(view[0], view[1])
+		elif explorer.flying:
+			explorer.move_flight(minf(delta,.05))
+	explorer.present(delta)
+	if town:
+		town.update_detail(explorer.camera.global_position)
 	var eye := explorer.camera.global_position
 	viewer.position = eye
 	fortress.stream(eye, hit.get("collider") if playing and not hud.menu else null)
@@ -698,7 +833,8 @@ func _process(delta: float) -> void:
 				run.begin(self,elapsed)
 			else:
 				_menu(hud.menu)
-				hud.notify(archive.error if archive.error else "WASD   Move      E / Q   Altitude      0–9   Fast travel",5.0)
+				if archive.error or not touring:
+					hud.notify(archive.error if archive.error else "WASD   Move      E / Q   Altitude      0–9   Fast travel",5.0)
 		return
 	if dirty and now-last_edit > (8000 if save_failed else 2000):
 		save_world(false)
@@ -724,12 +860,15 @@ func _process(delta: float) -> void:
 	hud.working = _busy_frames > 3
 	hud.debris_count = fortress.debris.active_count()
 	hud.flying = explorer.flying
+	hud.touring = touring
 	if cave > .55 or (eye.x < -32 and eye.x > -104 and eye.y < 17 and absf(eye.z+25)<8):
 		hud.place = "Azure Grotto"
 	elif eye.distance_to(fortress.CENTER) < 38:
 		hud.place = "North Fortress"
 	elif eye.y>60:
 		hud.place = "Mountain Pass"
+	elif town and town.reserved(eye.x, eye.z):
+		hud.place = "Old Town"
 	elif eye.y<4 or (eye.z < -21 and eye.y < 21):
 		hud.place = "North Reach"
 	else:

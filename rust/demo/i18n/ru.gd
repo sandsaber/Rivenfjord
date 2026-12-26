@@ -1,6 +1,11 @@
 extends RefCounted
 
 const TEXT := {
+	"Free play": "Свободная игра",
+	"Flyover": "Пролёт",
+	"Free play or flyover  /  Camera": "Игра или пролёт  /  Камера",
+	"Old Town": "Старый город",
+	"WASD   Move      Shift   Sprint      F   Fly or walk": "WASD   Идти      Shift   Бег      F   Полёт или шаг",
 	"Start": "Старт",
 	"Cabin": "Дом",
 	"Bay": "Бухта",
