@@ -499,7 +499,7 @@ fn intact_convex_prism_uses_authored_hull_at_every_box_budget() {
     let sampled = prism.solid_count() as f32 * PITCH.powi(3);
     assert!(wedge < sampled, "wedge {wedge}, samples {sampled}");
     expected.mass_kg *= wedge / sampled;
-    expected.inertia = expected.inertia * (wedge / sampled);
+    expected.inertia *= wedge / sampled;
     measure_compound("prism boxes", &prism, &expected, |_, _, _| {});
     let mut coarse = prism.mass_boxes(1);
     let coarse_excess = box_volume_error(&prism, &coarse.boxes).0;
