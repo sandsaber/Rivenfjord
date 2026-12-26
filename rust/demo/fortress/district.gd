@@ -876,7 +876,7 @@ func _drop_tipping() -> bool:
 
 
 # Neighbours can jam a piece where it was built, as two spans that lean on
-# each other. It moves when struck, but must not vanish from its place.
+# each other. It is a body now, but must not vanish from its place.
 func _hangs(body: Debris.Body) -> bool:
 	var built: Array = _graph.built_as(body.source_id)
 	if built.is_empty() or body.mass < HANGING_SHARE * built[1] * debris.density:

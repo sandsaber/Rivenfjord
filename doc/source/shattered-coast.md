@@ -203,7 +203,8 @@ once and each half falls too, unless its weight still lies over its own
 end. The same rule lets go of a whole beam or a bridge span that lost one
 of its supports. The neighbours can still jam it: two spans between the
 bank and the tower lean on each other like an arch and only sag. Such a
-piece does not expire while it hangs there, and a hit can bring it down.
+piece does not expire while it hangs there. Hits only chip it, but cut it
+through and the part without a hold falls.
 Between objects, a directed graph links parts to their supports. Losing a
 contact can break a link. An alternative connected support can carry the
 load. A narrow, connected pier can still fail if the weight above it
