@@ -1522,12 +1522,15 @@ impl<'a> VoxelToolOps<'a> {
             .channel_depth(sdf_channel)
             .ok_or(ToolInputError::InvalidChannel)?;
 
+        if area.is_empty() {
+            return Ok(());
+        }
         // Note: this only applies to SDF, it won't affect voxel texture data.
-        let mut buffer = VoxelBuffer::with_size(voxel_box.size);
+        let mut buffer = VoxelBuffer::with_size(area.size);
         buffer.set_channel_depth(sdf_channel, depth);
         self.access
-            .copy(voxel_box.position, &mut buffer, 1 << sdf_channel);
-        let relative_center = sphere_center - conv::vec3i_to_vec3f(voxel_box.position);
+            .copy(area.position, &mut buffer, 1 << sdf_channel);
+        let relative_center = sphere_center - conv::vec3i_to_vec3f(area.position);
         let signed_strength = if self.state.mode == ToolMode::Remove {
             -strength
         } else {
@@ -1540,8 +1543,7 @@ impl<'a> VoxelToolOps<'a> {
             sphere_radius,
         );
 
-        self.access
-            .paste(voxel_box.position, &buffer, 1 << sdf_channel);
+        self.access.paste(area.position, &buffer, 1 << sdf_channel);
         self.access.post_edit(&area);
         Ok(())
     }
@@ -1740,16 +1742,16 @@ impl VoxelToolAccess for BufferToolAccess<'_> {
     }
 
     fn copy(&mut self, pos: Vector3i, dst: &mut VoxelBuffer, channels_mask: u8) {
-        let Some(src_max) = add_checked(pos, dst.size()) else {
-            // Extreme coordinates: fall back to the per-voxel generic path.
-            return VoxelToolAccess::copy(self, pos, dst, channels_mask);
-        };
+        // Past the range of coordinates there is nothing of the buffer.
+        let src_max = add_checked(pos, dst.size());
         for channel in 0..MAX_CHANNELS {
             if channels_mask & (1 << channel) == 0 {
                 continue;
             }
             dst.set_channel_depth(channel, self.buffer.channel_depth(channel));
-            dst.copy_channel_from_area(self.buffer, pos, src_max, Vector3i::zero(), channel);
+            if let Some(src_max) = src_max {
+                dst.copy_channel_from_area(self.buffer, pos, src_max, Vector3i::zero(), channel);
+            }
         }
     }
 
@@ -2095,7 +2097,7 @@ pub fn raycast_sdf(
         let hit = voxel_raycast(
             origin + Vector3f::splat(0.5),
             direction,
-            max_distance,
+            max_distance.min(MAX_RAY_DISTANCE),
             |state| {
                 previous_distance = state.prev_distance;
                 sample_voxel(state.position) < 0.0
@@ -2164,6 +2166,10 @@ const AXIS_Z_F: Vector3f = Vector3f::new(0.0, 0.0, 1.0);
 // Blocky and nonzero raycasts
 // ---------------------------------------------------------------------------
 
+/// How far a tool's ray goes, in voxels. A ray that hits nothing is walked
+/// cell by cell, so a longer one would hold its caller for seconds.
+pub const MAX_RAY_DISTANCE: f32 = 65_536.0;
+
 /// March a ray through blocky terrain and hit the first model collision box
 /// it crosses. Matches upstream `raycast_blocky`.
 ///
@@ -2182,6 +2188,7 @@ pub fn raycast_blocky(
     collision_mask: u32,
 ) -> Option<SdfRayHit> {
     let channel = ChannelId::Type.index();
+    let max_distance = max_distance.min(MAX_RAY_DISTANCE);
     let segment_end = origin + direction * max_distance;
     let mut hit_point = Vector3f::zero();
     let mut hit_normal = Vector3f::zero();
@@ -2232,6 +2239,7 @@ pub fn raycast_nonzero(
     max_distance: f32,
     channel: usize,
 ) -> Option<SdfRayHit> {
+    let max_distance = max_distance.min(MAX_RAY_DISTANCE);
     let hit = voxel_raycast(origin, direction, max_distance, |state| {
         access.get_voxel(state.position, channel).unwrap_or(0) != 0
     })?;
@@ -3381,6 +3389,75 @@ mod tests {
                 .unwrap_err(),
             ToolInputError::AreaNotEditable
         );
+    }
+
+    /// The call used to call itself again, without an end.
+    #[test]
+    fn copying_from_beyond_the_grid_copies_nothing() {
+        let sdf = ChannelId::Sdf.index();
+        let mut buffer = VoxelBuffer::with_size(Vector3i::splat(4));
+        buffer.clear_channel_f(sdf, -0.5);
+        for pos in [i32::MAX, i32::MIN] {
+            let mut dst = VoxelBuffer::with_size(Vector3i::splat(2));
+            dst.clear_channel_f(sdf, -0.25);
+            BufferToolAccess::new(&mut buffer).copy(Vector3i::splat(pos), &mut dst, 1 << sdf);
+            assert!(dst.get_voxel_f(1, 1, 1, sdf) < -0.2, "from {pos}");
+        }
+    }
+
+    /// A ray that hits nothing walks its length cell by cell.
+    #[test]
+    fn a_ray_without_a_hit_stops_at_the_limit() {
+        struct Counting(u32);
+        impl VoxelToolAccess for Counting {
+            fn get_voxel(&mut self, _pos: Vector3i, _channel: usize) -> Option<u64> {
+                self.0 += 1;
+                assert!(self.0 < 200_000, "the ray has no end");
+                Some(0)
+            }
+            fn set_voxel(&mut self, _pos: Vector3i, _channel: usize, _value: u64) -> bool {
+                false
+            }
+            fn channel_depth(&self, _channel: usize) -> Option<ChannelDepth> {
+                Some(ChannelDepth::Bit32)
+            }
+            fn is_area_editable(&self, _area: &Box3i) -> bool {
+                false
+            }
+            fn post_edit(&mut self, _area: &Box3i) {}
+        }
+        let mut access = Counting(0);
+        let direction = v3::normalized(Vector3f::splat(1.0));
+        for channel in [ChannelId::Type.index(), ChannelId::Sdf.index()] {
+            access.0 = 0;
+            assert!(
+                raycast_nonzero(&mut access, Vector3f::zero(), direction, 1e8, channel).is_none()
+            );
+        }
+    }
+
+    /// A brush far wider than its target works on the target alone.
+    #[test]
+    fn grow_sphere_wider_than_the_buffer_changes_the_same_voxels() {
+        let sdf = ChannelId::Sdf.index();
+        let state = VoxelToolState {
+            channel: ChannelId::Sdf as u8,
+            ..Default::default()
+        };
+        let center = Vector3f::new(5.0, 6.0, 7.0);
+        let mut grown = VoxelBuffer::with_size(Vector3i::splat(16));
+        grown.set_channel_depth(sdf, ChannelDepth::Bit32);
+        grown.clear_channel_f(sdf, 1.0);
+        let mut expected = grown.copy_to_owned();
+        grow_sphere_buffer(&mut expected, state.sdf_scale * 2.0, center, 900.0);
+        let mut access = BufferToolAccess::new(&mut grown);
+        VoxelToolOps::new(&state, &mut access)
+            .grow_sphere(center, 900.0, 2.0)
+            .unwrap();
+        for at in Box3i::new(Vector3i::zero(), grown.size()).iter_cells_zxy() {
+            let read = |b: &VoxelBuffer| b.get_voxel_f(at.x, at.y, at.z, sdf);
+            assert!((read(&grown) - read(&expected)).abs() < 1e-6, "{at:?}");
+        }
     }
 
     #[test]

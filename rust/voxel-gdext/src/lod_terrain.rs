@@ -26,6 +26,13 @@ fn paging_view_distance(viewer_distance: i32, terrain_cap: i32) -> i32 {
         .min(crate::terrain::clamp_view_distance(i64::from(terrain_cap)))
 }
 
+/// The range upstream keeps its LOD distances in. Closer, the levels change
+/// too fast; farther, the finest one alone asks for millions of blocks.
+fn clamped_lod_distance(distance: f32) -> f32 {
+    use voxel_core::constants::voxel_constants::{MAXIMUM_LOD_DISTANCE, MINIMUM_LOD_DISTANCE};
+    distance.clamp(MINIMUM_LOD_DISTANCE, MAXIMUM_LOD_DISTANCE)
+}
+
 pub(crate) fn lod_distance_to_voxels(distance: f32) -> i32 {
     if !distance.is_finite() || distance < 0.0 {
         return 0;
@@ -1503,7 +1510,8 @@ impl VoxelLodTerrainGD {
         }
     }
 
-    /// LOD split distance (voxels).
+    /// LOD split distance in voxels, from 16 to 128. Another value is taken as
+    /// the nearest of the two.
     #[func]
     fn get_lod_distance(&self) -> f32 {
         self.lod_distance_value
@@ -1517,6 +1525,7 @@ impl VoxelLodTerrainGD {
             );
             return;
         }
+        let distance = clamped_lod_distance(distance);
         let old = std::mem::replace(&mut self.lod_distance_value, distance);
         if !self.apply_live_clipbox_distances() {
             self.lod_distance_value = old;
@@ -2079,7 +2088,8 @@ impl VoxelLodTerrainGD {
         self.mesh_block_size_value = size;
     }
 
-    /// Distance (voxels) controlling the size of each LOD above LOD 0.
+    /// Distance in voxels controlling the size of each LOD above LOD 0, from
+    /// 16 to 128 as `lod_distance`.
     #[func]
     fn get_secondary_lod_distance(&self) -> f32 {
         self.secondary_lod_distance_value
@@ -2093,6 +2103,7 @@ impl VoxelLodTerrainGD {
             );
             return;
         }
+        let distance = clamped_lod_distance(distance);
         let old = std::mem::replace(&mut self.secondary_lod_distance_value, distance);
         if !self.apply_live_clipbox_distances() {
             self.secondary_lod_distance_value = old;

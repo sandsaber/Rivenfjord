@@ -736,7 +736,8 @@ macro_rules! voxel_tool_funcs {
         }
 
         /// March a ray from `origin` along `direction` (world space for
-        /// terrain tools) and return the first solid voxel, or `null`.
+        /// terrain tools) and return the first solid voxel, or `null`. A ray
+        /// ends after 65,536 voxels, whatever `max_distance` says.
         #[func]
         fn raycast(
             &mut self,

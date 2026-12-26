@@ -23,7 +23,7 @@ fn clip_copy_region_coord(
 ) {
     // Clamp source and shrink destination for moved borders.
     if *src_min < 0 {
-        *dst_min += -*src_min;
+        *dst_min = dst_min.saturating_sub(*src_min);
         *src_min = 0;
     }
     if *src_max > src_size {
@@ -31,11 +31,11 @@ fn clip_copy_region_coord(
     }
     // Clamp destination and shrink source for moved borders.
     if *dst_min < 0 {
-        *src_min += -*dst_min;
+        *src_min = src_min.saturating_sub(*dst_min);
         *dst_min = 0;
     }
-    let dst_w = *src_max - *src_min;
-    let dst_max = *dst_min + dst_w;
+    let dst_w = src_max.saturating_sub(*src_min);
+    let dst_max = dst_min.saturating_add(dst_w);
     if dst_max > dst_size {
         *src_max -= dst_max - dst_size;
     }
