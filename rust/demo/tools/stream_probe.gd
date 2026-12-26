@@ -63,6 +63,30 @@ extends SceneTree
 ## or `auto` is the profile of the demo, `quality.gd`: what it asks of the
 ## terrain, its viewer and the viewport. `auto` is the one the machine picks
 ## for itself, and the default; each line names the profile the probe ran with.
+## `--plan=inline` has the terrain make the plan of its updates on the thread
+## of its owner, with the thread of the planner off: a mode the engine
+## supports, and the only thing the flag changes. Without it the planner thread
+## is on. Before the phases a `PROBE build=<hash> godot=<version> plan=<plan>
+## budget_msec=<n>` line names the build of the library, the version of Godot,
+## the plan the terrain ran with, `threaded` or `inline`, and the budget of an
+## update in milliseconds, eight without `--budget-msec=`.
+## `--quota` takes no value. With it the probe reads the `cpu.stat` of the
+## cgroup of the process: the path is that of the line `0::<path>` of
+## `/proc/self/cgroup`, under `/sys/fs/cgroup`, found once as the probe begins.
+## The two files declare no size, so each is read line by line to its end.
+## Before the `PROBE` line of each of the four phases, `arrival`, `teleport`,
+## `flight` and `back`, and of each step of the ladder it prints
+## `PROBE quota <phase> nr_periods=<n> nr_throttled=<n> throttled_usec=<n>`,
+## where each `n` is how much the field grew from the first frame of the phase
+## to the frame it calmed on, the one that found the pool empty and no mesh
+## come for half a second; for a step of the ladder from the first frame of its
+## flight, after its settle. `<phase>` is as the `PROBE` line names a phase,
+## and a step of the ladder as its trace does, `sweep<speed>`. Without the
+## line, without the file at its path, with a file that could not be read or
+## with one that lacks any of the three fields, the line is `PROBE quota
+## <phase> unavailable` instead. A file that is not there is not opened at all,
+## so the engine prints no error, and the probe prints none of its own and goes
+## on: that is not a failure. Without the flag the probe reads none of it.
 ## With --edit, a line per stroke of the demo's brush, five at rest and five in
 ## flight: the frames and the milliseconds until one of the 27 mesh blocks
 ## around the stroke has another mesh than when the stroke was made. A stroke
@@ -84,10 +108,13 @@ extends SceneTree
 ## begins, an older one written over, and closed before the probe quits or is
 ## ended where it stands. A phase that has a `PROBE` line gives a line to a
 ## frame: `arrival`, `teleport` and `back` to every frame of the phase, and
-## `flight` and a step of the ladder, `sweep<speed>` with the speed as its
-## line writes it, to every tenth frame from the tenth. A phase without a
-## line gives none: the settles of `--edit`, their flight too, and the
-## settle a step of the ladder begins with. The line is `TRACE <phase>` and
+## `flight` to every tenth frame from the tenth. A step of the ladder,
+## `sweep<speed>` with the speed as its line writes it, gives every tenth
+## frame from the tenth up to `FLIGHT_FRAMES`, the last frame of its flight,
+## and from there every frame to the one the step calmed on, that one
+## included: the tail of the step, frame by frame. A phase without a line
+## gives none: the settles of `--edit`, their flight too, and the settle a
+## step of the ladder begins with. The line is `TRACE <phase>` and
 ## then, in this order and each a whole number, `f`, `dt_us`, `main_us`,
 ## `physics_us`, `pending`, `loaded`, `meshed`, `task_us`, `parked_us`,
 ## `dispatch_us`, `publish_us`, `collider_us`, `array_us` and `queue_max`,
@@ -130,6 +157,8 @@ const STROKE_FIRST := 62
 const STROKE_EVERY := 45
 const RADIUS := 3.0
 const CENTER := 13
+## The fields of the `cpu.stat` of the cgroup which the quota line prints.
+const QUOTA_FIELDS := ["nr_periods", "nr_throttled", "throttled_usec"]
 
 
 class Stroke:
@@ -159,6 +188,11 @@ var choice := "auto"
 var profile := ""
 var edits := false
 var retaining := true
+# The plan of the updates of the terrain, as the build line names it: `threaded` without --plan=inline, `inline` with it.
+var plan := "threaded"
+# Whether the quota of the cgroup is read with --quota, and the cpu.stat it is read from: empty when there is none.
+var quota := false
+var quota_path := ""
 # The file of the trace, open while --trace= is given.
 var trace: FileAccess
 var trace_path := ""
@@ -201,6 +235,10 @@ func _arguments() -> bool:
 			choice = arg.trim_prefix(Quality.ARGUMENT)
 		elif arg.begins_with("--retain-geometry=") and value in ["0", "1"]:
 			retaining = value == "1"
+		elif arg == "--plan=inline":
+			plan = "inline"
+		elif arg == "--quota":
+			quota = true
 		# The path is the rest of the argument, with any `=` in it.
 		elif arg.begins_with("--trace=") and arg.length() > len("--trace="):
 			trace_path = arg.trim_prefix("--trace=")
@@ -212,12 +250,12 @@ func _arguments() -> bool:
 					return false
 			ladder = speeds
 		else:
-			push_error("stream_probe: %s is not --budget=N, --budget-msec=N, --threads=N, --profile=P, --retain-geometry=0|1, --edit, --trace=FILE or --sweep=S,S" % arg)
+			push_error("stream_probe: %s is not --budget=N, --budget-msec=N, --threads=N, --profile=P, --retain-geometry=0|1, --plan=inline, --quota, --edit, --trace=FILE or --sweep=S,S" % arg)
 			return false
 	if Engine.max_fps != 60:
 		push_error("stream_probe: start under --max-fps 60, Engine.max_fps is %d" % Engine.max_fps)
 		return false
-	print("PROBE build=%s godot=%s" % [VoxelEngine.get_version_git_hash().left(8), Engine.get_version_info().string])
+	print("PROBE build=%s godot=%s plan=%s budget_msec=%d" % [VoxelEngine.get_version_git_hash().left(8), Engine.get_version_info().string, plan, budget_msec])
 	return true
 
 
@@ -236,6 +274,9 @@ func _run() -> void:
 	if not _arguments():
 		quit(1)
 		return
+	# The cgroup of the process is found once; a phase without a reading says so.
+	if quota:
+		quota_path = _quota_path()
 	if not trace_path.is_empty():
 		trace = FileAccess.open(trace_path, FileAccess.WRITE)
 		if trace == null:
@@ -256,7 +297,7 @@ func _run() -> void:
 	terrain.set_generator(field)
 	terrain.set_stream(stream)
 	Quality.apply(profile, terrain, viewer, root)
-	terrain.set_threaded_update_enabled(true)
+	terrain.set_threaded_update_enabled(plan == "threaded")
 	terrain.set_collision_update_delay(0)
 	terrain.set_mesh_upload_budget(budget)
 	terrain.set_mesh_upload_time_budget_usec(budget_msec * 1000)
@@ -288,7 +329,8 @@ func _run() -> void:
 		viewer.position = SWEEP_START
 		await _settle()
 		speed = float(step)
-		_report("sweep speed=%s" % step, await _settle(true, false, "sweep" + step))
+		# The step of the ladder has its tail traced, from the last frame of its flight.
+		_report("sweep speed=%s" % step, await _settle(true, false, "sweep" + step, true))
 		speed = 1.0
 	if stalled:
 		# Such a terrain cannot be shut down either.
@@ -304,8 +346,9 @@ func _run() -> void:
 # viewer flying STEP * speed a frame, STEP outside the ladder, for
 # FLIGHT_FRAMES frames when `flying`. A flying phase with `editing` strokes at
 # the viewer from frame STROKE_FIRST on, every STROKE_EVERY frames. A phase
-# `traced` names gives its frames to the trace.
-func _settle(flying := false, editing := false, traced := "") -> Dictionary:
+# `traced` names gives its frames to the trace. A phase `tailed` gives the
+# trace every frame of its tail too, from FLIGHT_FRAMES on.
+func _settle(flying := false, editing := false, traced := "", tailed := false) -> Dictionary:
 	var now := Time.get_ticks_usec()
 	var moving := FLIGHT_FRAMES if flying else 0
 	var p := {"start": now, "last": now, "moved": now, "busy": now, "worst": 0, "over18": 0,
@@ -314,7 +357,7 @@ func _settle(flying := false, editing := false, traced := "") -> Dictionary:
 		"uploads": 0, "upload_sum": 0, "loaded": 0, "meshed": 0, "load_usec": 0, "mesh_usec": 0,
 		"parked": 0, "dispatch": 0, "runner_task": 0, "queue_max": 0,
 		"collider": 0, "collider_max": 0, "free": 0, "free_max": 0, "array": 0, "array_max": 0,
-		"trace": traced}
+		"trace": traced, "tail": tailed, "quota": {}}
 	while _tick(p):
 		await process_frame
 	# What the phase wrote to the trace is on the disk once the phase is over.
@@ -401,8 +444,11 @@ func _tick(p: Dictionary) -> bool:
 		p.dispatch = int(statistics["runner_dispatch_usec"])
 		p.runner_task = int(statistics["runner_task_usec"])
 	p.probe = maxi(p.probe, Time.get_ticks_usec() - probe)
-	# The trace takes a line of every frame of a standing phase, and of every tenth frame of a flying one.
-	if trace != null and not p.trace.is_empty() and (p.moving == 0 or p.frame % 10 == 0):
+	# What the cgroup has counted when a phase that reports begins, read outside the time of the probe: the quota line prints its growth to the end of the phase.
+	if quota and p.frame == 1 and not p.trace.is_empty():
+		p.quota = _cpu_stat()
+	# The trace takes a line of every frame of a standing phase, and of every tenth frame of a flying one; a step of the ladder, of every frame of its tail from FLIGHT_FRAMES on, the frame it calmed on included.
+	if trace != null and not p.trace.is_empty() and (p.moving == 0 or p.frame % 10 == 0 or (p.tail and p.frame >= FLIGHT_FRAMES)):
 		_trace(p.trace, p.frame, interval, pending, statistics)
 	return now - p.start < SETTLE_USEC and (p.frame <= p.moving or now - p.busy < QUIET_USEC)
 
@@ -493,6 +539,9 @@ func _shown(stroke: Stroke) -> bool:
 
 
 func _report(phase: String, p: Dictionary) -> void:
+	# The quota line comes before the `PROBE` line, read as the phase has calmed.
+	if quota:
+		_report_quota(p)
 	# The time to calm counts from the arrival, the teleport or the last frame of the flight.
 	var calm := maxi(0, p.busy - maxi(p.start, p.moved)) * .001
 	# The pool's count is read from the pool: with --threads=0 it is the automatic one.
@@ -522,6 +571,65 @@ func _report(phase: String, p: Dictionary) -> void:
 		stream_starved, stream_starved_run, loaded, meshed, load_usec, mesh_usec,
 		parked, dispatch, runner_task, queue_max,
 		p.collider, p.collider_max, p.free, p.free_max, p.array, p.array_max])
+
+
+# The lines of a file of /proc or /sys, which declares no size and is read
+# line by line to its end. Empty without the file, which is asked for before
+# it is opened: the engine is never pointed at a file that is not there, so
+# nothing is printed for one.
+func _read_lines(path: String) -> PackedStringArray:
+	var lines := PackedStringArray()
+	if path.is_empty() or not FileAccess.file_exists(path):
+		return lines
+	var file := FileAccess.open(path, FileAccess.READ)
+	if file == null:
+		return lines
+	while not file.eof_reached():
+		lines.append(file.get_line())
+	return lines
+
+
+# The cpu.stat of the cgroup of the process: /proc/self/cgroup names the
+# cgroup in its line `0::<path>`, which is a file under /sys/fs/cgroup. Empty
+# without such a line. The root of the hierarchy is `/`, where the file is
+# the mount's own.
+func _quota_path() -> String:
+	for line in _read_lines("/proc/self/cgroup"):
+		if line.begins_with("0::"):
+			return "/sys/fs/cgroup%s/cpu.stat" % line.trim_prefix("0::").strip_edges().trim_suffix("/")
+	return ""
+
+
+# The three quota fields of the cpu.stat of the cgroup, as the group has
+# counted them since it began. Empty without the file, without a reading of it
+# or without one of the three, which the line then calls unavailable.
+func _cpu_stat() -> Dictionary:
+	var counted := {}
+	for line in _read_lines(quota_path):
+		var field := line.get_slice(" ", 0)
+		var value := line.get_slice(" ", 1)
+		if field in QUOTA_FIELDS and value.is_valid_int():
+			counted[field] = int(value)
+	if counted.size() < QUOTA_FIELDS.size():
+		return {}
+	return counted
+
+
+# The line of the quota before the `PROBE` line of a phase: how much the
+# cgroup was throttled from the first frame of the phase to the frame it calmed
+# on. The phase is named as its `PROBE` line names it, and a step of the ladder
+# as its trace does, `sweep<speed>`. Without a reading at either end the line
+# says so, and the probe goes on.
+func _report_quota(p: Dictionary) -> void:
+	var phase: String = p.trace
+	var before: Dictionary = p.quota
+	var after := _cpu_stat()
+	if before.is_empty() or after.is_empty():
+		print("PROBE quota %s unavailable" % phase)
+		return
+	print("PROBE quota %s nr_periods=%d nr_throttled=%d throttled_usec=%d" % [phase,
+		int(after["nr_periods"]) - int(before["nr_periods"]), int(after["nr_throttled"]) - int(before["nr_throttled"]),
+		int(after["throttled_usec"]) - int(before["throttled_usec"])])
 
 
 func _print_stroke(stroke: Stroke) -> void:
