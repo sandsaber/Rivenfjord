@@ -1735,6 +1735,409 @@ quick checks.
   The functions `judgeArmR4` and `sessionHoldsR4` were read in the draft
   alone.
 
+### The rule of the physics strand, written before its first measurement
+
+**Written before the first measurement of the strand, and not after
+it.** The strand was opened by **the owner's word of 2026-12-26**: «обрати
+внимания пожалуйста еще на физику, она как часть разрушения,
+взаимодействия и этого всего прочего, тоже должна быть быстрой,
+многопоточной» — in the file of facts as the scenario quotes it
+([`facts/round-4.md`](facts/round-4.md), `:213-217`). The scenario
+handed this rule to the scribe with the task of writing it down, before
+it ran one probe of the strand on any stand — that is the scenario's
+word. **The rule is written before the strand's first measurement. Its
+thresholds — 10 % and 20 % — are the lead's decision, taken before the
+measurement; the owner was not asked.** *"The lead"* is the word of the
+task, as under the fourth point of [the rule of round
+4](#the-rule-of-round-4-written-before-measuring). What the scribe
+checked itself, reading only, between 13:02 and 13:16 of 2026-12-26: the
+tree was `1bce4e0` (committed at 13:01:04), with one file modified
+before the scribe began, `doc/source/api/class_reference.md`, which the
+scribe did not touch; no file `facts/physics-4.md` and no folder
+`facts/physics-4/` existed; `rust/demo/tools/physics_probe.gd` — the
+probe the draft asks its engineer to build for the stands — was not in
+the tree; under `research/` the one file with *physics* in its name is
+the hypothesis note `hypotheses/binding-collider-physics-pump-thread.md`.
+The scenario's code stops the strand before any measurement if this
+section is not in the tree — it asks the scribe a second time, and then
+the strand is "not started" — and commits and pushes the section before
+the engineer is asked (the draft, `:5459-5483`). It does not tell the
+scribe it calls after the base to leave this section as written
+(`:5659-5675`). The scribe ran no `cargo`, no Godot and no script of the
+repository, and none of the quick checks.
+
+**The rule**, as the lead gave it — in English here, with its numbers as
+it gave them:
+
+1. **What is measured** — the path of destruction from the cut to rest,
+   by one scenario: the supports of the real district are cut, and the
+   bodies fall (the fixture of the scene
+   `rust/demo/tools/castle_motion_check.gd`).
+   (i) *The cut*: the time from the stroke to the first motion of a
+   cut-off body — `first_motion_ms`; the frames longer than 18, 25 and
+   50 ms.
+   (ii) *The collapse*: the time from the first motion to rest —
+   `to_idle_ms`, all the bodies asleep; the frames longer than 18, 25
+   and 50 ms over the collapse; the worst frame.
+   (iii) *The CPU by threads, over the cut and over the collapse*: the
+   main thread; the pool of objects (the workers of the port); the tasks
+   of Godot (`WorkerThreadPool` — Jolt's step among them); the physics
+   thread; the rest.
+   (iv) *The step of the solver on its own* —
+   `rust/scripts/bench-debris-physics.gd`: 64 bodies, 480 steps; p50 and
+   p95 of a step in µs, and the steps longer than 16.7 ms.
+2. **The stands.** *K1*: `CPUQuota=100 %`, a period of 1 ms, `taskset`
+   0-1, the demo's `WorkerThreadPool` — 1 thread: one real CPU, without
+   the bursts of two cores and without freezes. *K4*: `CPUQuota=400 %`,
+   a period of 1 ms, `taskset` 0-3, the `WorkerThreadPool` — 3 threads:
+   four CPUs, each no slower than the machine's — a reading of whether
+   the code uses the cores, not of weak hardware. K with a period of
+   100 ms is not taken for the physics: its freezes are longer than a
+   step of the physics. Real weak devices, ARM, rendering and the GPU are
+   not measured — that is written beside the numbers.
+3. **The base** is a matrix: {K1 with the pool 1; K4 with the pool 1, 2,
+   4} × {the physics thread off, on} — eight cells, three runs each,
+   medians; the cell K1, pool 1, thread off flies first and last — by
+   those two the session holds: `first_motion_ms` and `to_idle_ms` agree
+   within **10 %**, the frames longer than 25 ms within **two**. The
+   laboratory of the step — on K1 and on K4, three runs each.
+4. **A candidate of the strand** — a change to the path of the cut, the
+   support, the rebuild, the derivatives, the installation, the debris
+   or the step — **wins** when the session holds, the outcome is the
+   same (the instrument says *pass*: the same bodies, the same fall and
+   rest) and at least one of three holds: (i) on K1 `to_idle_ms` is
+   below the base by at least **10 %**, and `first_motion_ms` is not
+   worse than the base by more than 10 %; (ii) on K1 `first_motion_ms` is
+   below the base by at least **10 %**, and `to_idle_ms` is not worse
+   than the base by more than 10 %; (iii) on K4, in the same cell,
+   `to_idle_ms` is below the base of K4 by at least **20 %** —
+   parallelism must show itself in the cores. And **"not worse"**: the
+   frames longer than 25 and 50 ms not more than the base's by more than
+   **two**; the worst frame not longer than the base's by more than
+   **10 %**.
+5. **The thresholds — 10 and 20 % — are the lead's decision, taken
+   before the measurement.** When the spread of a cell's runs is above
+   the threshold, it is written down, and nothing is accepted by its
+   numbers.
+6. **"Just add a thread", without numbers, is no candidate**: on the A16
+   a separate physics thread made the collapse slower
+   (`rust/docs/DESTRUCTION_PLAN.md`), and the native Jolt with four
+   threads is slower than with one (`rust/docs/NATIVE_PHYSICS.md`). What
+   limits the path, by a reading of the code — the main thread: the
+   edit, the capture of the ground, the wait, the installation (the
+   arrays, the `ArrayMesh`, the cooking of the shape), the installation
+   of the debris and the issuing of the step; all of it single-threaded
+   but the step; the pool of objects — 1–4 threads to a process, and one
+   job goes sequentially.
+7. **Every number lies verbatim in `facts/physics-4.md`; the traces as
+   files in `facts/physics-4/`.**
+
+**Readings of the rule's words, the scribe's.** *The owner's word* is
+in the file of facts as the scenario quotes it, recorded at 01:00:39 of
+2026-12-26 ([`facts/round-4.md`](facts/round-4.md), `:215-217`); that
+the owner wrote it is the scenario's word — every entry of that file
+after its introduction is the scenario's (`:10`). *The stroke* is the
+cut of the supports: the fixture calls `district.break_support(id)` for
+each (`rust/demo/tools/castle_motion_check.gd:517-520`), and that is a
+stroke of the actor across the lower 23 % of the support
+(`rust/demo/fortress/district.gd:439-448`). *The pool* is the pool of
+objects of the port, not Godot's `WorkerThreadPool`: its threads are
+named `RivenBake-<i>`
+(`rust/voxel-core/src/destruction/service/workers.rs:119-121`); the
+draft's probe sets its count by `--pool=N` (the draft, `:5491`), and the
+stand sets Godot's pool through the demo's `override.cfg` (`:4955`).
+*The session holds* — by the medians of the first and the last series of
+the cell K1, pool 1, thread off, not run by run: the draft's
+`physSessionR4` fails it on `|b − a| > 0.1 × max(a, b)` for each of the
+two times (`:5404-5409`) and on `|b − a| > 2` for the frames over 25 ms
+(`:5410-5412`), and on a median that is not a positive number
+(`:5407`). *"In the same cell"*, the third of the fourth point, the
+scribe reads as the cell of K4 whose base the candidate is set against;
+which pool that is the rule does not say — the draft's arithmetic sets
+the base of K4 at the cell with the pool 1 and the thread off
+(`:5599-5604`). It is a reading. *"The outcome is the same"*: the
+instrument's *pass* is the scene's own checks against their limits — the
+first step, the rise, the depth, the escape of a body, the balance of
+the cut, the counts of the bodies
+(`rust/demo/tools/castle_motion_check.gd:568-651`) — and by the draft
+`pass=1` only when that list is empty (the draft, `:5498`). **No code
+compares the bodies, the fall or the rest of a candidate with those of
+the base**; whether their number is to be the base's the rule does not
+say. *The spread of a cell's runs* — of its three runs, by
+`first_motion_ms` and `to_idle_ms`; how it is read against the threshold
+the rule does not say, and no code reads it. *The reading of the code*,
+in the sixth point, is the two scouts' (the draft, `:4885`), handed to
+the scribe by the lead; what the scribe found in the code itself is under
+*The reading of the code* below.
+
+**Where the values are, and what the draft holds beside the rule.** In
+the scenario's draft, `.zcode/workflow-drafts/poc-new-math-seed.dwf.ts`
+— ignored by git and on this machine alone, as for the rounds before —
+as it stood at 09:51:47 of 2026-12-26, its strand at `:5399-5710`.
+Written down now, before anything of it is measured:
+
+- **The probe and its lines.** `rust/demo/tools/physics_probe.gd` is to
+  be built by the engineer; the production code is not to change, but
+  the fixture of the scene may be moved into a common file, the scene's
+  behaviour and output staying the same (`:5489`). The probe gathers the
+  scene's fixture — a fresh terrain, the real district, the viewer at
+  its `EYE`, the medium profile — waits for the terrain to be calm
+  ("without a report", the draft's word), and cuts the supports as the
+  scene does by default, the mode `six`; **if six supports do not come
+  to rest on the stand in 20 s, or the scene fails by an error, it takes
+  the scene's mode `--single` and says so** (`:5490`) — so the rule's
+  "the supports" may be one, and the scenario's name is in the line
+  `PROBE phys … scenario=<name>` (`:5493`). Its flags are `--pool=N` —
+  1…4, through `VoxelEngine.set_thread_count` before anything makes a
+  pool — and `--trace=<file>`; without `--max-fps 60` it refuses
+  (`:5491`). Its lines (`:5493-5497`): `PROBE cut first_motion_ms=<n.n>
+  to_idle_ms=<n.n> frames=<n> over18=<n> over25=<n> over50=<n>
+  worst_ms=<n.n> bodies=<n> pass=<0|1>`; `PROBE cpu cut …` and `PROBE
+  cpu collapse …`, each with `main=<ms> pool=<ms> jobs=<ms> pump=<ms>
+  other=<ms>`; a `PROBE thread tid=<n> comm=<name> cpu_ms=<n.n>` for
+  each thread of the run; with the trace, `TRACE cut f=<n> dt_us=<n>
+  window_us=<n> awake=<n> moving=<n>` — every frame from the stroke to
+  the first motion, and one in five after, to rest. The groups of
+  threads: `main` — the main thread; `pool` — the workers of the pools
+  of the port, the threads `voxel-gdext` and `voxel-core` make; `jobs` —
+  the threads of Godot's `WorkerThreadPool`; `pump` — "Physics server 3D
+  pump task"; `other` — the rest. A thread's CPU is the growth of `utime
+  + stime` from `/proc/self/task/<tid>/stat` between the bounds of the
+  phase, in milliseconds (`:5495`). `first_motion_ms` is from the stroke
+  to the first motion of any body, by the scene's thresholds
+  `FIRST_LIMIT` and `MIN_FALL`; `to_idle_ms` — from the first motion to
+  rest, when all the bodies sleep or are under the threshold, as the
+  scene decides; **the timeout of rest is 20 s after the first motion,
+  and then `pass=0`** (`:5494`). Time is `Time.get_ticks_usec()`, and a
+  frame is from `process` to `process` (`:5499`).
+- **The stand's command** (`:4958-4989`), from the root of the
+  repository: `systemd-run --user --scope --quiet -p CPUQuota=<the
+  cell's> -p CPUQuotaPeriodSec=1ms -p MemoryMax=2G taskset -c <the
+  cell's cores>` over `godot --headless --max-fps 60 --path rust/demo
+  --script tools/physics_probe.gd -- --pool=<n> --trace=<file>`, under a
+  private `XDG_DATA_HOME` and `timeout 420`. The demo's `override.cfg`
+  is written for the run — `[threading] worker_pool/max_threads=<1 |
+  3>`, and for the cells with the thread on `[physics]
+  3d/run_on_separate_thread=true` — and deleted after it, whatever its
+  end (`:4955`, `:5008-5011`); the project itself sets Godot's pool for
+  Android only (`rust/demo/project.godot:22-25`). **The rule's K1 and K4
+  name no `MemoryMax`; the draft gives both 2G.** K1 is the arm K1 of
+  round 4 by quota, period and cores
+  ([`facts/round-4.md`](facts/round-4.md), `:1241`); K4 — 400 % on four
+  cores — has not flown in round 4: `CPUQuota=400` is in no line of that
+  file (`grep -c`: 0).
+- **The series** (`:5546-5575`). The cells, by name: `K1-p1-t0`,
+  `K1-p1-t1`, `K4-p1-t0`, `K4-p1-t1`, `K4-p2-t0`, `K4-p2-t1`, `K4-p4-t0`,
+  `K4-p4-t1`, and `K1-p1-t0-end` — the first cell again, the last to fly
+  (`:5548-5558`). They fly one after another: the stand is one
+  (`:5559`). Three runs to a cell, its traces as
+  `facts/physics-4/trace-<cell>-<n>.txt` (`:5014-5024`). **A run passes
+  on its exit status 0, no `SCRIPT ERROR` and no `ERROR` line, a `PROBE
+  cut` line and `pass=1` on it** (`:4993-4997`) — beside the rule's
+  word, as in round 4. **The medians of a cell are over the runs that
+  passed** (`physMedianR4`, `:5026-5029`): a cell with one run not
+  passed is read by the median of two. **Only the first cell is
+  repaired**: when its series does not pass, the engineer repairs the
+  probe once and its three fly again (`:5563-5571`); the other cells have
+  `repair: false` (`:5550-5557`).
+- **Less than the first point says — one count of long frames.** The
+  rule asks for the frames longer than 18, 25 and 50 ms for the cut and
+  again for the collapse. The `PROBE cut` line carries one `frames`, one
+  `over18`, `over25`, `over50` and one `worst_ms`, **counted from the
+  stroke to rest** (`:5494`), and the code reads no other (`:5050-5054`,
+  `:5410-5412`, `:5427`).
+- **The fourth and the fifth point have no code.** The draft's strand
+  judges nothing: `physSessionR4` holds the session's 10 % and two
+  frames (`:5402-5414`), and `physCompareR4` puts two cells' medians
+  side by side with their ratio (`:5417-5428`). Of a candidate's win —
+  the 10 % and the 20 %, the two frames of 25 and 50 ms, the 10 % of the
+  worst frame — and of the spread of a cell's runs there is nothing; the
+  strand ends with the base, and the part after it is a hole
+  (`:5691-5709`). Over the gate the draft says the physics is judged by
+  the rule written before the measurement alone (`:5458`).
+- **A reviewer reads the probe before the first run** (`:5509-5521`);
+  his objections send the engineer back once (`:5523-5532`); if the probe
+  is not green it is reverted and the strand is "not built"
+  (`:5631-5634`). **No smoke run and no whole check stand in the strand
+  as the draft has it**: `verify.sh` is named once after `:4891`, in the
+  hole, among the steps of the next part (`:5705`).
+- **The laboratory of the step** (`:5060-5125`): `bench-debris-physics.gd`
+  on the stand — the quota, the period, the `MemoryMax` and the `taskset`
+  of the cell, and Godot's pool from the same `override.cfg`, with no
+  setting of the physics thread (`:5064-5092`) — under `godot --path
+  rust/demo --headless --disable-vsync --fixed-fps 60`, the model
+  `rust/voxel-gdext/tests/fixtures/panel.glb` (`:5093-5100`), `timeout
+  300`. It sets no `--pool`: there the pools of the port take the
+  automatic count. From `physics.json` (`:5108-5115`): p50 is the element
+  `n / 2` of the steps sorted, p95 the element `n × 0.95` — both rounded
+  down, the second not past the last — and a step is long at `wall_us >
+  16 667`: the rule's 16.7 ms. Three runs on K1 and three on K4
+  (`:5576-5589`).
+- **Where its numbers will be.** In `facts/physics-4.md`, under "Physics
+  on the stand — the baseline matrix, raw lines" and under "… the
+  baseline by cell, medians of three runs, and the arithmetic" (`:5611`,
+  `:5623`); the traces as files in `facts/physics-4/` (`:5019`); the
+  note `5.8-plan-wait-and-physics-baseline.md`, its second part (`:5661`,
+  `:5668`).
+- **What the seventh point does not say of the file.** The introduction
+  of `facts/physics-4.md` is the engineer's, written with the probe
+  (`:5501`); the entries after it are the scenario's (`appendLongToR4`,
+  `:4895-4928`, `:5609-5623`). A run's entry is its heading `#### <cell>,
+  прогон <n> — exit <code>` and **its lines that begin with `PROBE`**
+  (`:4992`, `:5619`): **the end of a run that did not pass is not
+  written** — its last 4000 characters go only to the engineer when the
+  first cell is repaired (`:5003`, `:5567`). The `override.cfg` of a run
+  is not written; the heading of its cell names the quota, the cores,
+  Godot's pool, the port's pool and the physics thread (`:5616-5618`).
+  The library is one line, "built from `<HEAD>`" (`:5605`): what the
+  working tree was at the build is not written. **The samples of the
+  laboratory are not kept**: its `physics.json` is read once and its
+  folder removed (`:5105`, `:5586`), and what goes into the file is the
+  line of p50, p95, the count and the total — the scenario's arithmetic,
+  not text a command printed. A run of the laboratory that did not pass
+  leaves a line with 400 characters of its end (`:5585`). The traces of
+  the first cell's series that was repeated after a repair are
+  overwritten: the names carry the cell and the number of the run only
+  (`:5019`, `:5571`).
+
+**What the scribe checked itself, reading only**, between 13:02 and 13:16
+of 2026-12-26. It ran no `cargo`, no Godot and no script of the
+repository, and none of the quick checks.
+
+- **The tree and the runs.** `1bce4e0` when the scribe began; one file
+  modified before it, `doc/source/api/class_reference.md`. No file
+  `facts/physics-4.md` and no folder `facts/physics-4/`;
+  `rust/demo/tools/physics_probe.gd` is neither tracked (`git ls-files`:
+  no line) nor on disk; the note `5.8-…` is not in
+  `research/rd05-new-math/`. `facts/round-4.md` has 1586 lines (`wc -l`)
+  and names no stand of 400 %. The demo's library is of 12:40:57 and the
+  smoke project's of 12:59:06 — both before the scribe began; under
+  `rust/target/criterion` no file is newer than 20:34:11 of 2026-12-25.
+  **That nothing of the strand was measured is the scenario's word**; the
+  scribe found no run of it in these places.
+- **The fixture, today** (`rust/demo/tools/castle_motion_check.gd`, 674
+  lines). It loads a fresh terrain and the real district, without a
+  player save or audio (`:8`): the generator with its seed 731, a
+  `VoxelLodTerrain` over a stream in memory, the profile `medium`, the
+  viewer at `EYE`, and the district (`:213-231`); it waits for the meshes
+  to stand still and the district to be ready (`:234-251`); after 30
+  physics frames it cuts the six supports — `RavenBase`, `BeaconBase`,
+  `NorthFoot0`, `NorthFoot1`, `Pier1`, `Pier2` (`:12`) — by
+  `district.break_support(id)` (`:514-520`). The mode `six` is the
+  default, and `--single`, `--bridge`, `--footing` and `--ten` are the
+  others (`:455-467`). It samples every physics frame at 60 Hz (`:16`,
+  `:448`, `:513`), and records for each body its `first_motion` — the
+  first sample whose step is over 1e-5 m (`:362-363`) — and its
+  `sleep_tick`, in ticks since the release (`:412-413`). **It measures
+  in ticks, not in time**: by a `grep -c`, `first_motion_ms`,
+  `to_idle_ms`, `over18`, `over25`, `over50`, `PROBE`,
+  `WorkerThreadPool`, `cpu` and `get_ticks_usec` give 0 each. It prints
+  the lines `MOTION …`, then `CASTLE MOTION PASS (0 failures)` or `FAIL
+  (n failures)` (`:657`) and `MOTION_JSON …` (`:664`), and ends with 0
+  or 1 (`:674`); with `--trace=<file>` its trace holds the events
+  `fixture`, `controls`, `release`, `tick`, `retired`, `secondary`,
+  `viewer` and `summary` (`:79-81`, `:479`, `:665`). Its head runs it
+  with `--fixed-fps 60` (`:3`); the draft's probe runs the stand's Godot
+  with `--max-fps 60` and refuses without it (the draft, `:4978-4980`,
+  `:5491`). **The two times and the counts of the first point are the
+  probe's to compute, and the probe is not in the tree.**
+- **The bench** (`rust/scripts/bench-debris-physics.gd`, 146 lines).
+  `COUNT := 64` (`:5`) and `STEPS := 480` (`:6`); it requires headless
+  and 60 ticks a second (`:129`), measures the µs from one physics frame
+  to the next (`:104-108`) in the column `wall_us` (`:118`, `:124`),
+  writes `user://physics.json` (`:138-143`) and prints `PHYSICS PASS …`
+  (`:144-145`). **It computes no p50 and no p95, and counts no step over
+  16.7 ms**: `p50`, `p95` and `16.7` give 0 each — the draft computes
+  them from the file (the draft, `:5108-5115`). The model it loads is its
+  argument; the draft gives `panel.glb` (`:5099`), which is in the tree.
+- **The two documents of the sixth point.**
+  `rust/docs/DESTRUCTION_PLAN.md:494-496`, under *Deferred mobile
+  investigations* (`:482`): "A separate physics thread failed picking
+  outside physics ticks and made the measured collapse slower. Keep it
+  off." The experiment's record is `rust/docs/SURFACE.md:107-117`: the
+  two-wave route completed on the phone at 29.81 FPS, 80.53 ms p99 and
+  666 ms to first movement, "but the complete frames took longer"; the
+  phone used Jolt (`:72`). `rust/docs/NATIVE_PHYSICS.md:27` and `:29`: on
+  the A16, Jolt with four threads took 1,281 / 1,735 ms for 360 steps,
+  with one thread 384 / 384 ms. **Of the Mac it is the other way**: on
+  the M5 Pro four threads gave 65 / 66 ms and one 124 / 123 (`:23`,
+  `:25`), and the note opens with four threads there and one on the A16
+  as the fastest tested (`:6-8`). The rule's sentence holds of the device
+  it names.
+- **The reading of the code** — what the scribe found at `1bce4e0`.
+  - *The pool of objects.* One `Workers` in a static of the process
+    (`rust/voxel-gdext/src/destruction.rs:37`), made at the first
+    `submit` with `voxel_core::engine::thread_count().clamp(1, 4)`
+    threads (`:156-165`) — **1–4 to a process**; `Workers::new` itself
+    clamps to 1…8
+    (`rust/voxel-core/src/destruction/service/workers.rs:106`). A worker
+    takes one job off the queue and runs it to the end (`workers.rs:61`,
+    `:73-74`): **one job goes sequentially** — of the queue.
+  - *The main thread.* The module's head: "Poll and publish results on
+    Godot's main thread, including all ArrayMesh construction"
+    (`destruction.rs:1-2`). The edit runs `volume.edit` in the call
+    (`:1168-1211`); the capture of the ground — `GroundContact::capture`
+    — in the call (`:1248-1268`); `dispatch` either runs the job on the
+    caller or gives it to the pool (`:331-367`); `poll_wait` waits up to
+    a tenth of a second for it (`:764-771`), and the demo's actor waits
+    so for the stroke
+    (`rust/demo/addons/rivenfjord/fracture.gd:1179-1188`), takes the
+    tiles one by one (`:1211-1212`) and installs each
+    (`rust/demo/addons/rivenfjord/fracture_tiles.gd:184-225`): the
+    `ArrayMesh` from arrays (`:174-175`) and the concave shape — "The
+    tree of a concave shape is built on the calling thread"
+    (`:179-183`, `:222-225`).
+  - *The step.* The demo's engine is Jolt, and the project has no setting
+    of a separate thread (`rust/demo/project.godot:27-36`). That Jolt's
+    step runs as tasks of the `WorkerThreadPool` is the reading of
+    [binding-collider-physics-pump-thread](hypotheses/binding-collider-physics-pump-thread.md)
+    of Godot's source at `4.8-stable` (`:203-208`); **Godot's source the
+    scribe did not open.**
+  - **One job does not always go sequentially.** Two jobs of the core
+    take helper threads: the rebuild of a volume reserves them when
+    twelve tiles or more are dirty
+    (`rust/voxel-core/src/destruction/mesh.rs:187-198`), and the bake of
+    a source shares its grid when the work is over about two
+    milliseconds a thread
+    (`rust/voxel-core/src/destruction/source.rs:449-460`) — both through
+    `Helpers::reserve`, under one limit for the whole process
+    (`rust/voxel-core/src/destruction/parallel.rs:6-26`), the calling
+    thread working too (`:1-2`, `:50`). How many tiles the scene's cut
+    makes dirty the scribe did not run to see. **"Single-threaded all
+    but the step" holds by the code of the main thread and of a job's
+    turn in the queue, not of every job.** The count of the threads of
+    the port's pools, when none is set, is half the hardware threads,
+    rounded, one left to the rest
+    (`rust/voxel-core/src/engine/thread_count.rs:15`, `:29-35`), sampled
+    once at start (`:24-25`); on K the facts show `hardware_threads=1`
+    ([`facts/round-4.md`](facts/round-4.md), `:229`). The scribe's
+    derivation, not measured: on K1 a job gets no helper; on K4 a wide
+    rebuild has one helper beside the caller.
+- **The stand and its period.** The K of round 4 is `CPUQuota=100%`,
+  `MemoryMax=2G`, `taskset -c 0-1`, with no period named in the command
+  ([`facts/round-4.md`](facts/round-4.md), `:161-173`), and the headings
+  of its arms name the period 100 ms (`:366`); the arms K10 and K1 flew
+  with 10 ms and 1 ms (`:1116`, `:1241`). By the file (`:1478-1519`):
+  with 100 ms, **45 frames over 25 ms in three runs, all on rungs where
+  the quota froze the process** (`:1519`), the worst frame 17.4–57.3 ms
+  (`:1484-1493`); at the rung 12 the frozen time was 686.9 / 594.4 /
+  618.6 ms in 32 / 32 / 31 periods (`:1493`) — by a `python3 -I`
+  division, **21.5, 18.6 and 20.0 ms a frozen period**, and the worst
+  freeze of a run is at least its mean: longer than the 16.7 ms of a
+  step at 60 Hz. K1 had no frame over 25 ms (`:1519`), and its worst
+  frame was 17.3–19.9 ms over the ten rungs (`:1508-1517`). So the
+  rule's K1 is round 4's arm K1 by quota, period and cores; **K4 is
+  new.**
+- **The code this run executes — not compared.** The lowered code of
+  this run under `.zcode/workflow-runs/`, `dwfrun-191fb2bb….mjs`, is of
+  06:38:15 on disk — older than the draft — and holds neither the second
+  attempt of the prototype nor the strand: `R4C_`, `physics-4`,
+  `first_motion_ms`, `to_idle_ms` and `CPUQuota=400` give 0 each. The
+  seven points of the draft (`:5447-5455`) were read against the task
+  the scribe was given, and are the same in their wording. **Whether the
+  code the run will execute holds the probe, the matrix and the session
+  as the draft has them, the scribe cannot say.**
+
 ### Round 2: the parsing corrected, and the rule as it was applied
 
 **The parsing.** What Criterion prints and what round 1 lost of it is under
