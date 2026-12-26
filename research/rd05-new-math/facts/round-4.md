@@ -1576,3 +1576,11 @@ _Recorded 2026-12-26 11:48:31 from the output of the commands._
 - the session holds
 - the wait itself: wait-on, K, прогон 1: ожиданий 3233, дождалось 3196, всего 4278.9 мс, дольше всего 4.1 мс; wait-on, K, прогон 2: ожиданий 3256, дождалось 3250, всего 4180.7 мс, дольше всего 4.1 мс; wait-on, K, прогон 3: ожиданий 3218, дождалось 3192, всего 4216.4 мс, дольше всего 4.1 мс
 - рука B для сравнения (план всегда на владельце, сеанс рук): - рука B: стоячие фазы в кадрах (arrival/teleport/flight/back) — база 5/5/0/4 против 4/5/0/3; правки 2.0 против 2.0; (а) 0.00 → 2.50, (b) 2.00 → 12.00, (c) 25 → 16; стоячие — нет; лестница — выигрыш; не хуже — да; итог — выигрыш по правилу и дополнению
+
+## The prototype, second attempt — the outcome
+
+_Recorded 2026-12-26 13:01:04 from the output of the commands._
+
+механизм принят с умолчанием 0; подтверждающий — keep: - рука ожидание плана: стоячие фазы в кадрах (arrival/teleport/flight/back) — база 5/5/0/4 против 4/5/0/3; правки 2.0 против 2.0; (а) 0.00 → 2.50, (b) 2.00 → 12.00, (c) 25 → 16; стоячие — нет; лестница — выигрыш; не хуже — да; итог — выигрыш по правилу и дополнению; ожидание — wait-on, K, прогон 1: {"waits":3271,"hits":3256,"usec":3845478,"max":4077}; wait-on, K, прогон 2: {"waits":3279,"hits":3270,"usec":3823748,"max":10809}; wait-on, K, прогон 3: {"waits":3285,"hits":3268,"usec":3908122,"max":4074}.
+
+Changed files of the attempt: rust/voxel-core/src/terrain/voxel_terrain_core/planner.rs, rust/voxel-core/src/terrain/voxel_terrain_core.rs, rust/voxel-core/src/terrain/voxel_terrain_core/tests/threaded_update.rs, rust/voxel-core/src/terrain/voxel_terrain_core/tests/mesh_grid.rs, rust/voxel-gdext/src/lod_terrain.rs, rust/voxel-gdext/src/terrain.rs, rust/demo/tools/stream_probe.gd, rust/voxel-gdext/api/port_status.json, doc/source/api/class_reference.md.
