@@ -308,22 +308,9 @@ pub fn abs(i: Interval) -> Interval {
 
 /// `clamp` over an interval. Matches `clamp`.
 pub fn clamp(i: Interval, p_min: Interval, p_max: Interval) -> Interval {
-    if p_min.is_single_value() && p_max.is_single_value() {
-        return Interval::new(
-            funcs::clamp(i.min, p_min.min, p_max.min),
-            funcs::clamp(i.max, p_min.min, p_max.min),
-        );
-    }
-    if i.min >= p_min.max && i.max <= p_max.min {
-        return i;
-    }
-    if i.min >= p_max.max {
-        return Interval::single(p_max.max);
-    }
-    if i.max <= p_min.min {
-        return Interval::single(p_min.min);
-    }
-    Interval::new(p_min.min, p_max.max)
+    let lo = min_interval(p_min, p_max);
+    let hi = max_interval(p_min, p_max);
+    min_interval(max_interval(i, lo), hi)
 }
 
 /// `lerp` over intervals. Matches `lerp`, for a weight within `0..1`.
@@ -335,21 +322,25 @@ pub fn clamp(i: Interval, p_min: Interval, p_max: Interval) -> Interval {
 /// uniformly that is not. Outside `0..1` every corner of the box is taken.
 pub fn lerp(a: Interval, b: Interval, t: Interval) -> Interval {
     if t.is_single_value() && (0.0..=1.0).contains(&t.min) {
-        return Interval::new(
+        return Interval::from_unordered(
             funcs::lerp_f32(a.min, b.min, t.min),
             funcs::lerp_f32(a.max, b.max, t.min),
         );
     }
-    let v0 = a.min + t.min * (b.min - a.min);
-    let v1 = a.max + t.min * (b.min - a.max);
-    let v2 = a.min + t.max * (b.min - a.min);
-    let v3 = a.max + t.max * (b.min - a.max);
-    let v4 = a.min + t.min * (b.max - a.min);
-    let v5 = a.max + t.min * (b.max - a.max);
-    let v6 = a.min + t.max * (b.max - a.min);
-    let v7 = a.max + t.max * (b.max - a.max);
-    let lo = v0.min(v1).min(v2).min(v3).min(v4).min(v5).min(v6).min(v7);
-    let hi = v0.max(v1).max(v2).max(v3).max(v4).max(v5).max(v6).max(v7);
+    let mut lo = f32::INFINITY;
+    let mut hi = f32::NEG_INFINITY;
+    for from in [a.min, a.max] {
+        for to in [b.min, b.max] {
+            for weight in [t.min, t.max] {
+                let v = from + weight * (to - from);
+                if v.is_nan() {
+                    return Interval::infinity();
+                }
+                lo = lo.min(v);
+                hi = hi.max(v);
+            }
+        }
+    }
     Interval::new(lo, hi)
 }
 
@@ -817,6 +808,61 @@ mod tests {
     /// A bound that is not a number makes the whole range: an operation on
     /// infinite ranges gives one where the voxels get numbers, and such a
     /// range concludes nothing, neither a clip nor a single value.
+    #[test]
+    fn clamp_holds_every_sample_of_its_box() {
+        let boxes = [
+            (
+                Interval::single(100.0),
+                Interval::single(-100.0),
+                Interval::new(-9.0, 7.0),
+            ),
+            (
+                Interval::new(-3.0, 9.0),
+                Interval::new(-1.0, 2.0),
+                Interval::new(4.0, 6.0),
+            ),
+            // Bounds the other way round, as the sampler reorders them.
+            (
+                Interval::new(0.0, 8.0),
+                Interval::single(5.0),
+                Interval::single(-5.0),
+            ),
+        ];
+        for (value, low, high) in boxes {
+            let range = clamp(value, low, high);
+            for step in 0..=1000 {
+                let at = |i: Interval, n: i32| i.min + (i.max - i.min) * n as f32 / 10.0;
+                let (v, lo, hi) = (
+                    at(value, step % 11),
+                    at(low, step / 11 % 11),
+                    at(high, (step / 121) % 11),
+                );
+                let sample = v.max(lo.min(hi)).min(lo.max(hi));
+                assert!(
+                    range.contains_value(sample),
+                    "{sample} is outside {range:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn lerp_keeps_the_end_an_endless_input_has() {
+        let range = lerp(
+            Interval::new(0.0, f32::INFINITY),
+            Interval::single(-10.0),
+            Interval::new(0.25, 0.5),
+        );
+        assert!(range.contains_value(45.0), "{range:?}");
+        // A weight of exactly 1 rounds each end by itself.
+        let whole = lerp(
+            Interval::new(-1.0e6, 1.0e6),
+            Interval::new(0.099_97, 0.1),
+            Interval::single(1.0),
+        );
+        assert!(whole.min <= whole.max, "{whole:?}");
+    }
+
     #[test]
     fn a_bound_that_is_not_a_number_makes_the_whole_range() {
         for (min, max) in [(f32::NAN, f32::NAN), (f32::NAN, 5.0), (-5.0, f32::NAN)] {

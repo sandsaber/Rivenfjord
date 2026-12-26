@@ -347,7 +347,7 @@ impl NoiseConfig {
     /// Upstream's `get_fnl_range_2d`: what the noise gives over a box of 2D
     /// positions `(x, y)`, its warp, its fractal and its transforms included.
     pub fn range_2d(&self, x: Interval, y: Interval) -> Interval {
-        let (x, y) = (x - self.offset[0], y - self.offset[1]);
+        let (x, y) = (x + self.offset[0], y + self.offset[1]);
         // A warp moves the positions before the noise samples them, so the
         // range is the one over the box grown by the warp's amplitude on
         // every side.
@@ -360,7 +360,7 @@ impl NoiseConfig {
 
     /// Upstream's `get_fnl_range_3d`, over a box of 3D positions.
     pub fn range_3d(&self, x: Interval, y: Interval, z: Interval) -> Interval {
-        let (x, y, z) = (x - self.offset[0], y - self.offset[1], z - self.offset[2]);
+        let (x, y, z) = (x + self.offset[0], y + self.offset[1], z + self.offset[2]);
         let area = match &self.warp {
             Some(warp) => warp.range_3d(x, y, z).into(),
             None => PositionBox { x, y, z: Some(z) },
@@ -938,9 +938,11 @@ mod tests {
         check_boxes(&terraced, false, 40, &mut Random(91));
         check_boxes(&terraced, true, 40, &mut Random(92));
         // An offset moves the box the range is taken over.
+        // Value noise: the range of 3D OpenSimplex2 is the same everywhere,
+        // so it would not tell one direction from the other.
         let shifted = NoiseConfig {
             offset: [30.0, -40.0, 50.0],
-            ..shaped(NoiseType::OpenSimplex2, FractalType::FBm, 3, 0.5)
+            ..shaped(NoiseType::Value, FractalType::FBm, 3, 0.5)
         };
         assert_eq!(
             shifted.range_3d(
@@ -948,13 +950,14 @@ mod tests {
                 Interval::new(0.0, 4.0),
                 Interval::new(0.0, 4.0)
             ),
-            shaped(NoiseType::OpenSimplex2, FractalType::FBm, 3, 0.5).range_3d(
-                Interval::new(-30.0, -26.0),
-                Interval::new(40.0, 44.0),
-                Interval::new(-50.0, -46.0)
+            shaped(NoiseType::Value, FractalType::FBm, 3, 0.5).range_3d(
+                Interval::new(30.0, 34.0),
+                Interval::new(-40.0, -36.0),
+                Interval::new(50.0, 54.0)
             )
         );
         check_boxes(&shifted, true, 30, &mut Random(93));
+        check_boxes(&shifted, false, 30, &mut Random(94));
     }
 
     #[test]
