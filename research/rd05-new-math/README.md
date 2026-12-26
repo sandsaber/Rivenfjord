@@ -10,7 +10,8 @@ committed records, and fifteen hypotheses that came through a skeptical
 screening — one to keep, thirteen worth a changed version, one to drop. At
 the opening nothing was prototyped and no default changed. **The state now
 is under *The state after round 3*, below the states after rounds 2 and 1,
-which are kept as they stood.**
+which are kept as they stood.** Round 4 began on 26 December 2026, and its
+first half is in the next block, **Round 4, first half.**
 
 **The state after round 1**, as it stood when that round was recorded; what
 round 2 changed is in the next block. The sections below keep the record of
@@ -167,6 +168,52 @@ In short:
   threads —, the render bench, real weak devices, ARM and Apple Silicon.
 - **Not decided:** **which hypothesis is prototyped next**, and whether the
   rule of round 3 stands for the next round ([After round 3](#after-round-3)).
+
+**Round 4, first half.** Began 2026-12-26: the rule written down before one
+measurement ([Method](#the-rule-of-round-4-written-before-measuring)), master
+merged once at the opening (`2962a64…`); **no default changed**. The numbers
+are the scenario's, from [facts/round-4.md](facts/round-4.md) or 5.6's counts;
+the theorists' and the skeptic's words are theirs. In short:
+
+- **In the tree, on `origin`:** the instruments (`d148abd…`) — of code the
+  probe script alone (`rust/demo/tools/stream_probe.gd:73-94`): a line to a
+  frame under `--trace=<file>`, a ladder under `--sweep=<speeds>`, neither at
+  work without its flag (`:239-240`); three traces in `facts/round-4/`.
+- **With the instruments three runs on K passed** (the scenario's word).
+  **The rule's first point, once — three prices outside the 3 %, each lower:**
+  a loaded block at the arrival 29.0 → 20.8 µs, a mesh 31.4 → 23.0, a teleport
+  mesh 32.2 → 30.4. By its letter *the instrument distorts, and that is written
+  down* — nothing follows in the code. That the instruments cause it is not
+  established: each price at one of two values ([5.6](5.6-capacity.md), §2).
+- **The ladder on K**, three runs — medians, tails over the three:
+  **the step 2 alone holds, 3 of 3** — tail 33.2–33.3 ms; at 1, 2.5 and 4 no
+  frame over 25 ms but the tail 66–67 ms; at 3, 100 ms; at 5 and 6, 82–84 ms;
+  at 8, 10 and 12 the worst frames 34.5, 50.2, 49.6 ms and the frames over
+  25 ms 3/3/2, 4/2/4, 10/10/5 — **44 in all**, one of them at step 6 (run 1).
+- **The capacity of K (E3) by the second point: no value** — no run holds at
+  the step 1, its tail 66.3–66.7 ms over the 50: **n/a, n/a, n/a; the median
+  n/a**; what it is worth once the instrument distorts, the rule does not
+  say. **The third point judged nothing** (no speed-up tried), **nor E1 + E2.**
+- **Two lenses — the theorists' words: a reading and a model, not an
+  experiment.** *Frames to calm:* three idles at hand-overs make the time to
+  calm; the rule's 50 ms is three K frames — one transition off is a coin toss,
+  two a capacity of 5 in each run, 6 in two of three; the 44 frames, most
+  likely, freezes of K's CPU quota. *The main thread:* 77.2–80.9 % of the
+  publication is colliders, and the three-frame tail straddles the 50 ms —
+  **a question to the lead and the owner of the rule, not to the engine.**
+- **The skeptic — its words as the scenario gave them; the scribe found
+  them in no file; [Hypotheses](#hypotheses) keeps the older two notes at *rework*.**
+  *To prototype:* [paging-plan-same-tick](hypotheses/paging-plan-same-tick.md), first;
+  [binding-publish-budget-tail](hypotheses/binding-publish-budget-tail.md), second; *rework*:
+  `paging-inline-remesh-slice`, `paging-k-quota-freeze-frames`,
+  `binding-collider-build-on-need`, `binding-collider-physics-pump-thread`.
+  Six notes under `hypotheses/`. **Not decided:** which goes next.
+- **Not measured.** K is an emulation — one CPU on two cores, a Godot that
+  renders nothing; real weak devices, ARM, Apple Silicon and the render were
+  not measured. No bench, smoke run or whole check in the file of facts, and
+  the scribe ran no `cargo`, Godot nor script. Unverified, the theorists say:
+  the scheduler's time on K, the frames in a flight's tails, the freezes of the
+  quota — `cpu.stat` not read, no rerun with `CPUQuotaPeriodSec=10ms`.
 
 The lines this note cites in the three files the metric changed —
 `rust/demo/tools/stream_probe.gd`,
