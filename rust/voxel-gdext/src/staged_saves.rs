@@ -72,9 +72,13 @@ impl StagedSaves {
         }
     }
 
-    pub(crate) fn prepare(&self) -> Result<u64, String> {
+    /// `files` are the region files of the stream as it is now.
+    pub(crate) fn prepare(&self, files: &Arc<RegionFilesStream>) -> Result<u64, String> {
         let staged = lock(&self.0);
         let staged = staged.as_ref().ok_or(NOT_OPEN)?;
+        if !Arc::ptr_eq(&staged.files, files) {
+            return Err("a property of the stream changed after open_saves".into());
+        }
         staged.report();
         staged.stream.prepare().map_err(|error| error.to_string())
     }

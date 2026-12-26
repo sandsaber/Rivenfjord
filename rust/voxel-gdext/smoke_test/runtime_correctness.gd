@@ -765,6 +765,10 @@ func _run_staged_save_checks() -> void:
 	game[0].save_voxel_block(saved, at, 0)
 	var blocks: int = game[0].prepare_save()
 
+	print("expected: an error that a property changed")
+	game[0].region_size_po2 = 3
+	_ok(game[0].prepare_save() == -1, "a stream whose layout changed has no save to prepare")
+
 	# The game ends after its file is in place, and before `commit_save`.
 	game.clear()
 	game = open.call(2, blocks)

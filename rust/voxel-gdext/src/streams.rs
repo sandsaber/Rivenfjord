@@ -1042,10 +1042,14 @@ impl VoxelStreamRegionFiles {
     /// Returns -1 on failure.
     #[func]
     fn prepare_save(&self) -> i64 {
-        match self.handle.saves.prepare() {
+        const CALLER: &str = "VoxelStreamRegionFiles.prepare_save";
+        let Some(files) = self.files(CALLER) else {
+            return -1;
+        };
+        match self.handle.saves.prepare(&files) {
             Ok(blocks) => i64::try_from(blocks).unwrap_or(-1),
             Err(reason) => {
-                godot_error!("VoxelStreamRegionFiles.prepare_save: {reason}");
+                godot_error!("{CALLER}: {reason}");
                 -1
             }
         }

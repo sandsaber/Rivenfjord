@@ -2,14 +2,16 @@ extends SceneTree
 ## A game killed at any moment opens the ground and the castle of one save.
 ##
 ## Each child digs a hole and breaks a wall, saves, digs and breaks again, and
-## is killed: with the second damage unsaved but unloaded from memory, or some
-## milliseconds into the second save. The parent opens the world and asks that
+## is killed: with the second damage unsaved but unloaded from memory, some
+## milliseconds into the second save, or right after it. The parent opens the world and asks that
 ## the second hole is there exactly when the second wall is broken.
 const World = preload("res://world.tscn")
 const HOLES := [Vector3(1, 0, -23), Vector3(1, 0, -12)]
 const WALLS := ["Court1_1", "NorthWall1"]
-## Milliseconds from the start of the second save to the kill. -1: no save.
-const KILLS := [-1, 0, 3, 8, 15, 25, 40, 60, 90, 130, 200, 400]
+## Milliseconds from the start of the second save to the kill.
+const UNSAVED := -1
+const SAVED := -2
+const KILLS := [UNSAVED, SAVED, 0, 3, 8, 15, 25, 40, 60, 90, 130, 200, 400]
 const AT_ONCE := 4
 var failed := false
 
@@ -83,7 +85,9 @@ func _child(folder: String, after: int) -> void:
 	await _damage(world, 0)
 	await _saved(world)
 	await _damage(world, 1)
-	if after < 0:
+	if after == SAVED:
+		await _saved(world)
+	elif after == UNSAVED:
 		# Out of reach, so the terrain unloads the blocks and writes them.
 		for i in 90:
 			world.explorer.place(Vector3(i * 12., 90, 0), Vector3(i * 12. + 10, 80, 0))
