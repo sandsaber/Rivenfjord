@@ -675,6 +675,11 @@ impl RegionFilesStream {
         }
     }
 
+    /// The directory of the world.
+    pub fn directory(&self) -> &Path {
+        &self.directory
+    }
+
     /// Take the world for writing: the exclusive lock of a `world.lock` file
     /// beside the region files, `flock` on Unix and `LockFileEx` on Windows,
     /// held until the stream and every region file it opened for writing

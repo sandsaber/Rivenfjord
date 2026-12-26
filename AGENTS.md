@@ -30,7 +30,7 @@ The main Cargo workspace and independent packages under `rust/` include the foll
 | [`tsan`](rust/tsan/) | ThreadSanitizer tests (concurrency / paging / locks). | No. |
 | [`voxel-jolt`](rust/voxel-jolt/) | Opt-in Jolt server using Oxijolt. Separate workspace with a native C++ build. | No. |
 | [`riven-host`](rust/riven-host/) | Standalone wgpu application that digs in a saved world through `voxel-core`. Separate workspace. | No. |
-| [`fuzz`](rust/fuzz/) | `cargo-fuzz` / libFuzzer targets for byte-level parsers (vox_parser, block_serializer, region_file, fastnoise2_tree, destruction_archive, replication, instance_data, expression_parser, forest_meta, blocky_id, variant_wire); the three original parser targets also write what they read and read it back, on real temporary files. Separate workspace. | No. |
+| [`fuzz`](rust/fuzz/) | `cargo-fuzz` / libFuzzer targets for byte-level parsers (vox_parser, block_serializer, region_file, fastnoise2_tree, destruction_archive, replication, instance_data, expression_parser, forest_meta, blocky_id, variant_wire, save_log); the three original parser targets also write what they read and read it back, on real temporary files. Separate workspace. | No. |
 | [`cpp-baseline`](rust/cpp-baseline/) | C++ reference harnesses that regenerate parity golden data from the pinned upstream sources: the transvoxel tables, the transvoxel mesher and the FastNoiseLite engine. Not part of the runtime. | — |
 | [`standalone-world`](rust/standalone-world/) | Independent Cargo workspace that edits and reopens a terrain through the public core API. | No. |
 | [`vendor/`](rust/vendor/) | Local dependencies kept as published except for documented patches. | — |

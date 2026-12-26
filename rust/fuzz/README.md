@@ -1,6 +1,6 @@
 # Rivenfjord parser tests
 
-This separate Cargo workspace contains ten `voxel-core` test targets.
+This separate Cargo workspace contains twelve `voxel-core` test targets.
 Their small starter inputs are in [seed_corpus](seed_corpus/).
 
 | Target | Coverage |
@@ -15,6 +15,8 @@ Their small starter inputs are in [seed_corpus](seed_corpus/).
 | `expression_parser` | Graph expressions and nesting limits |
 | `forest_meta` | Region metadata parsing, validation and round trips |
 | `blocky_id` | Block type names and attributes |
+| `variant_wire` | Godot values in block metadata, and their exact re-encoding |
+| `save_log` | The log of staged saves: its records, a cut end and a limit of records |
 
 The fuzz workspace enables Zstandard alongside the LZ4 and raw envelopes.
 

@@ -48,6 +48,12 @@ test = false
 doc = false
 
 [[bin]]
+name = "save_log"
+path = "fuzz_targets/save_log.rs"
+test = false
+doc = false
+
+[[bin]]
 name = "destruction_archive"
 path = "fuzz_targets/destruction_archive.rs"
 test = false
